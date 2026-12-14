@@ -16,7 +16,7 @@ export const darkTheme: Theme = {
 
 const PRICE_AXIS_W = 68;
 const TIME_AXIS_H = 26;
-const MIN_SPACING = 0.6;
+const MIN_SPACING = 0.05;
 const MAX_SPACING = 60;
 const LONG_PRESS_MS = 380;
 const TAP_SLOP = 8;
@@ -286,6 +286,8 @@ export class Chart {
     // snap to the device pixel grid (not whole CSS pixels): on 2x/3x screens this removes the shimmer while panning
     const D = d, snap = (v: number) => Math.round(v * D) / D;
     const bw = Math.max(1, Math.floor(this.spacing * 0.78 * D)) / D;
+    if (this.spacing < 1) this.drawDense(ctx, from, to, r, vmax, vh, ph);
+    else {
     if (vmax > 0) {
       for (const up of [true, false]) {
         ctx.fillStyle = up ? th.volUp : th.volDown; ctx.beginPath();
@@ -296,7 +298,7 @@ export class Chart {
     }
 
     // candles: wicks then bodies, batched by color
-    const wick = Math.max(1, Math.round(D * (this.spacing >= 1.2 ? 1 : 0.67))) / D;
+    const wick = Math.max(1, Math.round(D)) / D;
     for (const up of [true, false]) {
       ctx.fillStyle = up ? th.up : th.down; ctx.beginPath();
       for (let i = from; i <= to; i++) {
@@ -311,6 +313,7 @@ export class Chart {
         }
       }
       ctx.fill();
+    }
     }
 
     // high / low marks of visible range
@@ -338,6 +341,27 @@ export class Chart {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     let lastRight = -Infinity;
     for (const tk of tticks) { const x = this.indexToX(tk.i); const tw = ctx.measureText(tk.label).width; if (x - tw / 2 < lastRight + 8 || x + tw / 2 > pw) continue; ctx.fillStyle = tk.major ? th.crossLabelText : th.text; ctx.fillText(tk.label, x, ph + TIME_AXIS_H / 2); lastRight = x + tw / 2; }
+  }
+
+  /** zoomed far out (less than 1px per candle): merge candles per device-pixel column, like TradingView */
+  private drawDense(ctx: CanvasRenderingContext2D, from: number, to: number, r: { min: number; max: number }, vmax: number, vh: number, ph: number) {
+    const th = this.theme, D = this.dpr, cw = 1 / D;
+    type Col = { x: number; o: number; c: number; h: number; l: number; v: number };
+    const cols: Col[] = []; let cur: Col | null = null;
+    for (let i = from; i <= to; i++) {
+      const b = this.bars[i]; if (!b) continue;
+      const x = Math.round(this.indexToX(i) * D) / D;
+      if (!cur || cur.x !== x) { cur = { x, o: b.o, c: b.c, h: b.h, l: b.l, v: b.v }; cols.push(cur); }
+      else { cur.c = b.c; if (b.h > cur.h) cur.h = b.h; if (b.l < cur.l) cur.l = b.l; cur.v += b.v; }
+    }
+    let cv = 0; for (const c of cols) if (c.v > cv) cv = c.v;
+    void vmax;
+    for (const up of [true, false]) {
+      if (cv > 0) { ctx.fillStyle = up ? th.volUp : th.volDown; ctx.beginPath(); for (const c of cols) if ((c.c >= c.o) === up) { const hh = Math.max(cw, c.v / cv * vh); ctx.rect(c.x, ph - hh, cw, hh); } ctx.fill(); }
+      ctx.fillStyle = up ? th.up : th.down; ctx.beginPath();
+      for (const c of cols) if ((c.c >= c.o) === up) { const yh = Math.round(this.priceToY(c.h, r) * D) / D, yl = Math.round(this.priceToY(c.l, r) * D) / D; ctx.rect(c.x, yh, cw, Math.max(cw, yl - yh)); }
+      ctx.fill();
+    }
   }
 
   private markText(ctx: CanvasRenderingContext2D, i: number, price: number, r: { min: number; max: number }, high: boolean) {

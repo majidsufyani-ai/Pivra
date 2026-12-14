@@ -187,14 +187,14 @@ async function showRangeKeepTf(p: number | 'ytd' | 'all') {
   const my = req, last = chart.bars[chart.bars.length - 1].t;
   const from = p === 'all' ? 0 : p === 'ytd' ? new Date(new Date().getFullYear(), 0, 1).getTime() : last - p;
   // never fetch more than the screen can show
-  const maxBars = Math.ceil(chart.plotWidth / 0.6) + 10;
+  const maxBars = Math.ceil(chart.plotWidth / 0.05) + 10;
   for (let k = 0; k < 30 && chart.bars[0].t > from && chart.bars.length < maxBars; k++) {
     try { const j = await api(`/klines?symbol=${state.symbol}&interval=${state.tf}&limit=1000&endTime=${chart.bars[0].t - 1}`); if (my !== req || !Array.isArray(j) || !j.length) break; chart.prependHistory(j.map(toBar)); } catch { break; }
   }
   if (my !== req) return;
   const f = Math.max(from, chart.bars[0].t);
   chart.showRange(f, last);
-  if (chart.timeToIndex(last) - chart.timeToIndex(f) > chart.plotWidth / 0.6) toast(`Too many ${tfLabel(state.tf)} candles to fit — showing the most recent part`);
+  if (chart.timeToIndex(last) - chart.timeToIndex(f) > chart.plotWidth / 0.05) toast(`Too many ${tfLabel(state.tf)} candles to fit — showing the most recent part`);
 }
 // "Go to": load older candles until the date is in the chart, then centre it
 $('gotoDate').addEventListener('change', async e => {
