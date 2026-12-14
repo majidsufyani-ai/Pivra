@@ -840,8 +840,11 @@ patch('fibcircles', {
   c: '#787b86',
   geom(P) {
     const [a, b] = P; if (!b) return [];
-    const r = Math.hypot(b[0] - a[0], b[1] - a[1]), out: Prim[] = [{ k: 'line', a, b, dash: [4, 4], c: '#787b86' }];
-    FCIRC.forEach((l, i) => out.push({ k: 'ell', cx: a[0], cy: a[1], rx: r * l, ry: r * l, c: FCC[i] }, lbl(a[0] + r * l + 3, a[1] - 6, String(l), FCC[i], 'left')));
+    // as in TradingView: the line between the two points is the diameter of the "1" circle, centred in the middle;
+    // circles live on the chart's scale, so they are perfectly round only when that line is at 45 degrees
+    const m = mid(a, b), rx = Math.abs(b[0] - a[0]) / Math.SQRT2, ry = Math.abs(b[1] - a[1]) / Math.SQRT2;
+    const out: Prim[] = [{ k: 'line', a, b, dash: [4, 4], c: '#787b86' }];
+    FCIRC.forEach((l, i) => out.push({ k: 'ell', cx: m[0], cy: m[1], rx: Math.max(0.5, rx * l), ry: Math.max(0.5, ry * l), c: FCC[i] }, lbl(m[0] + rx * l + 3, m[1] - 6, String(l), FCC[i], 'left')));
     return out;
   },
 });
