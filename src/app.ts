@@ -35,9 +35,10 @@ let tfCustom: string[] = store.get<string[]>('tfcustom', []).filter(x => parseTf
 let TFS: [string, string, number][] = [];
 function buildTfs() { TFS = [...new Set([...TF_BUILTIN, ...tfCustom])].map(id => parseTf(id)!).sort((a, b) => a.ms - b.ms).map(t => [t.id, t.label, t.ms]); }
 buildTfs();
-const TF_DEF = ['1m', '5m', '15m', '1h', '4h', '1d', '1w'];
-let tfFav: string[] = store.get<string[]>('tffav', TF_DEF);
-if (!Array.isArray(tfFav) || !tfFav.length) tfFav = TF_DEF.slice();
+// no ready-made favourites: the user picks their own
+if (!store.get('favreset', false)) { store.set('tffav', []); store.set('dfav', []); store.set('favreset', true); }
+let tfFav: string[] = store.get<string[]>('tffav', []);
+if (!Array.isArray(tfFav)) tfFav = [];
 /** date-range buttons: interval to use and how far back to show */
 const RANGES: [string, string, number | 'ytd' | 'all'][] = [['1D', '5m', 86400e3], ['5D', '30m', 5 * 86400e3], ['1M', '2h', 30 * 86400e3], ['3M', '1d', 91 * 86400e3], ['6M', '1d', 182 * 86400e3], ['YTD', '1d', 'ytd'], ['1Y', '1d', 365 * 86400e3], ['5Y', '1w', 5 * 365 * 86400e3], ['All', '1M', 'all']];
 let pendingRange: number | 'ytd' | 'all' | null = null;
@@ -137,6 +138,7 @@ function paintPrice() {
 // timeframes
 function renderTfs() {
   const fav = TFS.filter(t => tfFav.includes(t[0]));
+  document.querySelector('.top')!.classList.toggle('nofav', !fav.length);
   $('tfs').innerHTML = fav.map(([v, l]) => `<button class="tf ${v === state.tf ? 'on' : ''}" data-tf="${v}">${l}</button>`).join('');
   const chip = ([v, l]: [string, string, number]) => `<button class="${v === state.tf ? 'on' : ''}${canTf(cur().src, v) ? '' : ' na'}" data-tf="${v}">${l}<i class="tstar${tfFav.includes(v) ? ' fav' : ''}" data-fav="${v}"><svg viewBox="0 0 28 28"><path d="m14 4 3 6.3 6.8.8-5 4.7 1.3 6.8L14 19.3 7.9 22.6l1.3-6.8-5-4.7 6.8-.8z"/></svg></i></button>`;
   const grp: [string, (ms: number) => boolean][] = [['Seconds', ms => ms < 60e3], ['Minutes', ms => ms >= 60e3 && ms < 3600e3], ['Hours', ms => ms >= 3600e3 && ms < 86400e3], ['Days', ms => ms >= 86400e3]];
