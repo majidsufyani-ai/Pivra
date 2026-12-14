@@ -135,14 +135,33 @@ async function loadAll() {
     paintPrice(); if ($('srch').classList.contains('open')) renderRes();
   } catch { /* ignore */ }
 }
+const POPULAR = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'TRX', 'AVAX', 'LINK', 'TON', 'SUI', 'DOT', 'LTC', 'SHIB', 'PEPE', 'NEAR', 'APT', 'ARB', 'OP'];
+const STABLE = new Set(['USDC', 'FDUSD', 'TUSD', 'USDP', 'DAI', 'EUR', 'AEUR', 'EURI', 'USD1', 'BFUSD', 'XUSD', 'USDE', 'PAXG']);
+const vol = (s: string) => tickers[s]?.v ?? 0;
+function rowHtml(s: string) {
+  const t = tickers[s]; const p = t && t.o ? (t.c - t.o) / t.o * 100 : 0;
+  return `<button class="row" data-s="${esc(s)}"><span class="n">${logo(nameOf(s))}${esc(nameOf(s))}<span class="q">/${esc(quoteOf(s))}</span></span><span class="p">${t ? fmtW(t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span></button>`;
+}
 function renderRes() {
   const q = ($('q') as HTMLInputElement).value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  let list = q ? all.filter(s => s.startsWith(q) || nameOf(s) === q) : all;
-  if (q) list = list.sort((a, b) => Number(nameOf(b) === q) - Number(nameOf(a) === q));
-  list = list.slice(0, 60);
-  $('res').innerHTML = list.length ? list.map(s => { const t = tickers[s]; const p = t && t.o ? (t.c - t.o) / t.o * 100 : 0;
-    return `<button class="row" data-s="${esc(s)}"><span class="n">${logo(nameOf(s))}${esc(nameOf(s))}<span class="q">/${esc(quoteOf(s))}</span></span><span class="p">${t ? fmtW(t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${(p >= 0 ? '+' : '') + p.toFixed(2)}%</span></button>`; }).join('')
-    : `<div class="empty">${all.length ? 'No results' : 'Loading markets…'}</div>`;
+  const head = (t: string) => `<div class="sh">${t}</div>`;
+  if (!q) {
+    // like TradingView: the best-known coins first, then the most traded USDT pairs
+    const pop = POPULAR.map(b => b + 'USDT').filter(s => !all.length || all.includes(s));
+    const popSet = new Set(pop);
+    const top = all.filter(s => quoteOf(s) === 'USDT' && !popSet.has(s) && !STABLE.has(nameOf(s))).slice(0, 40);
+    $('res').innerHTML = head('Popular') + pop.map(rowHtml).join('') + (top.length ? head('Most traded today') + top.map(rowHtml).join('') : '');
+    return;
+  }
+  const score = (s: string) => {
+    const base = nameOf(s), quote = quoteOf(s);
+    let sc = base === q ? 0 : s === q ? 0 : base.startsWith(q) ? 2 : 4;
+    if (quote !== 'USDT') sc += 1;
+    return sc;
+  };
+  const list = all.filter(s => s.startsWith(q) || nameOf(s).startsWith(q))
+    .sort((a, b) => score(a) - score(b) || vol(b) - vol(a)).slice(0, 60);
+  $('res').innerHTML = list.length ? list.map(rowHtml).join('') : `<div class="empty">${all.length ? 'No results' : 'Loading markets…'}</div>`;
 }
 function openSheet(id: string) { closeSheets(); $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; renderRes(); setTimeout(() => $('q').focus(), 0); } }
 function closeSheets() { for (const id of ['srch', 'tfS', 'veil']) $(id).classList.remove('open'); }
