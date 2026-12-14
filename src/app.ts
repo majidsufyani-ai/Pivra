@@ -104,6 +104,7 @@ function paintLegend(b: Bar | null) {
   $('lgOhlc').innerHTML = `<i>O <em class="${cl}">${fmtP(d.o)}</em></i><i>H <em class="${cl}">${fmtP(d.h)}</em></i><i>L <em class="${cl}">${fmtP(d.l)}</em></i><i>C <em class="${cl}">${fmtP(d.c)}</em></i><i class="${cl} nm">${pc >= 0 ? '+' : ''}${pc.toFixed(2)}%</i><i class="nm">Vol <em>${fmtV(d.v)}</em></i>`;
 }
 function paintPrice() {
+  paintDominance();
   const t = tickers[state.symbol]; if (!t) return;
   const sup = supplyOf(state.symbol); $('lgMcap').textContent = state.axis === 'mcap' && sup ? '· MCap ' + compact(t.c * sup) : ''; const p = t.o ? (t.c - t.o) / t.o * 100 : 0;
   $('lgLast').textContent = fmtP(t.c); $('lgLast').className = p >= 0 ? 'up' : 'dn';
@@ -172,7 +173,7 @@ $('q').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Ente
 $('res').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (r) { pick(r.dataset.s!); closeSheets(); } });
 $('veil').addEventListener('click', closeSheets);
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); else if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); openSheet('srch'); } });
-function pick(s: string) { if (s === state.symbol) return; state.symbol = s; store.set('symbol', s); load(); subTicker(); }
+function pick(s: string) { if (s === state.symbol) return; state.symbol = s; store.set('symbol', s); load(); subTicker(); paintDominance(); }
 function subTicker() {
   if (tws) { tws.onclose = null; tws.close(); }
   tws = new WebSocket(`${wss()}/ws/${state.symbol.toLowerCase()}@miniTicker`);
@@ -228,33 +229,43 @@ $('axBtn').addEventListener('click', () => { state.axis = state.axis === 'mcap' 
 // Wrapped, bridged and staked copies (WBTC, WETH, stETH, bridged USDT...) re-count assets already in
 // the total, so they are left out before taking the top 125.
 const DUP = /wrapped|bridged|staked|restak|liquid-stak|binance-peg|-peg-|(^|-)w(eth|btc|steth|eeth|bnb|sol|trx)$|cbbtc|lbtc|solv-btc|tbtc|rocket-pool-eth|coinbase-wrapped/i;
-interface Cap { key: string; name: string; cap: number }
-function dominanceFrom(list: Cap[], btcKey: string, ethKey: string) {
-  const coins = list.filter(c => c.cap > 0 && !DUP.test(c.key) && !DUP.test(c.name)).sort((a, b) => b.cap - a.cap).slice(0, 125);
-  const total = coins.reduce((a, c) => a + c.cap, 0);
-  const cap = (k: string) => coins.find(c => c.key === k)?.cap ?? 0;
-  return total ? { btc: cap(btcKey) / total * 100, eth: cap(ethKey) / total * 100 } : null;
+interface Cap { key: string; sym: string; name: string; cap: number }
+interface Dom { total: number; caps: Record<string, number> }
+// total = market cap of the top-125 coins (TradingView method); caps = market cap per ticker symbol
+function dominanceFrom(list: Cap[]): Dom | null {
+  const clean = list.filter(c => c.cap > 0 && !DUP.test(c.key) && !DUP.test(c.name)).sort((a, b) => b.cap - a.cap);
+  const total = clean.slice(0, 125).reduce((a, c) => a + c.cap, 0);
+  const caps: Record<string, number> = {};
+  for (const c of clean) { const k = c.sym.toUpperCase(); if (!(k in caps)) caps[k] = c.cap; }
+  return total ? { total, caps } : null;
 }
 async function fromCoinGecko() {
   const r = await fetch('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=1');
   if (!r.ok) throw new Error('coingecko ' + r.status);
   const j: any[] = await r.json();
-  return dominanceFrom(j.map(c => ({ key: String(c.id), name: String(c.name), cap: +c.market_cap || 0 })), 'bitcoin', 'ethereum');
+  return dominanceFrom(j.map(c => ({ key: String(c.id), sym: String(c.symbol), name: String(c.name), cap: +c.market_cap || 0 })));
 }
 async function fromCoinLore() {
   const pages = await Promise.all([0, 100].map(st => fetch(`https://api.coinlore.net/api/tickers/?start=${st}&limit=100`).then(r => r.json())));
-  const list: Cap[] = pages.flatMap((p: any) => (p.data || []).map((c: any) => ({ key: String(c.nameid || c.symbol), name: String(c.name), cap: +c.market_cap_usd || 0 })));
-  return dominanceFrom(list, 'bitcoin', 'ethereum');
+  const list: Cap[] = pages.flatMap((p: any) => (p.data || []).map((c: any) => ({ key: String(c.nameid || c.symbol), sym: String(c.symbol), name: String(c.name), cap: +c.market_cap_usd || 0 })));
+  return dominanceFrom(list);
 }
-function paintDominance(d: { btc: number; eth: number }) {
-  $('lgDom').innerHTML = `<i>BTC.D <b>${d.btc.toFixed(2)}%</b></i>` + (d.eth ? `<i>ETH.D <b class="e">${d.eth.toFixed(2)}%</b></i>` : '');
+var dom: Dom | null = store.get<Dom | null>('dom2', null);
+// Dominance of the coin on screen only: BTC.D on BTC pairs, ETH.D on ETH pairs, and so on
+function paintDominance() {
+  const el = $('lgDom'); const raw = nameOf(state.symbol);
+  if (!dom) { el.innerHTML = ''; return; }
+  const base = raw.replace(/^1000+/, '');
+  let cap = dom.caps[base];
+  if (!cap) { const sup = supplies[raw], t = tickers[state.symbol]; if (sup && t && USD_QUOTES.has(quoteOf(state.symbol))) cap = sup * t.c; }
+  el.innerHTML = cap ? `<i>${esc(base)}.D <b${base === 'BTC' ? '' : ' class="e"'}>${(cap / dom.total * 100).toFixed(cap / dom.total < 0.001 ? 4 : 2)}%</b></i>` : '';
 }
 let domRetry = 0;
 async function loadDominance() {
-  let d: { btc: number; eth: number } | null = null;
-  for (const src of [fromCoinGecko, fromCoinLore]) { try { d = await src(); if (d && d.btc) break; } catch { /* next source */ } }
-  if (d && d.btc) { paintDominance(d); store.set('dom', d); domRetry = 0; }
+  let d: Dom | null = null;
+  for (const src of [fromCoinGecko, fromCoinLore]) { try { d = await src(); if (d) break; } catch { /* next source */ } }
+  if (d) { dom = d; paintDominance(); store.set('dom2', d); domRetry = 0; }
   else if (domRetry++ < 5) setTimeout(loadDominance, 20000 * domRetry);
 }
-{ const cached = store.get<{ btc: number; eth: number } | null>('dom', null); if (cached && cached.btc) paintDominance(cached); }
+paintDominance();
 loadDominance(); setInterval(loadDominance, 180000);
