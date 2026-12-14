@@ -124,6 +124,18 @@ function openTrades(my: number) {
     if (!tradePaint) tradePaint = requestAnimationFrame(() => { tradePaint = 0; paintPrice(); if (!crossOn) paintLegend(null); });
   });
 }
+/** quietly catch up after the app was in the background or the connection dropped: no loading screen, view kept */
+let refreshing = false;
+async function refresh() {
+  if (refreshing || !chart.bars.length) return; refreshing = true; const my = req;
+  try { const { src, sym } = cur(); const j = await loadBars(src, sym, state.tf); if (my === req && j.length) { chart.mergeRecent(j); paintLegend(null); } }
+  catch { /* the live streams keep retrying */ } finally { refreshing = false; }
+}
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (hiddenAt && Date.now() - hiddenAt > 5000) { refresh(); loadAll(); }
+});
 function openWs(my: number) {
   const { src, sym } = cur(); let dropped = false;
   openTrades(my);
@@ -134,7 +146,7 @@ function openWs(my: number) {
     if (last && b.t === last.t && Date.now() - lastTrade.t < 3000 && lastTrade.p) b = { ...b, c: lastTrade.p, h: Math.max(b.h, lastTrade.p), l: Math.min(b.l, lastTrade.p) };
     chart.update(b); if (!crossOn) paintLegend(null);
   },
-    st => { if (my !== req) return; setStatus(st); if (st === 'err') dropped = true; else if (dropped) { dropped = false; load(); } });
+    st => { if (my !== req) return; setStatus(st); if (st === 'err') dropped = true; else if (dropped) { dropped = false; refresh(); } });
 }
 function setStatus(c: string) { $('dot').className = 'dot ' + c; }
 

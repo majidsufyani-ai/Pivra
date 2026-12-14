@@ -129,6 +129,18 @@ export class Chart {
     this.invalidate();
   }
 
+  /** merge freshly fetched recent candles without touching the view (no reload, no jump) */
+  mergeRecent(fresh: Bar[]) {
+    if (!fresh.length || !this.bars.length) { if (fresh.length) this.setData(fresh, this.intervalMs); return; }
+    const n0 = this.bars.length, first = fresh[0].t;
+    let cut = this.bars.length; while (cut > 0 && this.bars[cut - 1].t >= first) cut--;
+    if (cut === 0 && this.bars[0].t < first) cut = this.bars.length;
+    this.bars = this.bars.slice(0, cut).concat(fresh);
+    // stay on the latest candle if we were there; otherwise keep the same candles on screen
+    if (!this.isAtLatest()) this.rightOffset -= this.bars.length - n0;
+    this.clampOffset(); this.invalidate();
+  }
+
   update(bar: Bar) {
     const last = this.bars[this.bars.length - 1];
     if (last && last.t === bar.t) this.bars[this.bars.length - 1] = bar;
