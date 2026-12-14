@@ -177,10 +177,25 @@ onTap($('tfgrid'), el => {
   const st = el.closest<HTMLElement>('[data-fav]');
   if (st) { const v = st.dataset.fav!; tfFav = tfFav.includes(v) ? tfFav.filter(x => x !== v) : [...tfFav, v]; store.set('tffav', tfFav); const y = $('tfgrid').scrollTop; renderTfs(); $('tfgrid').scrollTop = y; return; }
   const r = el.closest<HTMLElement>('[data-rng]');
-  if (r) { const R = RANGES.find(x => x[0] === r.dataset.rng)!; closeSheets(); pendingRange = R[2]; if (R[1] === state.tf) { const p = pendingRange; pendingRange = null; const bars = chart.bars, last = bars[bars.length - 1].t; chart.showRange(p === 'all' ? bars[0].t : p === 'ytd' ? new Date(new Date().getFullYear(), 0, 1).getTime() : last - (p as number), last); } else { state.tf = R[1]; store.set('tf', R[1]); renderTfs(); load(); } return; }
+  if (r) { const R = RANGES.find(x => x[0] === r.dataset.rng)!; closeSheets(); showRangeKeepTf(R[2]); return; }
   if (el.closest('[data-goto]')) { const inp = $('gotoDate') as HTMLInputElement; try { (inp as any).showPicker(); } catch { inp.click(); } return; }
   const b = el.closest<HTMLElement>('[data-tf]'); if (b) { setTf(b.dataset.tf!); closeSheets(); }
 });
+/** date range on the current timeframe: load older candles if needed, then fit the range on screen */
+async function showRangeKeepTf(p: number | 'ytd' | 'all') {
+  if (!chart.bars.length) return;
+  const my = req, last = chart.bars[chart.bars.length - 1].t;
+  const from = p === 'all' ? 0 : p === 'ytd' ? new Date(new Date().getFullYear(), 0, 1).getTime() : last - p;
+  // never fetch more than the screen can show
+  const maxBars = Math.ceil(chart.plotWidth / 0.6) + 10;
+  for (let k = 0; k < 30 && chart.bars[0].t > from && chart.bars.length < maxBars; k++) {
+    try { const j = await api(`/klines?symbol=${state.symbol}&interval=${state.tf}&limit=1000&endTime=${chart.bars[0].t - 1}`); if (my !== req || !Array.isArray(j) || !j.length) break; chart.prependHistory(j.map(toBar)); } catch { break; }
+  }
+  if (my !== req) return;
+  const f = Math.max(from, chart.bars[0].t);
+  chart.showRange(f, last);
+  if (chart.timeToIndex(last) - chart.timeToIndex(f) > chart.plotWidth / 0.6) toast(`Too many ${tfLabel(state.tf)} candles to fit — showing the most recent part`);
+}
 // "Go to": load older candles until the date is in the chart, then centre it
 $('gotoDate').addEventListener('change', async e => {
   const v = (e.target as HTMLInputElement).value; if (!v) return;
