@@ -15,7 +15,7 @@ export interface Source {
   streamTicker(sym: string, onTick: (t: Tick) => void): () => void;
 }
 
-export const QUOTES = ['USDT', 'USDC', 'FDUSD', 'USD1', 'TUSD', 'DAI', 'BTC', 'ETH', 'BNB', 'EUR', 'TRY', 'BRL', 'JPY'];
+export const QUOTES = ['USDT', 'USDC', 'FDUSD', 'USD1', 'TUSD', 'DAI', 'USD', 'BTC', 'ETH', 'BNB', 'EUR', 'TRY', 'BRL', 'JPY'];
 export const splitPair = (s: string) => { const q = QUOTES.find(q => s.endsWith(q) && s.length > q.length); return q ? { base: s.slice(0, -q.length), quote: q } : { base: s, quote: '' }; };
 const dec = (s: string) => { const x = String(+s); return x.includes('.') ? x.split('.')[1].length : 0; };
 const ALL_TFS = ['1s', '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w', '1M'];
@@ -146,7 +146,186 @@ const okx: Source = {
   },
 };
 
-export const SOURCES: Source[] = [binance, bybit, okx];
+
+/** live candles by polling the latest two candles (exchanges whose streams need tokens or binary formats) */
+function pollKlines(get: () => Promise<Bar[]>, onBar: (b: Bar) => void, onStatus: (s: 'live' | 'err') => void, every = 3000) {
+  let stop = false, t = 0;
+  const tick = async () => { if (stop) return; try { const b = await get(); for (const x of b.slice(-2)) onBar(x); onStatus('live'); } catch { onStatus('err'); } t = window.setTimeout(tick, every); };
+  t = window.setTimeout(tick, every);
+  return () => { stop = true; clearTimeout(t); };
+}
+function pollTicker(get: () => Promise<Tick | null>, onTick: (t: Tick) => void, every = 5000) {
+  let stop = false, t = 0;
+  const tick = async () => { if (stop) return; try { const x = await get(); if (x) onTick(x); } catch { /* next time */ } t = window.setTimeout(tick, every); };
+  tick();
+  return () => { stop = true; clearTimeout(t); };
+}
+const IVMS: Record<string, number> = { '1s': 1e3, '1m': 6e4, '3m': 18e4, '5m': 3e5, '15m': 9e5, '30m': 18e5, '1h': 36e5, '2h': 72e5, '4h': 144e5, '6h': 216e5, '8h': 288e5, '12h': 432e5, '1d': 864e5, '3d': 2592e5, '1w': 6048e5, '1M': 2592e6 };
+
+// ---------------- Coinbase (Exchange API, USD pairs) ----------------
+const CB = 'https://api.exchange.coinbase.com';
+const CB_G: Record<string, number> = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '6h': 21600, '1d': 86400 };
+const cbId = (sym: string) => { const { base, quote } = splitPair(sym); return `${base}-${quote}`; };
+const cbBars = (rows: any[]): Bar[] => rows.map(r => ({ t: r[0] * 1000, o: +r[3], h: +r[2], l: +r[1], c: +r[4], v: +r[5] })).reverse();
+const coinbase: Source = {
+  id: 'coinbase', name: 'Coinbase', tfs: new Set(Object.keys(CB_G)),
+  async info(sym) {
+    const s = await getJson(`${CB}/products/${cbId(sym)}`);
+    return { base: s.base_currency, quote: s.quote_currency, pp: dec(s.quote_increment) };
+  },
+  async klines(sym, tf, end) {
+    // 300 candles per request: three requests make ~900
+    const g = CB_G[tf], id = cbId(sym); let to = end ?? Date.now(); let out: Bar[] = [];
+    for (let k = 0; k < 3; k++) {
+      const from = to - g * 1000 * 300;
+      const j = await getJson(`${CB}/products/${id}/candles?granularity=${g}&start=${new Date(from).toISOString()}&end=${new Date(to).toISOString()}`);
+      const b = cbBars(j); if (!b.length) break; out = b.concat(out); to = b[0].t - 1;
+    }
+    return out;
+  },
+  async tickers() {
+    const list: any[] = await getJson(`${CB}/products`); const out: Record<string, Tick> = {};
+    const live = list.filter(p => p.status === 'online' && !p.trading_disabled && ['USD', 'USDC', 'USDT', 'EUR', 'BTC'].includes(p.quote_currency));
+    let stats: Record<string, any> = {};
+    try { stats = await getJson(`${CB}/products/stats`); } catch { /* prices fill in when opened */ }
+    for (const p of live) {
+      const st = stats[p.id]?.stats_24hour; const c = st ? +st.last : 0, o = st ? +st.open : 0;
+      out[p.base_currency + p.quote_currency] = { c, o, v: st ? +st.volume * c : 1, base: p.base_currency, quote: p.quote_currency };
+    }
+    return out;
+  },
+  streamKlines(sym, tf, onBar, onStatus) {
+    const g = CB_G[tf];
+    return pollKlines(async () => cbBars(await getJson(`${CB}/products/${cbId(sym)}/candles?granularity=${g}&start=${new Date(Date.now() - g * 3000).toISOString()}&end=${new Date().toISOString()}`)), onBar, onStatus);
+  },
+  streamTicker(sym, onTick) {
+    return liveSocket(['wss://ws-feed.exchange.coinbase.com'], JSON.stringify({ type: 'subscribe', product_ids: [cbId(sym)], channels: ['ticker'] }), null,
+      d => { if (d.type === 'ticker') onTick({ c: +d.price, o: +d.open_24h, v: +d.volume_24h * +d.price }); });
+  },
+};
+
+// ---------------- Bitget (spot) ----------------
+const BG = 'https://api.bitget.com/api/v2/spot';
+const BG_G: Record<string, string> = { '1m': '1min', '3m': '3min', '5m': '5min', '15m': '15min', '30m': '30min', '1h': '1h', '4h': '4h', '6h': '6h', '12h': '12h', '1d': '1day', '3d': '3day', '1w': '1week', '1M': '1M' };
+const BG_WS: Record<string, string> = { '1m': '1m', '3m': '3m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1H', '4h': '4H', '6h': '6H', '12h': '12H', '1d': '1D', '3d': '3D', '1w': '1W', '1M': '1M' };
+const bgBars = (rows: any[]): Bar[] => rows.map(r => ({ t: +r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] })).sort((a, b) => a.t - b.t);
+const bitget: Source = {
+  id: 'bitget', name: 'Bitget', tfs: new Set(Object.keys(BG_G)),
+  async info(sym) {
+    const j = await getJson(`${BG}/public/symbols?symbol=${sym}`); const s = j.data?.[0];
+    return s ? { base: s.baseCoin, quote: s.quoteCoin, pp: +s.pricePrecision } : { ...splitPair(sym), pp: 2 };
+  },
+  async klines(sym, tf, end) {
+    if (!end) return bgBars((await getJson(`${BG}/market/candles?symbol=${sym}&granularity=${BG_G[tf]}&limit=1000`)).data ?? []);
+    let out: Bar[] = [], e = end;
+    for (let k = 0; k < 5; k++) {
+      const b = bgBars((await getJson(`${BG}/market/history-candles?symbol=${sym}&granularity=${BG_G[tf]}&endTime=${e}&limit=200`)).data ?? []);
+      if (!b.length) break; out = b.concat(out); e = b[0].t - 1;
+    }
+    return out;
+  },
+  async tickers() {
+    const j = await getJson(`${BG}/market/tickers`); const out: Record<string, Tick> = {};
+    for (const t of j.data ?? []) if (+t.quoteVolume > 0) out[t.symbol] = { c: +t.lastPr, o: +t.open, v: +t.quoteVolume };
+    return out;
+  },
+  streamKlines(sym, tf, onBar, onStatus) {
+    return liveSocket(['wss://ws.bitget.com/v2/ws/public'], JSON.stringify({ op: 'subscribe', args: [{ instType: 'SPOT', channel: 'candle' + BG_WS[tf], instId: sym }] }), { msg: 'ping', every: 25000 },
+      d => { if (String(d.arg?.channel || '').startsWith('candle') && Array.isArray(d.data)) for (const b of bgBars(d.data)) onBar(b); }, onStatus);
+  },
+  streamTicker(sym, onTick) {
+    return liveSocket(['wss://ws.bitget.com/v2/ws/public'], JSON.stringify({ op: 'subscribe', args: [{ instType: 'SPOT', channel: 'ticker', instId: sym }] }), { msg: 'ping', every: 25000 },
+      d => { const t = d.data?.[0]; if (d.arg?.channel === 'ticker' && t) onTick({ c: +t.lastPr, o: +t.open24h, v: +t.quoteVolume }); });
+  },
+};
+
+// ---------------- KuCoin (spot) ----------------
+const KC = 'https://api.kucoin.com/api';
+const KC_T: Record<string, string> = { '1m': '1min', '3m': '3min', '5m': '5min', '15m': '15min', '30m': '30min', '1h': '1hour', '2h': '2hour', '4h': '4hour', '6h': '6hour', '8h': '8hour', '12h': '12hour', '1d': '1day', '1w': '1week', '1M': '1month' };
+const kcIds: Record<string, string> = {};
+const kcId = (sym: string) => kcIds[sym] ?? (({ base, quote }) => `${base}-${quote}`)(splitPair(sym));
+const kcBars = (rows: any[]): Bar[] => rows.map(r => ({ t: +r[0] * 1000, o: +r[1], c: +r[2], h: +r[3], l: +r[4], v: +r[5] })).reverse();
+const kucoin: Source = {
+  id: 'kucoin', name: 'KuCoin', tfs: new Set(Object.keys(KC_T)),
+  async info(sym) {
+    const s = (await getJson(`${KC}/v2/symbols/${kcId(sym)}`)).data;
+    return s ? { base: s.baseCurrency, quote: s.quoteCurrency, pp: dec(s.priceIncrement) } : { ...splitPair(sym), pp: 2 };
+  },
+  async klines(sym, tf, end) {
+    const ms = IVMS[tf], to = Math.floor((end ?? Date.now()) / 1000), from = to - Math.floor(ms / 1000) * 1000;
+    return kcBars((await getJson(`${KC}/v1/market/candles?type=${KC_T[tf]}&symbol=${kcId(sym)}&startAt=${from}&endAt=${to}`)).data ?? []);
+  },
+  async tickers() {
+    const j = await getJson(`${KC}/v1/market/allTickers`); const out: Record<string, Tick> = {};
+    for (const t of j.data?.ticker ?? []) {
+      const [base, quote] = String(t.symbol).split('-'); const sym = base + quote; kcIds[sym] = t.symbol;
+      const c = +t.last, r = +t.changeRate; if (+t.volValue > 0) out[sym] = { c, o: c / (1 + r), v: +t.volValue, base, quote };
+    }
+    return out;
+  },
+  streamKlines(sym, tf, onBar, onStatus) {
+    const ms = IVMS[tf];
+    return pollKlines(async () => { const to = Math.floor(Date.now() / 1000); return kcBars((await getJson(`${KC}/v1/market/candles?type=${KC_T[tf]}&symbol=${kcId(sym)}&startAt=${to - Math.floor(ms / 1000) * 3}&endAt=${to}`)).data ?? []); }, onBar, onStatus);
+  },
+  streamTicker(sym, onTick) {
+    return pollTicker(async () => { const t = (await getJson(`${KC}/v1/market/stats?symbol=${kcId(sym)}`)).data; return t ? { c: +t.last, o: +t.last / (1 + +t.changeRate), v: +t.volValue } : null; }, onTick);
+  },
+};
+
+// ---------------- Gate (spot) ----------------
+const GT = 'https://api.gateio.ws/api/v4/spot';
+const GT_I: Record<string, string> = { '1m': '1m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1h', '4h': '4h', '8h': '8h', '1d': '1d', '1w': '7d', '1M': '30d' };
+const gtId = (sym: string) => (({ base, quote }) => `${base}_${quote}`)(splitPair(sym));
+const gtBars = (rows: any[]): Bar[] => rows.map(r => ({ t: +r[0] * 1000, o: +r[5], h: +r[3], l: +r[4], c: +r[2], v: +r[6] }));
+const gate: Source = {
+  id: 'gate', name: 'Gate', tfs: new Set(Object.keys(GT_I)),
+  async info(sym) {
+    const s = await getJson(`${GT}/currency_pairs/${gtId(sym)}`);
+    return { base: s.base, quote: s.quote, pp: +s.precision };
+  },
+  async klines(sym, tf, end) {
+    const to = Math.floor((end ?? Date.now()) / 1000), from = to - Math.floor(IVMS[tf] / 1000) * 999;
+    return gtBars(await getJson(`${GT}/candlesticks?currency_pair=${gtId(sym)}&interval=${GT_I[tf]}&from=${from}&to=${to}`));
+  },
+  async tickers() {
+    const j: any[] = await getJson(`${GT}/tickers`); const out: Record<string, Tick> = {};
+    for (const t of j) {
+      const [base, quote] = String(t.currency_pair).split('_'); const c = +t.last, p = +t.change_percentage;
+      if (+t.quote_volume > 0) out[base + quote] = { c, o: c / (1 + p / 100), v: +t.quote_volume, base, quote };
+    }
+    return out;
+  },
+  streamKlines(sym, tf, onBar, onStatus) {
+    return liveSocket(['wss://api.gateio.ws/ws/v4/'], JSON.stringify({ time: Math.floor(Date.now() / 1000), channel: 'spot.candlesticks', event: 'subscribe', payload: [GT_I[tf], gtId(sym)] }), { msg: JSON.stringify({ channel: 'spot.ping' }), every: 20000 },
+      d => { const r = d.result; if (d.channel === 'spot.candlesticks' && d.event === 'update' && r) onBar({ t: +r.t * 1000, o: +r.o, h: +r.h, l: +r.l, c: +r.c, v: +r.a }); }, onStatus);
+  },
+  streamTicker(sym, onTick) {
+    return liveSocket(['wss://api.gateio.ws/ws/v4/'], JSON.stringify({ time: Math.floor(Date.now() / 1000), channel: 'spot.tickers', event: 'subscribe', payload: [gtId(sym)] }), { msg: JSON.stringify({ channel: 'spot.ping' }), every: 20000 },
+      d => { const r = d.result; if (d.channel === 'spot.tickers' && d.event === 'update' && r) { const c = +r.last; onTick({ c, o: c / (1 + +r.change_percentage / 100), v: +r.quote_volume }); } });
+  },
+};
+
+// ---------------- MEXC (spot, Binance-style REST) ----------------
+const MX = 'https://api.mexc.com/api/v3';
+const MX_I: Record<string, string> = { '1m': '1m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '60m', '4h': '4h', '1d': '1d', '1w': '1W', '1M': '1M' };
+const mxBars = (rows: any[]): Bar[] => rows.map(r => ({ t: +r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] }));
+const mexc: Source = {
+  id: 'mexc', name: 'MEXC', tfs: new Set(Object.keys(MX_I)),
+  async info(sym) {
+    const s = (await getJson(`${MX}/exchangeInfo?symbol=${sym}`)).symbols?.[0];
+    return s ? { base: s.baseAsset, quote: s.quoteAsset, pp: +(s.quotePrecision ?? s.quoteAssetPrecision ?? 2) } : { ...splitPair(sym), pp: 2 };
+  },
+  async klines(sym, tf, end) { return mxBars(await getJson(`${MX}/klines?symbol=${sym}&interval=${MX_I[tf]}&limit=1000${end ? `&endTime=${end}` : ''}`)); },
+  async tickers() {
+    const j: any[] = await getJson(`${MX}/ticker/24hr`); const out: Record<string, Tick> = {};
+    for (const t of j) if (+t.quoteVolume > 0) out[t.symbol] = { c: +t.lastPrice, o: +t.openPrice, v: +t.quoteVolume };
+    return out;
+  },
+  streamKlines(sym, tf, onBar, onStatus) { return pollKlines(async () => mxBars(await getJson(`${MX}/klines?symbol=${sym}&interval=${MX_I[tf]}&limit=2`)), onBar, onStatus); },
+  streamTicker(sym, onTick) { return pollTicker(async () => { const t = await getJson(`${MX}/ticker/24hr?symbol=${sym}`); return { c: +t.lastPrice, o: +t.openPrice, v: +t.quoteVolume }; }, onTick); },
+};
+
+export const SOURCES: Source[] = [binance, bybit, okx, coinbase, bitget, kucoin, gate, mexc];
 export const SRC: Record<string, Source> = Object.fromEntries(SOURCES.map(s => [s.id, s]));
 /** symbols are "BTCUSDT" on Binance (kept as before) and "BYBIT:BTCUSDT" / "OKX:BTCUSDT" elsewhere */
 export function parseSym(key: string): { src: Source; sym: string } {
