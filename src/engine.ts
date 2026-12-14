@@ -312,10 +312,14 @@ export class Chart {
     const d = new Date(t);
     const M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const p2 = (n: number) => String(n).padStart(2, '0');
-    if (d.getMonth() === 0 && d.getDate() === 1 && d.getHours() === 0 && step >= 86400e3) return { label: String(d.getFullYear()), major: true };
-    if (step >= 2629800e3) return { label: M[d.getMonth()], major: d.getMonth() === 0 };
-    if (d.getHours() === 0 && d.getMinutes() === 0) return { label: d.getDate() === 1 ? M[d.getMonth()] : String(d.getDate()), major: true };
-    if (step >= 86400e3) return { label: String(d.getDate()), major: false };
+    const year = { label: String(d.getFullYear()), major: true };
+    // monthly / quarterly / yearly steps: January becomes the year, other months their name
+    if (step >= 2629800e3) return d.getMonth() === 0 ? year : { label: M[d.getMonth()], major: false };
+    const dayStart = step >= 86400e3 || (d.getHours() === 0 && d.getMinutes() === 0);
+    if (dayStart) {
+      if (d.getDate() === 1) return d.getMonth() === 0 ? year : { label: M[d.getMonth()], major: true };
+      return { label: String(d.getDate()), major: step < 86400e3 };
+    }
     return { label: `${p2(d.getHours())}:${p2(d.getMinutes())}`, major: false };
   }
 
