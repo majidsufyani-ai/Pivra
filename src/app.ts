@@ -154,8 +154,6 @@ function renderTfs() {
   const chip = ([v, l]: [string, string, number]) => `<button class="${v === state.tf ? 'on' : ''}" data-tf="${v}">${l}<i class="tstar${tfFav.includes(v) ? ' fav' : ''}" data-fav="${v}"><svg viewBox="0 0 28 28"><path d="m14 4 3 6.3 6.8.8-5 4.7 1.3 6.8L14 19.3 7.9 22.6l1.3-6.8-5-4.7 6.8-.8z"/></svg></i></button>`;
   const grp: [string, (ms: number) => boolean][] = [['Seconds', ms => ms < 60e3], ['Minutes', ms => ms >= 60e3 && ms < 3600e3], ['Hours', ms => ms >= 3600e3 && ms < 86400e3], ['Days', ms => ms >= 86400e3]];
   $('tfgrid').innerHTML =
-    `<div class="rng">${RANGES.map(([n]) => `<button data-rng="${n}">${n}</button>`).join('')}<button data-goto="1"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="m17 17 6 6"/></svg>Go to</button></div>` +
-    `<h4 class="ivh">Interval</h4>` +
     (fav.length ? `<div class="dsec">Favorites</div><div class="tfrow fav">${fav.map(chip).join('')}</div>` : '') +
     grp.map(([name, f]) => `<div class="dsec">${name}</div><div class="tfrow">${TFS.filter(t => f(t[2])).map(chip).join('')}</div>`).join('');
   $('tfTxt').textContent = tfLabel(state.tf);
