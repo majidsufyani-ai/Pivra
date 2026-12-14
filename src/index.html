@@ -37,6 +37,10 @@ svg{display:block}
 .lg1 .m{color:var(--mute);font-size:12px}
 .lg2{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin-top:2px}
 .lg2 i{font-style:normal}.lg2 em{font-style:normal;color:var(--ink)}
+.ic{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;overflow:hidden;flex:none;vertical-align:middle;color:#fff;font-weight:700;font-size:11px;line-height:1}
+.ic img{width:100%;height:100%;display:block}
+.ic.sm{width:18px;height:18px}.ic.lg{width:22px;height:22px;align-self:center}
+.row .n{display:flex;align-items:center;gap:8px}
 .latest{position:absolute;right:78px;bottom:36px;display:none;background:var(--panel2);border:1px solid var(--line);border-radius:8px;width:38px;height:38px;place-items:center}
 .latest.show{display:grid}
 .latest svg{width:18px;height:18px}
@@ -69,7 +73,7 @@ svg{display:block}
 <div class="app">
 <header class="top">
   <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#19c3e6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l6 9 4-6 8 7"/><circle cx="9" cy="17" r="2.2" fill="#19c3e6" stroke="none"/></svg><span class="lt">Pivra</span></div>
-  <button class="tb" id="symBtn" aria-label="Search symbol"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><b id="symTxt">BTCUSDT</b></button>
+  <button class="tb" id="symBtn" aria-label="Search symbol"><span id="symLogo"></span><b id="symTxt">BTCUSDT</b></button>
   <div class="vr"></div>
   <div class="tfs" id="tfs"></div>
   <button class="tb tfBtn" id="tfBtn"><b id="tfTxt">1H</b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px"><path d="m6 9 6 6 6-6"/></svg></button>
@@ -80,7 +84,7 @@ svg{display:block}
   <div id="chart"></div>
   <div class="load" id="load">Loading…</div>
   <div class="legend">
-    <div class="lg1"><span class="s" id="lgSym">—</span><span class="m" id="lgTf"></span><b id="lgLast">—</b><span id="lgChg" style="font-size:12px"></span></div>
+    <div class="lg1"><span id="lgLogo"></span><span class="s" id="lgSym">—</span><span class="m" id="lgTf"></span><span class="m nm">· Binance</span><b id="lgLast">—</b><span id="lgChg" style="font-size:12px"></span></div>
     <div class="lg2" id="lgOhlc"></div>
   </div>
   <button class="latest" id="latest" aria-label="Go to latest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 6 6 6-6 6M19 5v14"/></svg></button>

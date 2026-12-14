@@ -2,9 +2,10 @@
 # Build and publish the app to the gh-pages branch (GitHub Pages).
 set -euo pipefail
 cd "$(dirname "$0")"
+node scripts/icons.mjs
 python3 build.py
 tmp=$(mktemp -d)
-cp docs/index.html "$tmp/index.html"; touch "$tmp/.nojekyll"
+cp docs/index.html "$tmp/index.html"; cp -r public/icons "$tmp/icons"; touch "$tmp/.nojekyll"
 cd "$tmp"
 git init -q -b gh-pages
 git add -A

@@ -3,6 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "description": "Pivra — fast crypto charting with its own chart engine",
-  "scripts": { "build": "python3 build.py" },
-  "devDependencies": { "esbuild": "^0.28.2", "typescript": "^5.9.0" }
+  "scripts": {
+    "build": "python3 build.py"
+  },
+  "devDependencies": {
+    "@web3icons/core": "^4.0.62",
+    "cryptocurrency-icons": "^0.18.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.0"
+  }
 }

@@ -21,6 +21,10 @@ const store = {
   get<T>(k: string, d: T): T { try { const v = localStorage.getItem('pivra_' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k: string, v: unknown) { try { localStorage.setItem('pivra_' + k, JSON.stringify(v)); } catch { /* ignore */ } },
 };
+const logoColor = (s: string) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return `hsl(${h % 360} 55% 45%)`; };
+/** Coin logo: our hosted icon, or a coloured letter badge when we have none */
+const logo = (base: string, cls = 'ic') => `<span class="${cls}" style="background:${logoColor(base)}" data-l="${esc(base.slice(0, 1))}"><img src="icons/${esc(base.replace(/^1000+/, ''))}.svg" alt="" loading="lazy"></span>`;
+document.addEventListener('error', e => { const t = e.target as HTMLElement; if (t.tagName === 'IMG' && t.parentElement?.dataset.l !== undefined) { const p = t.parentElement; p.textContent = p.dataset.l!; p.classList.add('letter'); } }, true);
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
 const TFS: [string, string, number][] = [
@@ -66,7 +70,7 @@ async function load() {
       meta[sym] = s ? { base: s.baseAsset, quote: s.quoteAsset, pp: pf ? dec(pf.tickSize) : 2 } : { base: sym, quote: '', pp: 2 };
     }
     const m = meta[sym];
-    $('symTxt').textContent = m.base + m.quote; document.title = `${m.base} · Pivra`;
+    $('symTxt').textContent = m.base + m.quote; $('symLogo').innerHTML = logo(m.base, 'ic sm'); document.title = `${m.base} · Pivra`;
     const j = await api(`/klines?symbol=${sym}&interval=${state.tf}&limit=1000`); if (my !== req) return;
     chart.pricePrecision = m.pp;
     chart.setData(j.map(toBar), tfMs(state.tf));
@@ -92,8 +96,10 @@ const fmtV = (v: number) => v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (
 function paintLegend(b: Bar | null) {
   crossOn = !!b; const d = b ?? chart.bars[chart.bars.length - 1]; if (!d) return;
   const m = meta[state.symbol];
+  const lgKey = m ? m.base : state.symbol;
+  if ($('lgLogo').dataset.k !== lgKey) { $('lgLogo').dataset.k = lgKey; $('lgLogo').innerHTML = logo(lgKey, 'ic lg'); }
   $('lgSym').textContent = m ? `${m.base}/${m.quote}` : state.symbol;
-  $('lgTf').textContent = '· ' + tfLabel(state.tf) + ' · Binance';
+  $('lgTf').textContent = '· ' + tfLabel(state.tf);
   const ch = d.c - d.o, pc = d.o ? ch / d.o * 100 : 0, cl = ch >= 0 ? 'up' : 'dn';
   $('lgOhlc').innerHTML = `<i>O <em class="${cl}">${fmtP(d.o)}</em></i><i>H <em class="${cl}">${fmtP(d.h)}</em></i><i>L <em class="${cl}">${fmtP(d.l)}</em></i><i>C <em class="${cl}">${fmtP(d.c)}</em></i><i class="${cl} nm">${pc >= 0 ? '+' : ''}${pc.toFixed(2)}%</i><i class="nm">Vol <em>${fmtV(d.v)}</em></i>`;
 }
@@ -135,7 +141,7 @@ function renderRes() {
   if (q) list = list.sort((a, b) => Number(nameOf(b) === q) - Number(nameOf(a) === q));
   list = list.slice(0, 60);
   $('res').innerHTML = list.length ? list.map(s => { const t = tickers[s]; const p = t && t.o ? (t.c - t.o) / t.o * 100 : 0;
-    return `<button class="row" data-s="${esc(s)}"><span class="n">${esc(nameOf(s))}<span class="q">/${esc(quoteOf(s))}</span></span><span class="p">${t ? fmtW(t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${(p >= 0 ? '+' : '') + p.toFixed(2)}%</span></button>`; }).join('')
+    return `<button class="row" data-s="${esc(s)}"><span class="n">${logo(nameOf(s))}${esc(nameOf(s))}<span class="q">/${esc(quoteOf(s))}</span></span><span class="p">${t ? fmtW(t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${(p >= 0 ? '+' : '') + p.toFixed(2)}%</span></button>`; }).join('')
     : `<div class="empty">${all.length ? 'No results' : 'Loading markets…'}</div>`;
 }
 function openSheet(id: string) { closeSheets(); $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; renderRes(); setTimeout(() => $('q').focus(), 0); } }
