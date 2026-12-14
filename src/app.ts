@@ -1,6 +1,6 @@
 import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
-import { SOURCES, parseSym, keyOf, splitPair } from './sources';
+import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars } from './sources';
 
 let lastErr = '';
 const $ = (id: string) => document.getElementById(id)!;
@@ -29,12 +29,12 @@ function saveLogos(list: { sym: string; img: string }[]) {
 function refreshLogos() { $('lgLogo').innerHTML = logo(nameOf(state.symbol), 'ic lg'); const sl = document.getElementById('symLogo'); if (sl) sl.innerHTML = logo(nameOf(state.symbol), 'ic sm'); }
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
-const TFS: [string, string, number][] = [
-  ['1s', '1s', 1e3],
-  ['1m', '1m', 60e3], ['3m', '3m', 180e3], ['5m', '5m', 300e3], ['15m', '15m', 900e3], ['30m', '30m', 1800e3],
-  ['1h', '1H', 3600e3], ['2h', '2H', 7200e3], ['4h', '4H', 14400e3], ['6h', '6H', 21600e3], ['8h', '8H', 28800e3], ['12h', '12H', 43200e3],
-  ['1d', '1D', 86400e3], ['3d', '3D', 259200e3], ['1w', '1W', 604800e3], ['1M', '1M', 2592000e3],
-];
+/** built-in timeframes (any the exchange lacks are built by Pivra from smaller candles) + the user's own */
+const TF_BUILTIN = ['1s', '5s', '10s', '15s', '30s', '45s', '1m', '2m', '3m', '5m', '10m', '15m', '30m', '45m', '1h', '2h', '3h', '4h', '6h', '8h', '12h', '1d', '2d', '3d', '1w', '1M', '3M', '6M', '12M'];
+let tfCustom: string[] = store.get<string[]>('tfcustom', []).filter(x => parseTf(x));
+let TFS: [string, string, number][] = [];
+function buildTfs() { TFS = [...new Set([...TF_BUILTIN, ...tfCustom])].map(id => parseTf(id)!).sort((a, b) => a.ms - b.ms).map(t => [t.id, t.label, t.ms]); }
+buildTfs();
 const TF_DEF = ['1m', '5m', '15m', '1h', '4h', '1d', '1w'];
 let tfFav: string[] = store.get<string[]>('tffav', TF_DEF);
 if (!Array.isArray(tfFav) || !tfFav.length) tfFav = TF_DEF.slice();
@@ -62,10 +62,10 @@ const drawings = mountDrawingUI(chart, store, m => toast(m));
 drawings.setSymbol(state.symbol);
 (window as any).__dw = drawings;
 
-const tfMs = (tf: string) => (TFS.find(t => t[0] === tf) || TFS[5])[2];
-const tfLabel = (tf: string) => (TFS.find(t => t[0] === tf) || TFS[5])[1];
+const tfMs = (tf: string) => parseTf(tf)?.ms ?? 36e5;
+const tfLabel = (tf: string) => parseTf(tf)?.label ?? tf;
 const cur = () => parseSym(state.symbol);
-const olderBars = (end: number) => { const { src, sym } = cur(); return src.klines(sym, state.tf, end); };
+const olderBars = (end: number) => { const { src, sym } = cur(); return loadBars(src, sym, state.tf, end); };
 
 let loadingHistory = false;
 chart.events.onNeedHistory = async (oldest) => {
@@ -82,13 +82,13 @@ async function load() {
   const my = ++req; closeWs();
   $('load').style.display = 'grid'; $('load').textContent = 'Loading…';
   const key = state.symbol, { src, sym } = cur();
-  if (!src.tfs.has(state.tf)) { toast(`${tfLabel(state.tf)} is not available on ${src.name} — showing 1H`); state.tf = '1h'; store.set('tf', '1h'); renderTfs(); }
+  if (!canTf(src, state.tf)) { toast(`${tfLabel(state.tf)} is not available on ${src.name} — showing 1H`); state.tf = '1h'; store.set('tf', '1h'); renderTfs(); }
   $('lgEx').textContent = '· ' + src.name;
   try {
     if (!meta[key]) meta[key] = await src.info(sym);
     const m = meta[key];
     $('symTxt').textContent = m.base + m.quote; $('symLogo').innerHTML = logo(m.base, 'ic sm'); document.title = `${m.base} · Pivra`;
-    const j = await src.klines(sym, state.tf); if (my !== req) return;
+    const j = await loadBars(src, sym, state.tf); if (my !== req) return;
     if (!j.length) throw new Error('no candles from ' + src.name);
     chart.pricePrecision = m.pp;
     chart.setData(j, tfMs(state.tf));
@@ -107,7 +107,7 @@ async function load() {
 function closeWs() { if (stopKl) { stopKl(); stopKl = null; } }
 function openWs(my: number) {
   const { src, sym } = cur(); let dropped = false;
-  stopKl = src.streamKlines(sym, state.tf, b => { if (my !== req) return; chart.update(b); if (!crossOn) paintLegend(null); },
+  stopKl = streamBars(src, sym, state.tf, chart.bars.slice(-1), b => { if (my !== req) return; chart.update(b); if (!crossOn) paintLegend(null); },
     st => { if (my !== req) return; setStatus(st); if (st === 'err') dropped = true; else if (dropped) { dropped = false; load(); } });
 }
 function setStatus(c: string) { $('dot').className = 'dot ' + c; }
@@ -138,14 +138,15 @@ function paintPrice() {
 function renderTfs() {
   const fav = TFS.filter(t => tfFav.includes(t[0]));
   $('tfs').innerHTML = fav.map(([v, l]) => `<button class="tf ${v === state.tf ? 'on' : ''}" data-tf="${v}">${l}</button>`).join('');
-  const chip = ([v, l]: [string, string, number]) => `<button class="${v === state.tf ? 'on' : ''}${cur().src.tfs.has(v) ? '' : ' na'}" data-tf="${v}">${l}<i class="tstar${tfFav.includes(v) ? ' fav' : ''}" data-fav="${v}"><svg viewBox="0 0 28 28"><path d="m14 4 3 6.3 6.8.8-5 4.7 1.3 6.8L14 19.3 7.9 22.6l1.3-6.8-5-4.7 6.8-.8z"/></svg></i></button>`;
+  const chip = ([v, l]: [string, string, number]) => `<button class="${v === state.tf ? 'on' : ''}${canTf(cur().src, v) ? '' : ' na'}" data-tf="${v}">${l}<i class="tstar${tfFav.includes(v) ? ' fav' : ''}" data-fav="${v}"><svg viewBox="0 0 28 28"><path d="m14 4 3 6.3 6.8.8-5 4.7 1.3 6.8L14 19.3 7.9 22.6l1.3-6.8-5-4.7 6.8-.8z"/></svg></i></button>`;
   const grp: [string, (ms: number) => boolean][] = [['Seconds', ms => ms < 60e3], ['Minutes', ms => ms >= 60e3 && ms < 3600e3], ['Hours', ms => ms >= 3600e3 && ms < 86400e3], ['Days', ms => ms >= 86400e3]];
   $('tfgrid').innerHTML =
     (fav.length ? `<div class="dsec">Favorites</div><div class="tfrow fav">${fav.map(chip).join('')}</div>` : '') +
-    grp.map(([name, f]) => `<div class="dsec">${name}</div><div class="tfrow">${TFS.filter(t => f(t[2])).map(chip).join('')}</div>`).join('');
+    grp.map(([name, f]) => `<div class="dsec">${name}</div><div class="tfrow">${TFS.filter(t => f(t[2])).map(chip).join('')}</div>`).join('') +
+    `<div class="addiv"><input id="ivN" type="number" inputmode="numeric" min="1" max="999" value="2"><select id="ivU"><option value="s">seconds</option><option value="m" selected>minutes</option><option value="h">hours</option><option value="d">days</option><option value="w">weeks</option><option value="M">months</option></select><button id="ivAdd">+ Add interval</button></div>`;
   $('tfTxt').textContent = tfLabel(state.tf);
 }
-function setTf(v: string) { if (v === state.tf) return; const src = cur().src; if (!src.tfs.has(v)) { toast(`${tfLabel(v)} is not available on ${src.name}`); return; } state.tf = v; store.set('tf', v); renderTfs(); load(); }
+function setTf(v: string) { if (v === state.tf) return; const src = cur().src; if (!canTf(src, v)) { toast(`${tfLabel(v)} is not available on ${src.name}`); return; } state.tf = v; store.set('tf', v); renderTfs(); load(); }
 $('tfs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tf]'); if (b) setTf(b.dataset.tf!); });
 /** reliable taps inside scrolling rows on iPhone: act on pointerup when the finger did not move, ignore the click that follows */
 function onTap(root: HTMLElement, fn: (el: HTMLElement) => void) {
@@ -159,6 +160,14 @@ function onTap(root: HTMLElement, fn: (el: HTMLElement) => void) {
   root.addEventListener('click', e => { if (Date.now() - last < 600) return; fn(e.target as HTMLElement); });
 }
 onTap($('tfgrid'), el => {
+  if (el.closest('#ivAdd')) {
+    const n = Math.floor(+($('ivN') as HTMLInputElement).value), u = ($('ivU') as HTMLSelectElement).value, id = n + u;
+    if (!(n >= 1 && n <= 999) || !parseTf(id)) { toast('Enter a number from 1 to 999'); return; }
+    if (!TFS.some(t => t[0] === id)) { tfCustom.push(id); store.set('tfcustom', tfCustom); buildTfs(); }
+    if (!canTf(cur().src, id)) { renderTfs(); toast(`${tfLabel(id)} can't be built from ${cur().src.name}'s candles`); return; }
+    closeSheets(); setTf(id); return;
+  }
+  if (el.closest('.addiv')) return;
   const st = el.closest<HTMLElement>('[data-fav]');
   if (st) { const v = st.dataset.fav!; tfFav = tfFav.includes(v) ? tfFav.filter(x => x !== v) : [...tfFav, v]; store.set('tffav', tfFav); const y = $('tfgrid').scrollTop; renderTfs(); $('tfgrid').scrollTop = y; return; }
   const r = el.closest<HTMLElement>('[data-rng]');

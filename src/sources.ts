@@ -334,3 +334,85 @@ export function parseSym(key: string): { src: Source; sym: string } {
   return { src: SRC[key.slice(0, i).toLowerCase()] ?? binance, sym: key.slice(i + 1) };
 }
 export const keyOf = (src: Source, sym: string) => src.id === 'binance' ? sym : `${src.id.toUpperCase()}:${sym}`;
+
+// ================= our own timeframes =================
+// Any timeframe an exchange does not offer is built here from a smaller one it does offer
+// (2H from 1H, 10s from 1s, 1W from 1D, 3M from 1M...), live updates included.
+export interface Tf { id: string; n: number; u: 's' | 'm' | 'h' | 'd' | 'w' | 'M'; ms: number; label: string }
+const UNIT_MS = { s: 1e3, m: 6e4, h: 36e5, d: 864e5, w: 6048e5, M: 2592e6 };
+export function parseTf(id: string): Tf | null {
+  const m = /^(\d+)([smhdwM])$/.exec(id); if (!m) return null;
+  const n = +m[1], u = m[2] as Tf['u']; if (!n) return null;
+  const label = n + (u === 's' ? 's' : u === 'm' ? 'm' : u === 'h' ? 'H' : u === 'd' ? 'D' : u === 'w' ? 'W' : 'M');
+  return { id, n, u, ms: n * UNIT_MS[u], label };
+}
+const FIXED = new Set(['s', 'm', 'h', 'd']);
+const MONDAY = 4 * 864e5; // 1970-01-05 was a Monday
+/** start of the candle that contains time t */
+export function bucketStart(tf: Tf, t: number) {
+  if (FIXED.has(tf.u)) return Math.floor(t / tf.ms) * tf.ms;
+  if (tf.u === 'w') return Math.floor((t - MONDAY) / tf.ms) * tf.ms + MONDAY;
+  const d = new Date(t), k = d.getUTCFullYear() * 12 + d.getUTCMonth(), b = Math.floor(k / tf.n) * tf.n;
+  return Date.UTC(Math.floor(b / 12), b % 12, 1);
+}
+/** the native timeframe to build from: the largest one that fits evenly (null = can't build) */
+export function baseFor(src: Source, id: string): string | null {
+  if (src.tfs.has(id)) return id;
+  const t = parseTf(id); if (!t) return null;
+  let best: Tf | null = null;
+  for (const nid of src.tfs) {
+    const b = parseTf(nid); if (!b || b.ms >= t.ms) continue;
+    let ok = false;
+    if (FIXED.has(t.u)) ok = FIXED.has(b.u) && t.ms % b.ms === 0;
+    else if (t.u === 'w') ok = (b.u === 'w' && t.n % b.n === 0) || (b.u === 'd' && b.n === 1) || (FIXED.has(b.u) && 864e5 % b.ms === 0 && b.ms >= 36e5);
+    else ok = (b.u === 'M' && t.n % b.n === 0) || (b.u === 'd' && b.n === 1);
+    if (ok && (!best || b.ms > best.ms)) best = b;
+  }
+  return best ? best.id : null;
+}
+export const canTf = (src: Source, id: string) => baseFor(src, id) !== null;
+function aggregate(tf: Tf, base: Bar[]): Bar[] {
+  const out: Bar[] = []; let cur: Bar | null = null;
+  for (const b of base) {
+    const s = bucketStart(tf, b.t);
+    if (!cur || cur.t !== s) { cur = { t: s, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v }; out.push(cur); }
+    else { if (b.h > cur.h) cur.h = b.h; if (b.l < cur.l) cur.l = b.l; cur.c = b.c; cur.v += b.v; }
+  }
+  return out;
+}
+/** candles for any timeframe, ending at `end` (or now), oldest first */
+export async function loadBars(src: Source, sym: string, id: string, end?: number): Promise<Bar[]> {
+  const base = baseFor(src, id); if (!base) throw new Error(`${id} is not available on ${src.name}`);
+  if (base === id) return src.klines(sym, id, end);
+  const tf = parseTf(id)!, factor = Math.max(1, Math.round(tf.ms / parseTf(base)!.ms));
+  let raw: Bar[] = [], e = end;
+  for (let k = 0; k < 5; k++) {
+    const b = await src.klines(sym, base, e); if (!b.length) break;
+    raw = b.concat(raw.filter(x => x.t > b[b.length - 1].t)); e = b[0].t - 1;
+    if (raw.length >= Math.min(1000 * factor, 5000)) break;
+  }
+  const out = aggregate(tf, raw);
+  // the oldest candle may be missing its start: drop it (it is completed by the next history page)
+  if (out.length > 1 && raw[0].t > out[0].t) out.shift();
+  return out;
+}
+/** live candles for any timeframe */
+export function streamBars(src: Source, sym: string, id: string, seed: Bar[], onBar: (b: Bar) => void, onStatus: (s: 'live' | 'err') => void) {
+  const base = baseFor(src, id)!;
+  if (base === id) return src.streamKlines(sym, id, onBar, onStatus);
+  const tf = parseTf(id)!;
+  // keep the base candles of the current period so the period candle can be rebuilt on every update
+  const recent = new Map<number, Bar>();
+  let last: Bar | null = seed[seed.length - 1] ?? null;
+  return src.streamKlines(sym, base, b => {
+    const s = bucketStart(tf, b.t);
+    for (const k of recent.keys()) if (bucketStart(tf, k) < s) recent.delete(k);
+    recent.set(b.t, b);
+    const parts = [...recent.values()].filter(x => bucketStart(tf, x.t) === s).sort((x, y) => x.t - y.t);
+    let agg = aggregate(tf, parts)[0];
+    // the period started before we began listening: merge with the candle we already have
+    if (last && last.t === s && parts[0].t > s) agg = { t: s, o: last.o, h: Math.max(last.h, agg.h), l: Math.min(last.l, agg.l), c: agg.c, v: Math.max(last.v, agg.v) };
+    else if (last && last.t !== s) last = null;
+    onBar(agg);
+  }, onStatus);
+}
