@@ -84,6 +84,8 @@ export class Chart {
   private historyAsked = 0;
   events: ChartEvents = {};
   overlay: Overlay | null = null;
+  /** crosshair colour while a drawing tool is active (null = theme) */
+  crossColor: string | null = null;
   private clockTimer = 0;
 
   constructor(el: HTMLElement) {
@@ -402,21 +404,21 @@ export class Chart {
       const { x, y } = this.cross;
       const idx = Math.round(this.xToIndex(x));
       const sx = Math.round(this.indexToX(idx)) + 0.5;
-      ctx.strokeStyle = th.cross; ctx.setLineDash([4, 4]); ctx.lineWidth = 1; ctx.beginPath();
+      const cc = this.crossColor; ctx.strokeStyle = cc ?? th.cross; ctx.setLineDash(cc ? [6, 5] : [4, 4]); ctx.lineWidth = 1; ctx.beginPath();
       if (sx >= 0 && sx <= pw) { ctx.moveTo(sx, 0); ctx.lineTo(sx, ph); }
       if (y >= 0 && y <= ph) { ctx.moveTo(0, Math.round(y) + 0.5); ctx.lineTo(pw, Math.round(y) + 0.5); }
       ctx.stroke(); ctx.setLineDash([]);
       if (y >= 0 && y <= ph) {
-        ctx.fillStyle = th.crossLabel; roundRect(ctx, pw + 1, y - 10, PRICE_AXIS_W - 2, 20, 3); ctx.fill();
-        ctx.fillStyle = th.crossLabelText; ctx.textAlign = 'left'; ctx.fillText(this.fmtPrice(this.yToPrice(y, r)), pw + 6, y);
+        ctx.fillStyle = cc ?? th.crossLabel; roundRect(ctx, pw + 1, y - 10, PRICE_AXIS_W - 2, 20, 3); ctx.fill();
+        ctx.fillStyle = cc ? '#fff' : th.crossLabelText; ctx.textAlign = 'left'; ctx.fillText(this.fmtPrice(this.yToPrice(y, r)), pw + 6, y);
       }
       const t = this.indexTime(idx);
       if (t != null && sx >= 0 && sx <= pw) {
         const label = fmtFull(t, this.intervalMs);
         const tw = ctx.measureText(label).width + 14;
         const lx = Math.min(Math.max(sx - tw / 2, 0), pw - tw);
-        ctx.fillStyle = th.crossLabel; roundRect(ctx, lx, ph + 3, tw, TIME_AXIS_H - 6, 3); ctx.fill();
-        ctx.fillStyle = th.crossLabelText; ctx.textAlign = 'center'; ctx.fillText(label, lx + tw / 2, ph + TIME_AXIS_H / 2);
+        ctx.fillStyle = cc ?? th.crossLabel; roundRect(ctx, lx, ph + 3, tw, TIME_AXIS_H - 6, 3); ctx.fill();
+        ctx.fillStyle = cc ? '#fff' : th.crossLabelText; ctx.textAlign = 'center'; ctx.fillText(label, lx + tw / 2, ph + TIME_AXIS_H / 2);
       }
     }
   }

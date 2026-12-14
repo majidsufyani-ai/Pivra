@@ -10,7 +10,8 @@ type Prim =
   | { k: 'line'; a: XY; b: XY; dash?: number[]; w?: number; c?: string; alpha?: number; nohit?: boolean }
   | { k: 'poly'; pts: XY[]; close?: boolean; fill?: string; stroke?: boolean; dash?: number[]; c?: string; w?: number; hitFill?: boolean; nohit?: boolean }
   | { k: 'ell'; cx: number; cy: number; rx: number; ry: number; fill?: string; a0?: number; a1?: number; stroke?: boolean; hitFill?: boolean; nohit?: boolean; c?: string; dash?: number[] }
-  | { k: 'text'; x: number; y: number; s: string; al?: CanvasTextAlign; bl?: CanvasTextBaseline; c?: string; bg?: string; font?: string };
+  | { k: 'text'; x: number; y: number; s: string; al?: CanvasTextAlign; bl?: CanvasTextBaseline; c?: string; bg?: string; font?: string }
+  | { k: 'box'; x: number; y: number; lines: string[]; bg: string; lh: number };
 
 export interface View {
   ch: Chart; w: number; h: number;
@@ -118,26 +119,28 @@ function rangeGeom(kind: 'price' | 'date' | 'both', d: Dwg, P: XY[], v: View): P
   const up = d.pts[1].p >= d.pts[0].p, fwd = b[0] >= a[0];
   const c = kind === 'date' ? (fwd ? BLUE : '#f23645') : up ? BLUE : '#f23645';
   const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
-  const out: Prim[] = [{ k: 'poly', pts: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], close: true, fill: alpha(c, 0.16), stroke: false, hitFill: true }];
+  const out: Prim[] = [{ k: 'poly', pts: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], close: true, fill: alpha(c, 0.2), stroke: false, hitFill: true }];
+  const edge = kind !== 'both';
   const lines: string[] = [];
   if (kind !== 'date') {
     const mx = (x0 + x1) / 2;
-    out.push({ k: 'line', a: [x0, a[1]], b: [x1, a[1]], c }, { k: 'line', a: [x0, b[1]], b: [x1, b[1]], c }, { k: 'line', a: [mx, a[1]], b: [mx, b[1]], c });
-    out.push({ k: 'poly', pts: arrowHead([mx, a[1]], [mx, b[1]], 8), c });
+    if (edge) out.push({ k: 'line', a: [x0, a[1]], b: [x1, a[1]], c }, { k: 'line', a: [x0, b[1]], b: [x1, b[1]], c });
+    out.push({ k: 'line', a: [mx, a[1]], b: [mx, b[1]], c }, { k: 'poly', pts: arrowHead([mx, a[1]], [mx, b[1]], 7), c });
     const dp = d.pts[1].p - d.pts[0].p;
     lines.push(`${sgn(dp, v.ch.fmtP(dp))} (${sgn(dp, pctTxt(d.pts[0].p, d.pts[1].p))})`);
   }
   if (kind !== 'price') {
     const my = (y0 + y1) / 2;
-    out.push({ k: 'line', a: [a[0], y0], b: [a[0], y1], c }, { k: 'line', a: [b[0], y0], b: [b[0], y1], c }, { k: 'line', a: [a[0], my], b: [b[0], my], c });
-    out.push({ k: 'poly', pts: arrowHead([a[0], my], [b[0], my], 8), c });
+    if (edge) out.push({ k: 'line', a: [a[0], y0], b: [a[0], y1], c }, { k: 'line', a: [b[0], y0], b: [b[0], y1], c });
+    out.push({ k: 'line', a: [a[0], my], b: [b[0], my], c }, { k: 'poly', pts: arrowHead([a[0], my], [b[0], my], 7), c });
     const i0 = Math.round(v.I(d.pts[0].t)), i1 = Math.round(v.I(d.pts[1].t));
     let vol = 0; for (let i = Math.max(0, Math.min(i0, i1)); i <= Math.min(v.ch.bars.length - 1, Math.max(i0, i1)); i++) vol += v.ch.bars[i].v;
     lines.push(`${i1 - i0} bars, ${fmtDur(d.pts[1].t - d.pts[0].t)}`);
     if (vol) lines.push('Vol ' + compact(vol));
   }
-  const ty = (kind === 'date' ? y1 : up ? y0 : y1) + (kind !== 'date' && up ? -10 - (lines.length - 1) * 15 : 12);
-  lines.forEach((s, i) => out.push({ k: 'text', x: (x0 + x1) / 2, y: ty + i * 15, s, al: 'center', bl: 'middle', c: '#fff', bg: c }));
+  const lh = 17, bh = lines.length * lh + 8;
+  const top = (kind !== 'date' && up) ? y0 - 6 - bh : y1 + 6;
+  out.push({ k: 'box', x: (x0 + x1) / 2, y: top, lines, bg: c, lh });
   return out;
 }
 function fibLevels(d: Dwg, v: View, price: (l: number) => number, xa: number, xb: number, extra: Prim[] = []): Prim[] {
@@ -482,13 +485,14 @@ export class Drawings implements Overlay {
     this.cancelDraft();
     this.tool = id; this.eraser = false; this.sel = null; this.hidden = false;
     if (id && this.touchUI) { const c = this.ch.getCross(); this.ch.setCross(c ?? { x: this.ch.plotWidth * 0.55, y: this.ch.plotHeight * 0.5 }); }
-    this.ch.redraw(); this.onChange();
+    this.syncCross(); this.ch.redraw(); this.onChange();
   }
   cancelDraft() { this.draft = null; this.placed = 0; this.g = { k: 'none' }; if (this.touchUI) this.ch.setCross(null); }
-  setEraser(on: boolean) { this.cancelDraft(); this.tool = null; this.eraser = on; this.sel = null; this.ch.redraw(); this.onChange(); }
+  private syncCross() { const tl = this.tool ? (this.tool === 'measure' ? MEASURE : TOOL[this.tool]) : null; this.ch.crossColor = tl ? (this.styles[tl.id]?.c ?? tl.c ?? BLUE) : null; }
+  setEraser(on: boolean) { this.cancelDraft(); this.tool = null; this.ch.crossColor = null; this.eraser = on; this.sel = null; this.ch.redraw(); this.onChange(); }
   setMagnet(m: 0 | 1 | 2) { this.magnet = m; this.store.set('magnet', m); this.onChange(); }
   setKeep(on: boolean) { this.keep = on; this.store.set('keepDraw', on); this.onChange(); }
-  setHidden(on: boolean) { this.hidden = on; if (on) { this.sel = null; this.cancelDraft(); this.tool = null; } this.ch.redraw(); this.onChange(); }
+  setHidden(on: boolean) { this.hidden = on; if (on) { this.sel = null; this.cancelDraft(); this.tool = null; this.ch.crossColor = null; } this.ch.redraw(); this.onChange(); }
   setLockAll(on: boolean) { this.lockAll = on; this.onChange(); }
   removeAll() { if (!this.list.length) return; const n = this.list.length; this.snapshot(); this.list = []; this.sel = null; this.after(); this.onRemoved(n); }
   remove(id: string) { this.snapshot(); this.list = this.list.filter(d => d.id !== id); this.after(); this.onRemoved(1); }
@@ -564,7 +568,8 @@ export class Drawings implements Overlay {
     const ps = this.prims(d, v);
     const dash = d.s.d === 1 ? [7, 5] : d.s.d === 2 ? [2, 4] : [];
     for (const p of ps) {
-      ctx.strokeStyle = p.k !== 'text' && p.c ? p.c : d.s.c; ctx.lineWidth = (p.k === 'line' || p.k === 'poly') && p.w ? p.w : d.s.w;
+      if (p.k === 'box') { /* drawn below */ }
+      ctx.strokeStyle = p.k !== 'text' && p.k !== 'box' && p.c ? p.c : d.s.c; ctx.lineWidth = (p.k === 'line' || p.k === 'poly') && p.w ? p.w : d.s.w;
       ctx.globalAlpha = p.k === 'line' && p.alpha != null ? p.alpha : 1;
       if (p.k === 'line') { ctx.setLineDash(p.dash ?? dash); ctx.beginPath(); ctx.moveTo(p.a[0], p.a[1]); ctx.lineTo(p.b[0], p.b[1]); ctx.stroke(); }
       else if (p.k === 'poly') {
@@ -574,6 +579,11 @@ export class Drawings implements Overlay {
       } else if (p.k === 'ell') {
         ctx.setLineDash(p.dash ?? dash); ctx.beginPath(); ctx.ellipse(p.cx, p.cy, Math.max(0.5, p.rx), Math.max(0.5, p.ry), 0, p.a0 ?? 0, p.a1 ?? Math.PI * 2);
         if (p.fill) { ctx.fillStyle = p.fill; ctx.fill(); } if (p.stroke !== false) ctx.stroke();
+      } else if (p.k === 'box') {
+        ctx.setLineDash([]); ctx.font = '12px Inter, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        const w = Math.max(...p.lines.map(l => ctx.measureText(l).width)) + 20, h = p.lines.length * p.lh + 8;
+        ctx.fillStyle = p.bg; rr(ctx, p.x - w / 2, p.y, w, h, 5); ctx.fill(); ctx.fillStyle = '#fff';
+        p.lines.forEach((l, i) => ctx.fillText(l, p.x, p.y + 4 + p.lh * (i + 0.5)));
       } else {
         ctx.setLineDash([]); ctx.font = p.font ?? '12px Inter, system-ui, sans-serif'; ctx.textAlign = p.al ?? 'left'; ctx.textBaseline = p.bl ?? 'middle';
         if (p.bg) {
@@ -585,8 +595,8 @@ export class Drawings implements Overlay {
     }
     ctx.setLineDash([]); ctx.globalAlpha = 1;
     if (sel) {
-      const r = this.touchUI ? 6 : 4.5;
-      for (const [x, y] of this.handlesOf(d, v)) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = '#0b0f14'; ctx.fill(); ctx.lineWidth = 1.6; ctx.strokeStyle = d.s.c; ctx.stroke(); }
+      const r = this.touchUI ? 5 : 4;
+      for (const [x, y] of this.handlesOf(d, v)) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = '#0b0f14'; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = d.s.c; ctx.stroke(); }
     }
   }
 
@@ -608,6 +618,7 @@ export class Drawings implements Overlay {
           if ((p.hitFill && r <= 1) || Math.abs(r - 1) * Math.min(p.rx, p.ry) <= tol) return d;
         }
         if (p.k === 'text' && Math.abs(y - p.y) < 10 && Math.abs(x - p.x) < 60) return d;
+        if (p.k === 'box' && y >= p.y && y <= p.y + p.lines.length * p.lh + 8 && Math.abs(x - p.x) < 80) return d;
       }
     }
     return null;
@@ -725,7 +736,7 @@ export class Drawings implements Overlay {
 
   private ensureDraft(tl: Tool, live: Pt) {
     if (this.draft) return;
-    const s = this.styles[tl.id] ?? { c: tl.c ?? BLUE, w: 2, d: 0 as const };
+    const s = this.styles[tl.id] ?? { c: tl.c ?? BLUE, w: 1, d: 0 as const };
     this.draft = { id: uid(), type: tl.id, pts: [live], s: { ...s } }; this.placed = 0;
   }
   private commitPoint() {
@@ -740,7 +751,7 @@ export class Drawings implements Overlay {
       this.draft = null; this.placed = 0;
       if (d.type === 'measure') this.measure = d;
       else { this.snapshot(); this.list.push(d); this.sel = d.id; this.save(); }
-      if (!this.keep || d.type === 'measure') { this.tool = null; if (this.touchUI) this.ch.setCross(null); }
+      if (!this.keep || d.type === 'measure') { this.tool = null; this.syncCross(); if (this.touchUI) this.ch.setCross(null); }
       else this.sel = null;
     } else d.pts.push({ ...d.pts[this.placed - 1] });
     this.onChange();
