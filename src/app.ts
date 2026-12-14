@@ -227,9 +227,13 @@ $('axBtn').addEventListener('click', () => { state.axis = state.axis === 'mcap' 
 // Same method as TradingView's CRYPTOCAP:BTC.D: coin market cap / total market cap of the top-125 coins.
 async function loadDominance() {
   try {
-    const r = await fetch('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=125&page=1');
+    const r = await fetch('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=1');
     if (!r.ok) return;
-    const coins: any[] = await r.json(); if (!Array.isArray(coins) || !coins.length) return;
+    const all250: any[] = await r.json(); if (!Array.isArray(all250) || !all250.length) return;
+    // CoinGecko also lists wrapped, bridged and staked copies (WBTC, WETH, stETH, bridged USDT...).
+    // They re-count coins that are already in the total, so leave them out before taking the top 125.
+    const dup = /wrapped|bridged|staked|restak|liquid-stak|binance-peg|-peg-|(^|-)w(eth|btc|steth|eeth|bnb|sol|trx)$|cbbtc|lbtc|solv-btc|tbtc|rocket-pool-eth|coinbase-wrapped/i;
+    const coins = all250.filter(c => !dup.test(String(c.id)) && !dup.test(String(c.name))).slice(0, 125);
     const total = coins.reduce((a, c) => a + (+c.market_cap || 0), 0); if (!total) return;
     const cap = (id: string) => +(coins.find(c => c.id === id)?.market_cap || 0);
     const btc = cap('bitcoin') / total * 100, eth = cap('ethereum') / total * 100;
