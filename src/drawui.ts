@@ -107,7 +107,6 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
   $('dQ').addEventListener('input', e => { query = (e.target as HTMLInputElement).value.trim(); renderBody(); });
   $('dTabs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]'); if (!b) return; tab = b.dataset.tab!; store.set('dtab', tab); query = ''; ($('dQ') as HTMLInputElement).value = ''; renderBody(); });
   $('dFavBar').addEventListener('change', e => { favBar = (e.target as HTMLInputElement).checked; store.set('dfavbar', favBar); renderFavs(); });
-  $('favBtn').addEventListener('click', () => { favBar = !favBar; store.set('dfavbar', favBar); renderFavs(); if (favBar && !favs.length) toast('Star tools in the drawings list to add them here'); });
   $('dBody').addEventListener('click', e => {
     const el = e.target as HTMLElement;
     const star = el.closest<HTMLElement>('[data-star]');
@@ -148,7 +147,6 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
     const el = $('dFavs');
     const items = favs.map(id => TOOL[id]).filter(Boolean);
     el.classList.toggle('show', favBar && items.length > 0);
-    $('favBtn').classList.toggle('on', favBar);
     el.innerHTML = items.map(tl => `<button class="${dw.tool === tl.id ? 'on' : ''}${tl.ready ? '' : ' soon'}" data-tool="${tl.id}" title="${esc(tl.name)}">${svg(tl.icon)}</button>`).join('');
   }
   $('dFavs').addEventListener('click', e => {
