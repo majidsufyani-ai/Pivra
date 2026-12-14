@@ -23,9 +23,24 @@ const store = {
   set(k: string, v: unknown) { try { localStorage.setItem('pivra_' + k, JSON.stringify(v)); } catch { /* ignore */ } },
 };
 const logoColor = (s: string) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return `hsl(${h % 360} 55% 45%)`; };
-/** Coin logo: our hosted icon, or a coloured letter badge when we have none */
-const logo = (base: string, cls = 'ic') => `<span class="${cls}" style="background:${logoColor(base)}" data-l="${esc(base.slice(0, 1))}"><img src="icons/${esc(base.replace(/^1000+/, ''))}.svg" alt="" loading="lazy"></span>`;
-document.addEventListener('error', e => { const t = e.target as HTMLElement; if (t.tagName === 'IMG' && t.parentElement?.dataset.l !== undefined) { const p = t.parentElement; p.textContent = p.dataset.l!; p.classList.add('letter'); } }, true);
+/** Official coin logos (the projects' own artwork, as listed on CoinGecko), cached; our bundled icons are the fallback */
+let logoMap: Record<string, string> = store.get('logos', {});
+/** Coin logo: official logo → bundled icon → coloured letter badge */
+const logo = (base: string, cls = 'ic') => {
+  const b = base.replace(/^1000+/, ''); const local = `icons/${esc(b)}.svg`; const remote = logoMap[b];
+  return `<span class="${cls}" data-c="${logoColor(base)}" data-l="${esc(base.slice(0, 1))}"><img src="${remote ? esc(remote) : local}"${remote ? ` data-alt="${local}"` : ''} alt="" loading="lazy" referrerpolicy="no-referrer"></span>`;
+};
+document.addEventListener('error', e => {
+  const t = e.target as HTMLImageElement; if (t.tagName !== 'IMG' || t.parentElement?.dataset.l === undefined) return;
+  if (t.dataset.alt) { const a = t.dataset.alt; delete t.dataset.alt; t.src = a; return; }
+  const p = t.parentElement; p.textContent = p.dataset.l!; p.style.background = p.dataset.c!; p.classList.add('letter');
+}, true);
+function saveLogos(list: { sym: string; img: string }[]) {
+  let added = false;
+  for (const { sym, img } of list) { const k = sym.toUpperCase(); if (img && !logoMap[k] && /^https:\/\//.test(img)) { logoMap[k] = img.replace('/large/', '/small/'); added = true; } }
+  if (added) { store.set('logos', logoMap); refreshLogos(); }
+}
+function refreshLogos() { $('lgLogo').innerHTML = logo(nameOf(state.symbol), 'ic lg'); const sl = document.getElementById('symLogo'); if (sl) sl.innerHTML = logo(nameOf(state.symbol), 'ic sm'); }
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
 const TFS: [string, string, number][] = [
@@ -256,7 +271,21 @@ async function fromCoinGecko() {
   const r = await fetch('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=1');
   if (!r.ok) throw new Error('coingecko ' + r.status);
   const j: any[] = await r.json();
+  saveLogos(j.filter(c => !DUP.test(String(c.id)) && !DUP.test(String(c.name))).map(c => ({ sym: String(c.symbol), img: String(c.image || '') })));
+  if (!store.get('logos2', false)) setTimeout(moreLogos, 15000);
   return dominanceFrom(j.map(c => ({ key: String(c.id), sym: String(c.symbol), name: String(c.name), cap: +c.market_cap || 0 })));
+}
+/** once: logos for coins ranked 251–750 (most Binance listings) */
+async function moreLogos() {
+  try {
+    for (const page of [2, 3]) {
+      const r = await fetch(`https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=${page}`);
+      if (!r.ok) return; const j: any[] = await r.json();
+      saveLogos(j.filter(c => !DUP.test(String(c.id)) && !DUP.test(String(c.name))).map(c => ({ sym: String(c.symbol), img: String(c.image || '') })));
+      await new Promise(res => setTimeout(res, 8000));
+    }
+    store.set('logos2', true);
+  } catch { /* try again next visit */ }
 }
 async function fromCoinLore() {
   const pages = await Promise.all([0, 100].map(st => fetch(`https://api.coinlore.net/api/tickers/?start=${st}&limit=100`).then(r => r.json())));
