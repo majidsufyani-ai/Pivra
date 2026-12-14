@@ -177,9 +177,10 @@ function renderRes() {
     .sort((a, b) => score(a) - score(b) || vol(b) - vol(a)).slice(0, 60);
   $('res').innerHTML = list.length ? list.map(rowHtml).join('') : `<div class="empty">${all.length ? 'No results' : 'Loading markets…'}</div>`;
 }
-function openSheet(id: string) { closeSheets(); $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; renderRes(); setTimeout(() => $('q').focus(), 0); } }
+function openSheet(id: string) { closeSheets(); $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; renderRes(); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
 function closeSheets() { for (const id of ['srch', 'tfS', 'veil']) $(id).classList.remove('open'); }
 $('symBtn').addEventListener('click', () => openSheet('srch'));
+$('srchClose').addEventListener('click', () => closeSheets());
 $('q').addEventListener('input', renderRes);
 $('q').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Enter') { const f = $('res').querySelector<HTMLElement>('[data-s]'); if (f) { pick(f.dataset.s!); closeSheets(); } } });
 $('res').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (r) { pick(r.dataset.s!); closeSheets(); } });

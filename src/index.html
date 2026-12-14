@@ -54,8 +54,11 @@ svg{display:block}
 .sheet{position:fixed;z-index:20;background:var(--panel2);border:1px solid var(--line);border-radius:14px;box-shadow:0 16px 48px #000a;display:none;flex-direction:column;overflow:hidden}
 .sheet.open{display:flex}
 .sheet h3{margin:0;padding:14px 16px 6px;font-size:13px;color:var(--mute);font-weight:600}
-.srch{top:8vh;left:50%;transform:translateX(-50%);width:min(520px,94vw);max-height:80vh}
-.srch input{width:100%;padding:14px 16px;font:inherit;font-size:16px;background:transparent;border:0;border-bottom:1px solid var(--line);color:var(--ink);outline:none;user-select:text;-webkit-user-select:text}
+.srch{height:min(88vh,820px)}
+.srch .res{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:4px 8px 16px}
+.srch .row{border-bottom:0;border-radius:12px;padding:12px 10px}
+.srch .row:hover,.srch .row:active{background:#26292f}
+.srch .sh{background:#1b1d22;text-transform:uppercase;letter-spacing:.04em;font-weight:700;color:#a9adb5;padding:14px 10px 6px}
 .res{overflow-y:auto}
 .row{display:grid;grid-template-columns:1fr auto 70px;gap:8px;align-items:center;padding:11px 14px;width:100%;text-align:left;font-variant-numeric:tabular-nums;border-bottom:1px solid #1d242e}
 .row:hover{background:#1b222c}
@@ -169,7 +172,7 @@ svg{display:block}
 </main>
 </div>
 <div class="veil" id="veil"></div>
-<div class="sheet srch" id="srch"><input id="q" placeholder="Search: BTC, ETH, SOL…" autocomplete="off" spellcheck="false"><div class="res" id="res"></div></div>
+<div class="dsheet srch" id="srch"><div class="dgrab"></div><div class="dhead"><b>Symbol search</b><button class="dx" id="srchClose" aria-label="Close"><svg class="tic" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M7 7l14 14M21 7 7 21"/></svg></button></div><div class="dsrch"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="m17 17 6 6"/></svg><input id="q" placeholder="Search: BTC, ETH, SOL…" autocomplete="off" spellcheck="false"></div><div class="res" id="res"></div></div>
 <div class="dsheet tfsheet" id="tfS"><div class="dgrab"></div><div class="dhead"><b>Timeframe</b><button class="dx" id="tfClose" aria-label="Close"><svg class="tic" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M7 7l14 14M21 7 7 21"/></svg></button></div><div class="dbody" id="tfgrid"></div></div>
 <script>/*APP*/</script>
 </body>
