@@ -505,6 +505,7 @@ export class Drawings implements Overlay {
   hintText() {
     if (this.eraser) return 'Eraser: tap a drawing to remove it';
     if (!this.tool) return '';
+    if (this.touchUI) { const tl0 = this.tool === 'measure' ? MEASURE : TOOL[this.tool]; const n0 = Math.max(1, tl0.n); return `${tl0.name} · point ${Math.min(this.placed + 1, n0)} of ${n0}`; }
     const tl = this.tool === 'measure' ? MEASURE : TOOL[this.tool];
     const n = Math.max(1, tl.n);
     return `${tl.name} · point ${Math.min(this.placed + 1, n)} of ${n}`;
@@ -700,7 +701,11 @@ export class Drawings implements Overlay {
 
   up(pt: { x: number; y: number }, e: PointerEvent) {
     const g = this.g; this.g = { k: 'none' };
-    if (g.k === 'place') this.commitPoint();
+    if (g.k === 'place') {
+      // a plain tap never places a point: it only moves the cursor there; dragging then lifting places it
+      if (g.moved) this.commitPoint();
+      else { const c = { x: clamp(pt.x, 0, this.ch.plotWidth - 1), y: clamp(pt.y, 0, this.ch.plotHeight - 1) }; this.ch.setCross(c); if (this.draft) this.draft.pts[this.placed] = this.snap(c.x, c.y, true); }
+    }
     else if (g.k === 'placeMouse') { if (g.moved) this.commitPoint(); }
     else if (g.k === 'handle' || g.k === 'body') {
       if (!g.moved) this.undoStack.pop();
@@ -722,6 +727,8 @@ export class Drawings implements Overlay {
   private commitPoint() {
     const d = this.draft; if (!d) return;
     const tl = this.toolOf(d);
+    // ignore a point dropped exactly on the previous one (would make an empty drawing)
+    if (this.placed > 0) { const p0 = d.pts[this.placed - 1], p1 = d.pts[this.placed]; if (p0 && p1 && p0.t === p1.t && Math.abs(this.ch.py(p0.p) - this.ch.py(p1.p)) < 3) return; }
     this.placed++;
     if (this.placed >= Math.max(1, tl.n)) {
       d.pts = d.pts.slice(0, Math.max(1, tl.n));
