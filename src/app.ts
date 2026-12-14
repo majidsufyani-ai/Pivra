@@ -222,7 +222,7 @@ async function loadAll() {
     return Object.keys(list).map(sym => keyOf(src, sym));
   }));
   const keys = res.flatMap(r => r.status === 'fulfilled' ? r.value : []);
-  if (keys.length) { all = keys.sort((a, b) => vol(b) - vol(a)); paintPrice(); if ($('srch').classList.contains('open')) renderRes(); }
+  if (keys.length) { all = keys.sort((a, b) => vol(b) - vol(a)); paintPrice(); if ($('srch').classList.contains('open')) { if ($('res').querySelector('[data-s]')) queueRows(); else renderRes(); } }
 }
 const POPULAR = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'TRX', 'AVAX', 'LINK', 'TON', 'SUI', 'DOT', 'LTC', 'SHIB', 'PEPE', 'NEAR', 'APT', 'ARB', 'OP'];
 const STABLE = new Set(['USDC', 'FDUSD', 'TUSD', 'USDP', 'DAI', 'EUR', 'AEUR', 'EURI', 'USD1', 'BFUSD', 'XUSD', 'USDE', 'PAXG']);
@@ -253,8 +253,43 @@ function renderRes() {
     .sort((a, b) => score(a) - score(b) || (nameOf(a) + quoteOf(a)).localeCompare(nameOf(b) + quoteOf(b)) || exRank(a) - exRank(b)).slice(0, 80);
   $('res').innerHTML = list.length ? list.map(rowHtml).join('') : `<div class="empty">${all.length ? 'No results' : 'Loading markets…'}</div>`;
 }
-function openSheet(id: string) { closeSheets(); $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; renderRes(); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
-function closeSheets() { for (const id of ['srch', 'tfS', 'veil']) $(id).classList.remove('open'); }
+function openSheet(id: string) { closeSheets(); $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; renderRes(); liveList(true); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
+function closeSheets() { for (const id of ['srch', 'tfS', 'veil']) $(id).classList.remove('open'); liveList(false); }
+
+// ---------- live prices in the search list ----------
+// Binance: one stream with every pair's price each second; other exchanges: refreshed every few seconds while listed
+let listWs: (() => void) | null = null, listPoll = 0, listPaint = 0;
+function liveList(on: boolean) {
+  if (!on) { listWs?.(); listWs = null; clearInterval(listPoll); listPoll = 0; return; }
+  if (listWs) return;
+  const hosts = ['wss://data-stream.binance.vision', 'wss://stream.binance.com:9443']; let i = 0, stop = false, ws: WebSocket | null = null;
+  const open = () => {
+    if (stop) return;
+    ws = new WebSocket(`${hosts[i % hosts.length]}/ws/!miniTicker@arr`);
+    ws.onmessage = ev => { try { for (const d of JSON.parse(ev.data)) tickers[d.s] = { c: +d.c, o: +d.o, v: +d.q }; queueRows(); } catch { /* ignore */ } };
+    ws.onclose = () => { if (!stop) { i++; setTimeout(open, 2000); } };
+  };
+  open();
+  listWs = () => { stop = true; if (ws) { ws.onclose = null; ws.close(); } };
+  listPoll = window.setInterval(async () => {
+    const shown = new Set([...document.querySelectorAll<HTMLElement>('#res [data-s]')].map(e => exOf(e.dataset.s!)).filter(src => src.id !== 'binance'));
+    await Promise.allSettled([...shown].map(async src => { const list = await src.tickers(); for (const [sym, t] of Object.entries(list)) tickers[keyOf(src, sym)] = { c: t.c, o: t.o, v: t.v }; }));
+    queueRows();
+  }, 4000);
+}
+function queueRows() { if (!listPaint) listPaint = requestAnimationFrame(() => { listPaint = 0; updateRows(); }); }
+/** update prices in place (no re-render, scroll stays put); flash green/red when a price moves */
+function updateRows() {
+  for (const row of document.querySelectorAll<HTMLElement>('#res [data-s]')) {
+    const t = tickers[row.dataset.s!]; if (!t) continue;
+    const pe = row.querySelector<HTMLElement>('.p')!, ce = row.querySelector<HTMLElement>('.c')!;
+    const txt = fmtW(t.c); if (pe.textContent === txt) continue;
+    const prev = parseFloat((pe.textContent || '').replace(/,/g, ''));
+    pe.textContent = txt;
+    const p = t.o ? (t.c - t.o) / t.o * 100 : 0; ce.textContent = (p >= 0 ? '+' : '') + p.toFixed(2) + '%'; ce.className = 'c ' + (p >= 0 ? 'up' : 'dn');
+    if (isFinite(prev)) { pe.classList.remove('fu', 'fd'); void pe.offsetWidth; pe.classList.add(t.c >= prev ? 'fu' : 'fd'); }
+  }
+}
 $('symBtn').addEventListener('click', () => openSheet('srch'));
 $('srchClose').addEventListener('click', () => closeSheets());
 $('q').addEventListener('input', renderRes);
