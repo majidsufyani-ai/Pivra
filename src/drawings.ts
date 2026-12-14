@@ -559,7 +559,13 @@ export class Drawings implements Overlay {
     const marks = (d: Dwg, all: boolean) => {
       const H = this.handlesOf(d, v);
       if (['hline', 'hray', 'crossline'].includes(d.type) || all) for (const [, y] of H) this.axisPrice(ctx, v, y, d.s.c);
-      if (['vline', 'crossline'].includes(d.type) || all) for (const [x] of H) this.axisTime(ctx, v, x, d.s.c);
+      if (['vline', 'crossline'].includes(d.type) || (all && H.length <= 2)) for (const [x] of H) this.axisTime(ctx, v, x, d.s.c);
+      else if (all) {
+        // many points: shade the time span on the axis and label only its two ends (no pile of dates)
+        const xs = H.map(h => h[0]), x0 = Math.max(0, Math.min(...xs)), x1 = Math.min(v.w, Math.max(...xs));
+        if (x1 > x0) { ctx.fillStyle = alpha(d.s.c, 0.25); ctx.fillRect(x0, v.h + 1, x1 - x0, 26); }
+        this.axisTime(ctx, v, Math.min(...xs), d.s.c); this.axisTime(ctx, v, Math.max(...xs), d.s.c);
+      }
     };
     if (!this.hidden) for (const d of this.list) marks(d, d.id === this.sel);
     if (this.draft) marks(this.draft, true);
@@ -775,3 +781,275 @@ function uid() { return Math.random().toString(36).slice(2, 10); }
 function rr(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
+
+// =====================================================================
+// Gann & Fibonacci and Patterns tabs (TradingView styling and colours)
+// =====================================================================
+const FANC = ['#787b86', '#f23645', '#ff9800', '#4caf50', '#089981', '#00bcd4', '#787b86'];
+const lerp = (a: XY, b: XY, k: number): XY => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
+const lbl = (x: number, y: number, s: string, c: string, al: CanvasTextAlign = 'center'): Prim => ({ k: 'text', x, y, s, al, c, font: '11px Inter, system-ui, sans-serif' });
+/** label above a peak / below a trough */
+function ptLabel(P: XY[], i: number, s: string, c: string): Prim {
+  const p = P[i], nb = [P[i - 1], P[i + 1]].filter(Boolean) as XY[];
+  const avg = nb.length ? nb.reduce((t, q) => t + q[1], 0) / nb.length : p[1] + 1;
+  const peak = p[1] <= avg; // higher on screen than its neighbours
+  return { k: 'text', x: p[0], y: p[1] + (peak ? -12 : 13), s, al: 'center', c, font: 'bold 12px Inter, system-ui, sans-serif' };
+}
+const ratio = (a: number, b: number) => (b ? Math.abs(a / b) : 0).toFixed(3);
+function patch(id: string, more: Partial<Tool>) { Object.assign(TOOL[id], { ready: true }, more); }
+
+// ---------- Gann & Fibonacci ----------
+patch('fibfan', {
+  c: '#787b86',
+  geom(P) {
+    const [a, b] = P; if (!b) return [];
+    const L = [0, 0.25, 0.382, 0.5, 0.618, 0.75, 1], out: Prim[] = [];
+    // box grid
+    out.push({ k: 'poly', pts: [a, [b[0], a[1]], b, [a[0], b[1]]], close: true, nohit: true, c: '#787b86', dash: [2, 3] });
+    L.forEach((l, i) => {
+      const py: XY = [b[0], a[1] + (b[1] - a[1]) * l], px: XY = [a[0] + (b[0] - a[0]) * l, b[1]];
+      const r1 = ext(a, py, 'r'), r2 = ext(a, px, 'r');
+      if (l > 0) out.push({ k: 'line', a: r1[0], b: r1[1], c: FANC[i] }, lbl(b[0] + 4, py[1], String(l), FANC[i], 'left'));
+      if (l > 0 && l < 1) out.push({ k: 'line', a: r2[0], b: r2[1], c: FANC[i] }, lbl(px[0], b[1] + (b[1] > a[1] ? 12 : -12), String(l), FANC[i]));
+      out.push({ k: 'line', a: [a[0], py[1]], b: py, c: FANC[i], alpha: 0.35, nohit: true }, { k: 'line', a: [px[0], a[1]], b: px, c: FANC[i], alpha: 0.35, nohit: true });
+    });
+    for (let i = 1; i < L.length; i++) {
+      const p0: XY = [b[0], a[1] + (b[1] - a[1]) * L[i - 1]], p1: XY = [b[0], a[1] + (b[1] - a[1]) * L[i]];
+      out.unshift({ k: 'poly', pts: [a, ext(a, p0, 'r')[1], ext(a, p1, 'r')[1]], close: true, fill: alpha(FANC[i], 0.08), stroke: false, nohit: true });
+    }
+    return out;
+  },
+});
+patch('fibtimetrend', {
+  c: '#2962ff',
+  geom(P, d, v) {
+    if (!P[1]) return [];
+    const out: Prim[] = [{ k: 'line', a: P[0], b: P[1], dash: [4, 4], c: '#787b86' }];
+    if (!P[2]) return out;
+    out.push({ k: 'line', a: P[1], b: P[2], dash: [4, 4], c: '#787b86' });
+    const L = [0, 0.382, 0.5, 0.618, 1, 1.382, 1.618, 2, 2.382, 2.618, 3, 3.618, 4.236];
+    const C = ['#787b86', '#f23645', '#4caf50', '#089981', '#787b86', '#00bcd4', '#2962ff', '#f23645', '#9c27b0', '#e91e63', '#ff9800', '#673ab7', '#795548'];
+    const i0 = v.I(d.pts[2].t), di = v.I(d.pts[1].t) - v.I(d.pts[0].t);
+    L.forEach((l, k) => { const x = v.XI(i0 + di * l); if (x < -20 || x > v.w + 20) return; out.push({ k: 'line', a: [x, 0], b: [x, v.h], c: C[k] }, lbl(x + 3, v.h - 12, String(l), C[k], 'left')); });
+    return out;
+  },
+});
+const FCIRC = [0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618, 2.618, 3.618, 4.236];
+const FCC = ['#f23645', '#ff9800', '#4caf50', '#089981', '#00bcd4', '#787b86', '#2962ff', '#f23645', '#9c27b0', '#e91e63'];
+patch('fibcircles', {
+  c: '#787b86',
+  geom(P) {
+    const [a, b] = P; if (!b) return [];
+    const r = Math.hypot(b[0] - a[0], b[1] - a[1]), out: Prim[] = [{ k: 'line', a, b, dash: [4, 4], c: '#787b86' }];
+    FCIRC.forEach((l, i) => out.push({ k: 'ell', cx: a[0], cy: a[1], rx: r * l, ry: r * l, c: FCC[i] }, lbl(a[0] + r * l + 3, a[1] - 6, String(l), FCC[i], 'left')));
+    return out;
+  },
+});
+patch('fibspiral', {
+  c: '#f23645',
+  geom(P) {
+    const [a, b] = P; if (!b) return [];
+    const r0 = Math.hypot(b[0] - a[0], b[1] - a[1]), a0 = Math.atan2(b[1] - a[1], b[0] - a[0]), phi = 1.6180339887;
+    const pts: XY[] = [];
+    // golden spiral: radius grows by phi every quarter turn, passing through the second point
+    for (let th = -6 * Math.PI; th <= 2.5 * Math.PI; th += 0.05) { const r = r0 * Math.pow(phi, th / (Math.PI / 2)); if (r > 6000) break; pts.push([a[0] + r * Math.cos(a0 + th), a[1] + r * Math.sin(a0 + th)]); }
+    return [{ k: 'line', a, b, dash: [4, 4], c: '#787b86' }, { k: 'poly', pts }];
+  },
+});
+patch('fibarcs', {
+  c: '#787b86',
+  geom(P) {
+    const [a, b] = P; if (!b) return [];
+    const r = Math.hypot(b[0] - a[0], b[1] - a[1]), out: Prim[] = [{ k: 'line', a, b, dash: [4, 4], c: '#787b86' }];
+    const up = b[1] < a[1];
+    // arcs centred on the second point, opening back toward the first (as in TradingView)
+    [0.236, 0.382, 0.5, 0.618, 0.786, 1].forEach((l, i) => {
+      out.push({ k: 'ell', cx: b[0], cy: b[1], rx: r * l, ry: r * l, a0: up ? 0 : Math.PI, a1: up ? Math.PI : 2 * Math.PI, c: FCC[i] });
+      out.push(lbl(b[0], b[1] + (up ? r * l + 11 : -r * l - 8), String(l), FCC[i]));
+    });
+    return out;
+  },
+});
+patch('fibwedge', {
+  c: '#787b86',
+  geom(P) {
+    const [a, b, c3] = P; if (!b) return [];
+    const r = Math.hypot(b[0] - a[0], b[1] - a[1]), out: Prim[] = [{ k: 'line', a, b }];
+    if (!c3) return out;
+    const a1 = Math.atan2(b[1] - a[1], b[0] - a[0]); let a2 = Math.atan2(c3[1] - a[1], c3[0] - a[0]);
+    let d = a2 - a1; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; a2 = a1 + d;
+    out.push({ k: 'line', a, b: [a[0] + r * Math.cos(a2), a[1] + r * Math.sin(a2)] });
+    [0.236, 0.382, 0.5, 0.618, 0.786, 1].forEach((l, i) => {
+      out.push({ k: 'ell', cx: a[0], cy: a[1], rx: r * l, ry: r * l, a0: Math.min(a1, a2), a1: Math.max(a1, a2), c: FCC[i] });
+      const am = (a1 + a2) / 2; out.push(lbl(a[0] + r * l * Math.cos(am), a[1] + r * l * Math.sin(am) - 6, String(l), FCC[i]));
+    });
+    return out;
+  },
+  handles(P, d, v) { void d; void v; return P; },
+});
+patch('pitchfan', {
+  c: '#2962ff',
+  geom(P) {
+    const [a, b, c3] = P; if (!b) return [];
+    if (!c3) return [{ k: 'line', a, b }];
+    const L = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1], out: Prim[] = [{ k: 'line', a: b, b: c3, c: '#787b86' }];
+    L.forEach((l, i) => { const t = lerp(b, c3, l), r = ext(a, t, 'r'); out.push({ k: 'line', a: r[0], b: r[1], c: l === 0.5 ? '#f23645' : FANC[Math.min(i, FANC.length - 1)] }); });
+    return out;
+  },
+});
+function gannGrid(a: XY, b: XY, L: number[], C: string[], diag: boolean, fan: boolean, d: Dwg): Prim[] {
+  const out: Prim[] = [{ k: 'poly', pts: [a, [b[0], a[1]], b, [a[0], b[1]]], close: true, fill: alpha(d.s.c, 0.05), hitFill: true, c: '#787b86' }];
+  L.forEach((l, i) => {
+    const x = a[0] + (b[0] - a[0]) * l, y = a[1] + (b[1] - a[1]) * l;
+    out.push({ k: 'line', a: [x, a[1]], b: [x, b[1]], c: C[i % C.length], nohit: true }, { k: 'line', a: [a[0], y], b: [b[0], y], c: C[i % C.length], nohit: true });
+    out.push(lbl(x, a[1] + (a[1] < b[1] ? -8 : 10), String(l), C[i % C.length]), lbl(a[0] - 4, y, String(l), C[i % C.length], 'right'));
+  });
+  if (diag) out.push({ k: 'line', a, b, c: '#f23645', nohit: true }, { k: 'line', a: [a[0], b[1]], b: [b[0], a[1]], c: '#f23645', nohit: true });
+  if (fan) for (const l of L) { out.push({ k: 'line', a, b: [b[0], a[1] + (b[1] - a[1]) * l], c: '#2962ff', alpha: 0.6, nohit: true }, { k: 'line', a, b: [a[0] + (b[0] - a[0]) * l, b[1]], c: '#2962ff', alpha: 0.6, nohit: true }); }
+  return out;
+}
+const GBOX = [0, 0.25, 0.382, 0.5, 0.618, 0.75, 1], GBC = ['#787b86', '#f23645', '#ff9800', '#4caf50', '#089981', '#00bcd4', '#787b86'];
+patch('gannbox', { c: '#787b86', geom: (P, d) => P[1] ? gannGrid(P[0], P[1], GBOX, GBC, false, false, d) : [] });
+patch('gannfixed', { c: '#787b86', geom: (P, d) => P[1] ? gannGrid(P[0], P[1], [0, 0.25, 0.5, 0.75, 1], GBC, true, false, d) : [] });
+patch('gannsquare', { c: '#787b86', geom: (P, d) => P[1] ? gannGrid(P[0], P[1], [0, 0.25, 0.333, 0.5, 0.667, 0.75, 1], GBC, true, true, d) : [] });
+patch('gannfan', {
+  c: '#787b86',
+  geom(P) {
+    const [a, b] = P; if (!b) return [];
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const F: [number, string, string][] = [[1 / 8, '1/8', '#f23645'], [1 / 4, '1/4', '#ff9800'], [1 / 3, '1/3', '#4caf50'], [1 / 2, '1/2', '#089981'], [1, '1/1', '#2962ff'], [2, '2/1', '#00bcd4'], [3, '3/1', '#9c27b0'], [4, '4/1', '#e91e63'], [8, '8/1', '#795548']];
+    const out: Prim[] = [];
+    F.forEach(([k, s, c], i) => {
+      const t: XY = [a[0] + dx, a[1] + dy * k], r = ext(a, t, 'r');
+      if (i < F.length - 1) { const k2 = F[i + 1][0]; out.push({ k: 'poly', pts: [a, ext(a, t, 'r')[1], ext(a, [a[0] + dx, a[1] + dy * k2], 'r')[1]], close: true, fill: alpha(c, 0.07), stroke: false, nohit: true }); }
+      out.push({ k: 'line', a: r[0], b: r[1], c }, lbl(t[0] + 4, t[1], s, c, 'left'));
+    });
+    return out;
+  },
+});
+
+// ---------- Patterns ----------
+const PATC = '#2962ff';
+function harmonic(P: XY[], d: Dwg, v: View, names: string[]): Prim[] {
+  const c = d.s.c, out: Prim[] = [];
+  const pr = (i: number) => d.pts[i].p;
+  if (P[2]) out.push({ k: 'poly', pts: [P[0], P[1], P[2]], close: true, fill: alpha(c, 0.18), stroke: false, nohit: true });
+  if (P[4]) out.push({ k: 'poly', pts: [P[2], P[3], P[4]], close: true, fill: alpha(c, 0.18), stroke: false, nohit: true });
+  out.push({ k: 'poly', pts: P });
+  const dashed = (i: number, j: number, r: string) => { if (!P[i] || !P[j]) return; out.push({ k: 'line', a: P[i], b: P[j], dash: [4, 4], nohit: true }); const m = mid(P[i], P[j]); out.push({ k: 'text', x: m[0], y: m[1], s: r, al: 'center', c: '#fff', bg: alpha(c, 0.85), font: '11px Inter, system-ui, sans-serif' }); };
+  if (P[2]) dashed(0, 2, ratio(pr(2) - pr(1), pr(1) - pr(0)));
+  if (P[3]) dashed(1, 3, ratio(pr(3) - pr(2), pr(2) - pr(1)));
+  if (P[4]) { dashed(2, 4, ratio(pr(4) - pr(3), pr(3) - pr(2))); dashed(0, 4, ratio(pr(4) - pr(1), pr(1) - pr(0))); }
+  P.forEach((_, i) => out.push(ptLabel(P, i, names[i], c)));
+  void v; return out;
+}
+patch('xabcd', { c: PATC, geom: (P, d, v) => harmonic(P, d, v, ['X', 'A', 'B', 'C', 'D']) });
+patch('cypher', { c: PATC, geom: (P, d, v) => harmonic(P, d, v, ['X', 'A', 'B', 'C', 'D']) });
+patch('abcd', {
+  c: '#089981',
+  geom(P, d) {
+    const c = d.s.c, out: Prim[] = [{ k: 'poly', pts: P }];
+    const pr = (i: number) => d.pts[i].p;
+    const dashed = (i: number, j: number, r: string) => { out.push({ k: 'line', a: P[i], b: P[j], dash: [4, 4], nohit: true }); const m = mid(P[i], P[j]); out.push({ k: 'text', x: m[0], y: m[1], s: r, al: 'center', c: '#fff', bg: alpha(c, 0.85), font: '11px Inter, system-ui, sans-serif' }); };
+    if (P[2]) dashed(0, 2, ratio(pr(2) - pr(1), pr(1) - pr(0)));
+    if (P[3]) dashed(1, 3, ratio(pr(3) - pr(2), pr(2) - pr(1)));
+    P.forEach((_, i) => out.push(ptLabel(P, i, 'ABCD'[i], c)));
+    return out;
+  },
+});
+patch('hs', {
+  c: '#089981',
+  geom(P, d) {
+    const c = d.s.c, out: Prim[] = [];
+    if (P.length >= 7) out.push({ k: 'poly', pts: P, close: true, fill: alpha(c, 0.15), stroke: false, nohit: true });
+    out.push({ k: 'poly', pts: P });
+    // neckline through the two troughs (points 2 and 4), extended
+    if (P[4]) { const r = ext(P[2], P[4], 'b'); out.push({ k: 'line', a: r[0], b: r[1], dash: [5, 4] }); }
+    const names: Record<number, string> = { 1: 'Left Shoulder', 3: 'Head', 5: 'Right Shoulder' };
+    for (const i of [1, 3, 5]) if (P[i]) out.push({ k: 'text', x: P[i][0], y: P[i][1] - 14, s: names[i], al: 'center', c: '#fff', bg: alpha(c, 0.85), font: '11px Inter, system-ui, sans-serif' });
+    return out;
+  },
+});
+patch('trianglepat', {
+  c: '#9c27b0',
+  geom(P, d) {
+    const c = d.s.c, out: Prim[] = [];
+    if (P[3]) {
+      // the two sides (A-C and B-D) meet at the apex
+      const [A, B, C, D] = P; const x1 = A[0], y1 = A[1], x2 = C[0], y2 = C[1], x3 = B[0], y3 = B[1], x4 = D[0], y4 = D[1];
+      const den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+      const apex: XY | null = Math.abs(den) > 1e-6 ? [((x1 * y2 - y1 * x2) * (x3 - x4) - (x1 - x2) * (x3 * y4 - y3 * x4)) / den, ((x1 * y2 - y1 * x2) * (y3 - y4) - (y1 - y2) * (x3 * y4 - y3 * x4)) / den] : null;
+      if (apex && apex[0] > Math.max(C[0], D[0])) out.push({ k: 'poly', pts: [A, apex, B], close: true, fill: alpha(c, 0.15), stroke: false, nohit: true }, { k: 'line', a: C, b: apex, dash: [4, 4] }, { k: 'line', a: D, b: apex, dash: [4, 4] });
+      out.push({ k: 'line', a: A, b: C }, { k: 'line', a: B, b: D });
+    }
+    out.push({ k: 'poly', pts: P });
+    P.forEach((_, i) => out.push(ptLabel(P, i, 'ABCD'[i], c)));
+    return out;
+  },
+});
+patch('threedrives', {
+  c: '#2962ff',
+  geom(P, d) {
+    const c = d.s.c, out: Prim[] = [{ k: 'poly', pts: P }];
+    const pr = (i: number) => d.pts[i].p;
+    const dashed = (i: number, j: number, r: string) => { if (!P[i] || !P[j]) return; out.push({ k: 'line', a: P[i], b: P[j], dash: [4, 4], nohit: true }); const m = mid(P[i], P[j]); out.push({ k: 'text', x: m[0], y: m[1], s: r, al: 'center', c: '#fff', bg: alpha(c, 0.85), font: '11px Inter, system-ui, sans-serif' }); };
+    if (P[3]) dashed(1, 3, ratio(pr(3) - pr(2), pr(1) - pr(2)));
+    if (P[5]) dashed(3, 5, ratio(pr(5) - pr(4), pr(3) - pr(4)));
+    if (P[2]) dashed(0, 2, ratio(pr(2) - pr(1), pr(1) - pr(0)));
+    if (P[4]) dashed(2, 4, ratio(pr(4) - pr(3), pr(3) - pr(2)));
+    if (P[6]) dashed(4, 6, ratio(pr(6) - pr(5), pr(5) - pr(4)));
+    return out;
+  },
+});
+function elliott(names: string[]): Partial<Tool> {
+  return {
+    c: '#2962ff',
+    geom(P, d) {
+      const c = d.s.c, out: Prim[] = [{ k: 'poly', pts: P }];
+      P.forEach((_, i) => { if (i > 0) out.push(ptLabel(P, i, names[i - 1], c)); });
+      return out;
+    },
+  };
+}
+patch('ewimpulse', elliott(['(1)', '(2)', '(3)', '(4)', '(5)']));
+patch('ewcorrection', elliott(['(A)', '(B)', '(C)']));
+patch('ewtriangle', elliott(['(A)', '(B)', '(C)', '(D)', '(E)']));
+patch('ewdouble', elliott(['(W)', '(X)', '(Y)']));
+patch('ewtriple', elliott(['(W)', '(X)', '(Y)', '(X)', '(Z)']));
+patch('cyclic', {
+  c: '#2962ff',
+  geom(P, d, v) {
+    const out: Prim[] = [];
+    const i0 = v.I(d.pts[0].t), di = d.pts[1] ? v.I(d.pts[1].t) - i0 : 0;
+    if (Math.abs(di) < 0.5) return [{ k: 'line', a: [P[0][0], 0], b: [P[0][0], v.h] }];
+    const step = Math.abs(di);
+    const kFrom = Math.floor((v.ch.xToIndex(0) - i0) / step) - 1, kTo = Math.ceil((v.ch.xToIndex(v.w) - i0) / step) + 1;
+    for (let k = Math.max(kFrom, 0); k <= kTo && k - kFrom < 400; k++) { const x = v.XI(i0 + step * k); out.push({ k: 'line', a: [x, 0], b: [x, v.h] }); }
+    return out;
+  },
+});
+patch('timecycles', {
+  c: '#2962ff',
+  geom(P, d, v) {
+    if (!P[1]) return [];
+    const i0 = v.I(d.pts[0].t), di = Math.abs(v.I(d.pts[1].t) - i0); if (di < 0.5) return [];
+    const w = Math.abs(v.XI(i0 + di) - v.XI(i0)), y = P[0][1], out: Prim[] = [];
+    const kTo = Math.ceil((v.ch.xToIndex(v.w) - i0) / di) + 1;
+    for (let k = 0; k <= kTo && k < 400; k++) {
+      const x0 = v.XI(i0 + di * k);
+      out.push({ k: 'ell', cx: x0 + w / 2, cy: y, rx: w / 2, ry: Math.min(w / 2, v.h), a0: Math.PI, a1: 2 * Math.PI, fill: alpha(d.s.c, 0.08) });
+    }
+    return out;
+  },
+});
+patch('sine', {
+  c: '#2962ff',
+  geom(P, d, v) {
+    if (!P[1]) return [];
+    const [a, b] = P, half = b[0] - a[0]; if (Math.abs(half) < 2) return [{ k: 'line', a, b }];
+    const amp = (b[1] - a[1]) / 2, midY = (a[1] + b[1]) / 2, pts: XY[] = [];
+    // a peak (or trough) at the first point and the opposite at the second; repeats across the chart
+    for (let x = -20; x <= v.w + 20; x += 2) pts.push([x, midY - amp * Math.cos(Math.PI * (x - a[0]) / half)]);
+    return [{ k: 'poly', pts }];
+  },
+});
