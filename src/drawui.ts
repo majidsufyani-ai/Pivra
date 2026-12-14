@@ -55,6 +55,7 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
     <button id="dbClone" aria-label="Clone">${svg(UTIL.clone)}</button>
     <button id="dbDel" aria-label="Delete">${svg(UTIL.trash)}</button>
   </div>
+  <div class="dsnack" id="dSnack"><span id="dSnackTxt"></span><button id="dSnackUndo">Undo</button></div>
   <div class="dpal" id="dPal">${PALETTE.map(c => `<button data-c="${c}" style="background:${c}"></button>`).join('')}</div>`;
   const main = document.querySelector('.main')!;
   for (const el of Array.from(host.children)) (el.classList.contains('dsheet') ? document.body : main).appendChild(el);
@@ -132,7 +133,7 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
       case 'magmenu': dw.setMagnet(dw.magnet === 2 ? 1 : 2); toast(dw.magnet === 2 ? 'Strong magnet: points always stick to candles' : 'Weak magnet: points stick when close to a candle'); break;
       case 'remove':
         if (!dw.list.length) return;
-        if (confirmRemove > Date.now()) { const n = dw.list.length; dw.removeAll(); confirmRemove = 0; toast(`Removed ${n} drawing${n === 1 ? '' : 's'} · Undo to bring them back`); }
+        if (confirmRemove > Date.now()) { const n = dw.list.length; dw.removeAll(); confirmRemove = 0; void n; }
         else { confirmRemove = Date.now() + 3000; setTimeout(renderBody, 3100); }
         break;
       case 'zin': ch.zoomBy(1.25); return;
@@ -179,12 +180,17 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
       $('dbDash').innerHTML = svg(`<path d="M4 14h20" stroke-width="2" ${d.s.d === 1 ? 'stroke-dasharray="5 3"' : d.s.d === 2 ? 'stroke-dasharray="1.5 3"' : ''}/>`);
       $('dbLock').innerHTML = svg(d.lock ? UTIL.lock : UTIL.unlock); $('dbLock').classList.toggle('on', !!d.lock);
     }
-    $('undoBtn').classList.toggle('show', dw.canUndo());
     renderFavs();
   }
   dw.onChange = sync;
   $('drawBtn').addEventListener('click', open);
-  $('undoBtn').addEventListener('click', () => dw.undo());
+  // no permanent undo button: after a delete, a short bar offers Undo (like TradingView)
+  let snackT = 0;
+  dw.onRemoved = n => {
+    $('dSnackTxt').textContent = n === 1 ? 'Drawing removed' : `${n} drawings removed`;
+    $('dSnack').classList.add('show'); clearTimeout(snackT); snackT = window.setTimeout(() => $('dSnack').classList.remove('show'), 4500);
+  };
+  $('dSnackUndo').addEventListener('click', () => { dw.undo(); $('dSnack').classList.remove('show'); });
   addEventListener('keydown', e => {
     if (document.activeElement?.tagName === 'INPUT') return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? dw.redo() : dw.undo(); }

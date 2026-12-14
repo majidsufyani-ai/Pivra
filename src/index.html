@@ -71,7 +71,8 @@ svg{display:block}
 /* ---------- drawings ---------- */
 .dbtn{width:44px;justify-content:center;padding:0}
 .dbtn svg{width:22px;height:22px;color:var(--ink)}
-#undoBtn{display:none}#undoBtn.show{display:flex}
+.dsnack{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);display:none;align-items:center;gap:14px;padding:8px 8px 8px 16px;border-radius:12px;background:#2c2f36;border:1px solid #3a3d44;font-size:14px;z-index:7;white-space:nowrap;box-shadow:0 8px 24px #0008}
+.dsnack.show{display:flex}.dsnack button{height:34px;padding:0 14px;border-radius:8px;background:#2962ff;color:#fff;font-weight:650}
 .dsheet{position:fixed;z-index:20;left:50%;bottom:0;transform:translate(-50%,105%);width:min(620px,100vw);height:min(78vh,720px);background:#1b1d22;border-radius:22px 22px 0 0;box-shadow:0 -10px 40px #000a;display:flex;flex-direction:column;transition:transform .22s ease;padding-bottom:env(safe-area-inset-bottom)}
 .dsheet.open{transform:translate(-50%,0)}
 .dgrab{width:44px;height:5px;border-radius:3px;background:#4a4d55;margin:9px auto 0}
@@ -148,7 +149,6 @@ svg{display:block}
   <div class="tfs" id="tfs"></div>
   <button class="tb tfBtn" id="tfBtn"><b id="tfTxt">1H</b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px"><path d="m6 9 6 6 6-6"/></svg></button>
   <button class="tb dbtn" id="drawBtn" aria-label="Drawing tools"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 23l1.5-5.5L18 6l4 4L10.5 21.5zM15.5 8.5l4 4"/></svg></button>
-  <button class="tb dbtn" id="undoBtn" aria-label="Undo"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9H18a6 6 0 0 1 0 12h-6M9 9l4-4M9 9l4 4"/></svg></button>
   <div class="grow"></div>
   <span class="dot" id="dot"></span>
 </header>

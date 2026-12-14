@@ -453,6 +453,7 @@ export class Drawings implements Overlay {
   private g: Gesture = { k: 'none' };
   private undoStack: string[] = []; private redoStack: string[] = [];
   onChange: () => void = () => {};
+  onRemoved: (n: number) => void = () => {};
   styles: Record<string, Style>;
 
   constructor(private ch: Chart, private store: Store) {
@@ -489,8 +490,8 @@ export class Drawings implements Overlay {
   setKeep(on: boolean) { this.keep = on; this.store.set('keepDraw', on); this.onChange(); }
   setHidden(on: boolean) { this.hidden = on; if (on) { this.sel = null; this.cancelDraft(); this.tool = null; } this.ch.redraw(); this.onChange(); }
   setLockAll(on: boolean) { this.lockAll = on; this.onChange(); }
-  removeAll() { if (!this.list.length) return; this.snapshot(); this.list = []; this.sel = null; this.after(); }
-  remove(id: string) { this.snapshot(); this.list = this.list.filter(d => d.id !== id); this.after(); }
+  removeAll() { if (!this.list.length) return; const n = this.list.length; this.snapshot(); this.list = []; this.sel = null; this.after(); this.onRemoved(n); }
+  remove(id: string) { this.snapshot(); this.list = this.list.filter(d => d.id !== id); this.after(); this.onRemoved(1); }
   styleSel(s: Partial<Style>) {
     const d = this.selected(); if (!d) return; this.snapshot(); Object.assign(d.s, s);
     this.styles[d.type] = { ...d.s }; this.store.set('dstyles', this.styles); this.after();
