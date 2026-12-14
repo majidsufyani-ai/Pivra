@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<title>Pivra</title>
+<style>
+:root{--bg:#0b0f14;--panel:#11161d;--panel2:#161c25;--line:#1f2731;--ink:#e8edf3;--mute:#8a94a3;--acc:#19c3e6;--accd:#0f3a47;--up:#1fbf8f;--dn:#f0505f}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+@supports (height:100dvh){html,body{height:100dvh}}
+body{background:var(--bg);color:var(--ink);font:14px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none;overscroll-behavior:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+svg{display:block}
+.up{color:var(--up)}.dn{color:var(--dn)}
+.app{display:grid;height:100%;grid-template-rows:48px minmax(0,1fr);padding-bottom:env(safe-area-inset-bottom)}
+.top{display:flex;align-items:center;gap:4px;padding:0 8px;border-bottom:1px solid var(--line);background:var(--panel)}
+.logo{display:flex;align-items:center;gap:7px;font-weight:700;padding:0 8px 0 2px}
+.logo svg{width:22px;height:22px}
+.tb{display:flex;align-items:center;gap:6px;height:36px;padding:0 10px;border-radius:8px;white-space:nowrap}
+.tb:hover{background:var(--panel2)}
+.tb svg{width:18px;height:18px;color:var(--mute)}
+.vr{width:1px;height:22px;background:var(--line);margin:0 2px}
+.tfs{display:flex;gap:2px}
+.tf{height:32px;padding:0 9px;border-radius:6px;color:var(--mute);font-weight:550}
+.tf.on{color:var(--ink);background:var(--panel2)}
+.tfBtn{display:none}
+.grow{flex:1}
+.dot{width:8px;height:8px;border-radius:50%;background:#555;margin:0 8px}
+.dot.live{background:var(--up);box-shadow:0 0 0 3px #1fbf8f22}.dot.err{background:var(--dn)}
+.main{position:relative;overflow:hidden}
+#chart{position:absolute;inset:0}
+.load{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);pointer-events:none}
+.legend{position:absolute;left:10px;top:8px;pointer-events:none;font-variant-numeric:tabular-nums;max-width:calc(100% - 90px)}
+.lg1{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.lg1 .s{font-weight:700;font-size:15px}
+.lg1 .m{color:var(--mute);font-size:12px}
+.lg2{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin-top:2px}
+.lg2 i{font-style:normal}.lg2 em{font-style:normal;color:var(--ink)}
+.latest{position:absolute;right:78px;bottom:36px;display:none;background:var(--panel2);border:1px solid var(--line);border-radius:8px;width:38px;height:38px;place-items:center}
+.latest.show{display:grid}
+.latest svg{width:18px;height:18px}
+.veil{position:fixed;inset:0;z-index:15;display:none;background:#0006}
+.veil.open{display:block}
+.sheet{position:fixed;z-index:20;background:var(--panel2);border:1px solid var(--line);border-radius:14px;box-shadow:0 16px 48px #000a;display:none;flex-direction:column;overflow:hidden}
+.sheet.open{display:flex}
+.sheet h3{margin:0;padding:14px 16px 6px;font-size:13px;color:var(--mute);font-weight:600}
+.srch{top:8vh;left:50%;transform:translateX(-50%);width:min(520px,94vw);max-height:80vh}
+.srch input{width:100%;padding:14px 16px;font:inherit;font-size:16px;background:transparent;border:0;border-bottom:1px solid var(--line);color:var(--ink);outline:none;user-select:text;-webkit-user-select:text}
+.res{overflow-y:auto}
+.row{display:grid;grid-template-columns:1fr auto 70px;gap:8px;align-items:center;padding:11px 14px;width:100%;text-align:left;font-variant-numeric:tabular-nums;border-bottom:1px solid #1d242e}
+.row:hover{background:#1b222c}
+.row .n{font-weight:650}.row .q{color:var(--mute);font-weight:400;font-size:12px}
+.row .p{text-align:right}.row .c{text-align:center;font-size:12px;font-weight:650}
+.empty{padding:16px;color:var(--mute)}
+.tfS{left:50%;transform:translateX(-50%);bottom:12px;width:min(420px,96vw);padding-bottom:8px}
+.tfgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:8px 14px 10px}
+.tfgrid button{height:46px;border-radius:9px;background:#1b222c;font-weight:650}
+.tfgrid button.on{background:var(--accd);color:var(--acc)}
+@media(max-width:820px){
+  .lt,.tfs,.logo{display:none}.tfBtn{display:flex}
+  .legend{left:8px;top:6px;max-width:calc(100% - 78px)}
+  .nm{display:none}.lg1 .s{font-size:14px}.lg1{gap:6px}.lg2{gap:7px;font-size:11px}
+  .latest{right:76px;bottom:32px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+<header class="top">
+  <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#19c3e6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l6 9 4-6 8 7"/><circle cx="9" cy="17" r="2.2" fill="#19c3e6" stroke="none"/></svg><span class="lt">Pivra</span></div>
+  <button class="tb" id="symBtn" aria-label="Search symbol"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><b id="symTxt">BTCUSDT</b></button>
+  <div class="vr"></div>
+  <div class="tfs" id="tfs"></div>
+  <button class="tb tfBtn" id="tfBtn"><b id="tfTxt">1H</b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px"><path d="m6 9 6 6 6-6"/></svg></button>
+  <div class="grow"></div>
+  <span class="dot" id="dot"></span>
+</header>
+<main class="main">
+  <div id="chart"></div>
+  <div class="load" id="load">Loading…</div>
+  <div class="legend">
+    <div class="lg1"><span class="s" id="lgSym">—</span><span class="m" id="lgTf"></span><b id="lgLast">—</b><span id="lgChg" style="font-size:12px"></span></div>
+    <div class="lg2" id="lgOhlc"></div>
+  </div>
+  <button class="latest" id="latest" aria-label="Go to latest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 6 6 6-6 6M19 5v14"/></svg></button>
+</main>
+</div>
+<div class="veil" id="veil"></div>
+<div class="sheet srch" id="srch"><input id="q" placeholder="Search: BTC, ETH, SOL…" autocomplete="off" spellcheck="false"><div class="res" id="res"></div></div>
+<div class="sheet tfS" id="tfS"><h3>Timeframe</h3><div class="tfgrid" id="tfgrid"></div></div>
+<script>/*APP*/</script>
+</body>
+</html>

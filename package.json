@@ -1,0 +1,8 @@
+{
+  "name": "pivra",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pivra — fast crypto charting with its own chart engine",
+  "scripts": { "build": "python3 build.py" },
+  "devDependencies": { "esbuild": "^0.28.2", "typescript": "^5.9.0" }
+}

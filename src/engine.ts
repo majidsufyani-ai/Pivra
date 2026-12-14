@@ -1,0 +1,607 @@
+// Pivra chart engine — Canvas 2D, built for smooth touch and mouse interaction.
+
+export interface Bar { t: number; o: number; h: number; l: number; c: number; v: number }
+
+export interface Theme {
+  bg: string; grid: string; text: string; axisLine: string;
+  up: string; down: string; volUp: string; volDown: string;
+  cross: string; crossLabel: string; crossLabelText: string;
+}
+
+export const darkTheme: Theme = {
+  bg: '#0b0f14', grid: '#151c25', text: '#9aa4b2', axisLine: '#222b36',
+  up: '#1fbf8f', down: '#f0505f', volUp: 'rgba(31,191,143,.28)', volDown: 'rgba(240,80,95,.28)',
+  cross: 'rgba(160,172,188,.55)', crossLabel: '#2a3441', crossLabelText: '#e8edf3',
+};
+
+const PRICE_AXIS_W = 68;
+const TIME_AXIS_H = 26;
+const MIN_SPACING = 1.5;
+const MAX_SPACING = 60;
+const LONG_PRESS_MS = 380;
+const TAP_SLOP = 8;
+
+type DragMode = 'none' | 'pan' | 'priceAxis' | 'timeAxis' | 'cross' | 'pinch';
+
+interface PointerInfo { id: number; x: number; y: number; type: string }
+
+export interface ChartEvents {
+  onCrosshair?: (bar: Bar | null, index: number) => void;
+  onNeedHistory?: (oldestTime: number) => void;
+  onViewChange?: () => void;
+}
+
+export class Chart {
+  readonly el: HTMLElement;
+  private base: HTMLCanvasElement;
+  private top: HTMLCanvasElement;
+  private bctx: CanvasRenderingContext2D;
+  private tctx: CanvasRenderingContext2D;
+  private dpr = 1;
+  private w = 0; private h = 0;
+  theme: Theme = darkTheme;
+
+  bars: Bar[] = [];
+  intervalMs = 3600_000;
+  pricePrecision = 2;
+
+  // view state
+  spacing = 8;            // px per bar
+  rightOffset = 6;        // empty bars to the right of the last bar
+  priceAuto = true;
+  pMin = 0; pMax = 1;     // manual price range (used when priceAuto=false)
+
+  // interaction
+  private pointers = new Map<number, PointerInfo>();
+  private mode: DragMode = 'none';
+  private start = { x: 0, y: 0, offset: 0, spacing: 0, pMin: 0, pMax: 0, dist: 0, cx: 0 };
+  private samples: { x: number; t: number }[] = [];
+  private inertiaV = 0;
+  private inertiaRaf = 0;
+  private longTimer = 0;
+  private moved = false;
+  private lastTap = { t: 0, x: 0, y: 0 };
+  private justActivated = false;
+
+  // crosshair
+  private cross: { x: number; y: number } | null = null;
+  private crossSticky = false; // touch crosshair stays until tap
+
+  private dirtyBase = true; private dirtyTop = true; private raf = 0;
+  private historyAsked = 0;
+  events: ChartEvents = {};
+  private clockTimer = 0;
+
+  constructor(el: HTMLElement) {
+    this.el = el;
+    if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
+    el.style.touchAction = 'none';
+    el.style.userSelect = 'none';
+    this.base = document.createElement('canvas');
+    this.top = document.createElement('canvas');
+    for (const c of [this.base, this.top]) {
+      c.style.position = 'absolute'; c.style.left = '0'; c.style.top = '0';
+      c.style.width = '100%'; c.style.height = '100%';
+      el.appendChild(c);
+    }
+    this.bctx = this.base.getContext('2d')!;
+    this.tctx = this.top.getContext('2d')!;
+    const ro = new ResizeObserver(() => this.resize());
+    ro.observe(el);
+    this.resize();
+    this.bindEvents();
+    this.clockTimer = window.setInterval(() => { this.dirtyTop = true; this.schedule(); }, 1000);
+  }
+
+  // ---------- public API ----------
+  setData(bars: Bar[], intervalMs: number) {
+    this.bars = bars;
+    this.intervalMs = intervalMs;
+    this.rightOffset = 6;
+    this.priceAuto = true;
+    this.historyAsked = 0;
+    this.cross = null; this.crossSticky = false;
+    this.invalidate();
+  }
+
+  prependHistory(older: Bar[]) {
+    if (!older.length) return;
+    const first = this.bars[0]?.t ?? Infinity;
+    const add = older.filter(b => b.t < first);
+    this.bars = add.concat(this.bars);
+    this.historyAsked = 0;
+    this.invalidate();
+  }
+
+  update(bar: Bar) {
+    const last = this.bars[this.bars.length - 1];
+    if (last && last.t === bar.t) this.bars[this.bars.length - 1] = bar;
+    else if (!last || bar.t > last.t) this.bars.push(bar);
+    else return;
+    this.invalidate();
+  }
+
+  resetPriceScale() { this.priceAuto = true; this.invalidate(); }
+  scrollToLatest() { this.stopInertia(); this.animateOffset(6); }
+
+  isAtLatest() { return this.rightOffset > -2; }
+
+  destroy() { clearInterval(this.clockTimer); }
+
+  // ---------- geometry ----------
+  private get plotW() { return this.w - PRICE_AXIS_W; }
+  private get plotH() { return this.h - TIME_AXIS_H; }
+  private get rightEdge() { return this.bars.length - 1 + this.rightOffset; }
+
+  indexToX(i: number) { return this.plotW - (this.rightEdge - i) * this.spacing - this.spacing / 2; }
+  xToIndex(x: number) { return this.rightEdge - (this.plotW - x - this.spacing / 2) / this.spacing; }
+
+  private visibleRange() {
+    const n = this.bars.length;
+    const to = Math.min(n - 1, Math.ceil(this.rightEdge));
+    const from = Math.max(0, Math.floor(this.rightEdge - this.plotW / this.spacing) - 1);
+    return { from, to };
+  }
+
+  private priceRange(): { min: number; max: number } {
+    if (!this.priceAuto) return { min: this.pMin, max: this.pMax };
+    const { from, to } = this.visibleRange();
+    let lo = Infinity, hi = -Infinity;
+    for (let i = from; i <= to; i++) { const b = this.bars[i]; if (!b) continue; if (b.l < lo) lo = b.l; if (b.h > hi) hi = b.h; }
+    if (!isFinite(lo)) { lo = 0; hi = 1; }
+    if (hi === lo) { hi += hi * 0.01 || 1; lo -= lo * 0.01 || 1; }
+    const pad = (hi - lo) * 0.1;
+    // keep room at the bottom for volume
+    return { min: lo - pad - (hi - lo) * 0.18, max: hi + pad };
+  }
+
+  priceToY(p: number, r = this.priceRange()) { return this.plotH * (1 - (p - r.min) / (r.max - r.min)); }
+  yToPrice(y: number, r = this.priceRange()) { return r.min + (1 - y / this.plotH) * (r.max - r.min); }
+
+  // ---------- rendering ----------
+  private resize() {
+    const r = this.el.getBoundingClientRect();
+    this.dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+    this.w = Math.max(50, Math.floor(r.width));
+    this.h = Math.max(50, Math.floor(r.height));
+    for (const c of [this.base, this.top]) { c.width = Math.round(this.w * this.dpr); c.height = Math.round(this.h * this.dpr); }
+    this.invalidate();
+  }
+
+  invalidate() { this.dirtyBase = true; this.dirtyTop = true; this.schedule(); }
+  private schedule() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.render(); }); }
+
+  private render() {
+    if (this.dirtyBase) { this.dirtyBase = false; this.drawBase(); this.maybeAskHistory(); this.events.onViewChange?.(); }
+    if (this.dirtyTop) { this.dirtyTop = false; this.drawTop(); }
+  }
+
+  private maybeAskHistory() {
+    if (!this.bars.length || !this.events.onNeedHistory) return;
+    const { from } = this.visibleRange();
+    if (from < 60 && this.historyAsked !== this.bars[0].t) { this.historyAsked = this.bars[0].t; this.events.onNeedHistory(this.bars[0].t); }
+  }
+
+  private fmtPrice(p: number) { return p.toLocaleString('en-US', { minimumFractionDigits: this.pricePrecision, maximumFractionDigits: this.pricePrecision }); }
+
+  private drawBase() {
+    const ctx = this.bctx, th = this.theme, d = this.dpr;
+    ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = th.bg; ctx.fillRect(0, 0, this.w, this.h);
+    if (!this.bars.length) return;
+    const r = this.priceRange();
+    const pw = this.plotW, ph = this.plotH;
+    const { from, to } = this.visibleRange();
+
+    // price grid + labels
+    const ticks = niceTicks(r.min, r.max, Math.max(3, Math.floor(ph / 56)));
+    ctx.font = '11px Inter, system-ui, sans-serif'; ctx.textBaseline = 'middle';
+    ctx.strokeStyle = th.grid; ctx.lineWidth = 1; ctx.beginPath();
+    for (const p of ticks) { const y = Math.round(this.priceToY(p, r)) + 0.5; if (y < 0 || y > ph) continue; ctx.moveTo(0, y); ctx.lineTo(pw, y); }
+    // time grid
+    const tticks = this.timeTicks(from, to);
+    for (const tk of tticks) { const x = Math.round(this.indexToX(tk.i)) + 0.5; ctx.moveTo(x, 0); ctx.lineTo(x, ph); }
+    ctx.stroke();
+
+    // clip plot
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, pw, ph); ctx.clip();
+
+    // volume (bottom 18% of plot)
+    let vmax = 0; for (let i = from; i <= to; i++) { const b = this.bars[i]; if (b && b.v > vmax) vmax = b.v; }
+    const vh = ph * 0.16;
+    const bw = Math.max(1, Math.floor(this.spacing * 0.78));
+    if (vmax > 0) {
+      for (const up of [true, false]) {
+        ctx.fillStyle = up ? th.volUp : th.volDown; ctx.beginPath();
+        for (let i = from; i <= to; i++) { const b = this.bars[i]; if (!b || (b.c >= b.o) !== up) continue;
+          const x = Math.round(this.indexToX(i) - bw / 2); const hh = Math.max(1, b.v / vmax * vh); ctx.rect(x, ph - hh, bw, hh); }
+        ctx.fill();
+      }
+    }
+
+    // candles: wicks then bodies, batched by color
+    const wick = this.spacing > 4 ? 1 : 1;
+    for (const up of [true, false]) {
+      ctx.fillStyle = up ? th.up : th.down; ctx.beginPath();
+      for (let i = from; i <= to; i++) {
+        const b = this.bars[i]; if (!b || (b.c >= b.o) !== up) continue;
+        const cx = Math.round(this.indexToX(i));
+        const yh = this.priceToY(b.h, r), yl = this.priceToY(b.l, r);
+        ctx.rect(cx - (wick >> 1), Math.round(yh), wick, Math.max(1, Math.round(yl - yh)));
+        if (bw >= 3) {
+          const yo = this.priceToY(b.o, r), yc = this.priceToY(b.c, r);
+          const top = Math.round(Math.min(yo, yc)), bh = Math.max(1, Math.round(Math.abs(yc - yo)));
+          ctx.rect(cx - Math.floor(bw / 2), top, bw, bh);
+        }
+      }
+      ctx.fill();
+    }
+
+    // high / low marks of visible range
+    let hiI = -1, loI = -1;
+    for (let i = from; i <= to; i++) { const b = this.bars[i]; if (!b) continue; if (hiI < 0 || b.h > this.bars[hiI].h) hiI = i; if (loI < 0 || b.l < this.bars[loI].l) loI = i; }
+    ctx.fillStyle = th.text; ctx.font = '10px Inter, system-ui, sans-serif';
+    if (hiI >= 0) this.markText(ctx, hiI, this.bars[hiI].h, r, true);
+    if (loI >= 0) this.markText(ctx, loI, this.bars[loI].l, r, false);
+
+    // last price line
+    const last = this.bars[this.bars.length - 1];
+    const lc = last.c >= last.o ? th.up : th.down;
+    const ly = Math.round(this.priceToY(last.c, r)) + 0.5;
+    ctx.strokeStyle = lc; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(0, ly); ctx.lineTo(pw, ly); ctx.stroke(); ctx.setLineDash([]);
+    ctx.restore();
+
+    // axes background + lines
+    ctx.fillStyle = th.bg; ctx.fillRect(pw, 0, PRICE_AXIS_W, this.h); ctx.fillRect(0, ph, this.w, TIME_AXIS_H);
+    ctx.strokeStyle = th.axisLine; ctx.beginPath(); ctx.moveTo(pw + 0.5, 0); ctx.lineTo(pw + 0.5, ph); ctx.moveTo(0, ph + 0.5); ctx.lineTo(this.w, ph + 0.5); ctx.stroke();
+
+    // price labels
+    ctx.fillStyle = th.text; ctx.font = '11px Inter, system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    for (const p of ticks) { const y = this.priceToY(p, r); if (y < 8 || y > ph - 8) continue; ctx.fillText(this.fmtTick(p, ticks), pw + 7, y); }
+    // time labels
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    let lastRight = -Infinity;
+    for (const tk of tticks) { const x = this.indexToX(tk.i); const tw = ctx.measureText(tk.label).width; if (x - tw / 2 < lastRight + 8 || x + tw / 2 > pw) continue; ctx.fillStyle = tk.major ? th.crossLabelText : th.text; ctx.fillText(tk.label, x, ph + TIME_AXIS_H / 2); lastRight = x + tw / 2; }
+  }
+
+  private markText(ctx: CanvasRenderingContext2D, i: number, price: number, r: { min: number; max: number }, high: boolean) {
+    const x = this.indexToX(i), y = this.priceToY(price, r) + (high ? -8 : 9);
+    const txt = this.fmtPrice(price);
+    const leftSide = x > this.plotW * 0.6;
+    ctx.textAlign = leftSide ? 'right' : 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(leftSide ? txt + ' —' : '— ' + txt, x + (leftSide ? -2 : 2), y);
+  }
+
+  private fmtTick(p: number, ticks: number[]) {
+    const step = ticks.length > 1 ? Math.abs(ticks[1] - ticks[0]) : 1;
+    const dec = Math.max(0, Math.min(10, Math.ceil(-Math.log10(step)) + (step < 1 ? 1 : 0)));
+    return p.toLocaleString('en-US', { minimumFractionDigits: Math.min(dec, this.pricePrecision), maximumFractionDigits: Math.max(Math.min(dec, this.pricePrecision), 0) });
+  }
+
+  private timeTicks(from: number, to: number) {
+    const out: { i: number; label: string; major: boolean }[] = [];
+    if (!this.bars.length) return out;
+    const msPerPx = this.intervalMs / this.spacing;
+    const want = msPerPx * 90;
+    const steps = [60e3, 300e3, 900e3, 1800e3, 3600e3, 7200e3, 10800e3, 14400e3, 21600e3, 43200e3, 86400e3, 172800e3, 604800e3, 2629800e3, 7889400e3, 31557600e3];
+    const step = steps.find(s => s >= want && s >= this.intervalMs) ?? steps[steps.length - 1];
+    let prevKey = -1;
+    for (let i = Math.max(0, from - 1); i <= to; i++) {
+      const b = this.bars[i]; if (!b) continue;
+      const dt = new Date(b.t);
+      let key: number;
+      if (step >= 7889400e3) key = dt.getFullYear() * 12 + Math.floor(dt.getMonth() / (step >= 31557600e3 ? 12 : 3));
+      else if (step >= 2629800e3) key = dt.getFullYear() * 12 + dt.getMonth();
+      else { const off = -dt.getTimezoneOffset() * 60000; key = Math.floor((b.t + off) / step); }
+      if (key !== prevKey && prevKey !== -1) out.push({ i, ...this.timeLabel(b.t, step) });
+      prevKey = key;
+    }
+    return out;
+  }
+
+  private timeLabel(t: number, step: number) {
+    const d = new Date(t);
+    const M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const p2 = (n: number) => String(n).padStart(2, '0');
+    if (d.getMonth() === 0 && d.getDate() === 1 && d.getHours() === 0 && step >= 86400e3) return { label: String(d.getFullYear()), major: true };
+    if (step >= 2629800e3) return { label: M[d.getMonth()], major: d.getMonth() === 0 };
+    if (d.getHours() === 0 && d.getMinutes() === 0) return { label: d.getDate() === 1 ? M[d.getMonth()] : String(d.getDate()), major: true };
+    if (step >= 86400e3) return { label: String(d.getDate()), major: false };
+    return { label: `${p2(d.getHours())}:${p2(d.getMinutes())}`, major: false };
+  }
+
+  private drawTop() {
+    const ctx = this.tctx, th = this.theme, d = this.dpr;
+    ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.clearRect(0, 0, this.w, this.h);
+    if (!this.bars.length) return;
+    const r = this.priceRange();
+    const pw = this.plotW, ph = this.plotH;
+    ctx.font = '11px Inter, system-ui, sans-serif'; ctx.textBaseline = 'middle';
+
+    // last price label with countdown
+    const last = this.bars[this.bars.length - 1];
+    const lc = last.c >= last.o ? th.up : th.down;
+    const ly = this.priceToY(last.c, r);
+    const left = Math.max(0, last.t + this.intervalMs - Date.now());
+    const cd = fmtCountdown(left);
+    const showCd = this.intervalMs <= 86400e3 * 7;
+    const lh = showCd ? 32 : 18;
+    const yy = Math.min(Math.max(ly, 9), ph - (showCd ? 23 : 9));
+    ctx.fillStyle = lc; roundRect(ctx, pw + 1, yy - 9, PRICE_AXIS_W - 2, lh, 3); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'left';
+    ctx.fillText(this.fmtPrice(last.c), pw + 6, yy);
+    if (showCd) { ctx.globalAlpha = .85; ctx.fillText(cd, pw + 6, yy + 14); ctx.globalAlpha = 1; }
+
+    // crosshair
+    if (this.cross) {
+      const { x, y } = this.cross;
+      const idx = Math.round(this.xToIndex(x));
+      const sx = Math.round(this.indexToX(idx)) + 0.5;
+      ctx.strokeStyle = th.cross; ctx.setLineDash([4, 4]); ctx.lineWidth = 1; ctx.beginPath();
+      if (sx >= 0 && sx <= pw) { ctx.moveTo(sx, 0); ctx.lineTo(sx, ph); }
+      if (y >= 0 && y <= ph) { ctx.moveTo(0, Math.round(y) + 0.5); ctx.lineTo(pw, Math.round(y) + 0.5); }
+      ctx.stroke(); ctx.setLineDash([]);
+      if (y >= 0 && y <= ph) {
+        ctx.fillStyle = th.crossLabel; roundRect(ctx, pw + 1, y - 10, PRICE_AXIS_W - 2, 20, 3); ctx.fill();
+        ctx.fillStyle = th.crossLabelText; ctx.textAlign = 'left'; ctx.fillText(this.fmtPrice(this.yToPrice(y, r)), pw + 6, y);
+      }
+      const t = this.indexTime(idx);
+      if (t != null && sx >= 0 && sx <= pw) {
+        const label = fmtFull(t, this.intervalMs);
+        const tw = ctx.measureText(label).width + 14;
+        const lx = Math.min(Math.max(sx - tw / 2, 0), pw - tw);
+        ctx.fillStyle = th.crossLabel; roundRect(ctx, lx, ph + 3, tw, TIME_AXIS_H - 6, 3); ctx.fill();
+        ctx.fillStyle = th.crossLabelText; ctx.textAlign = 'center'; ctx.fillText(label, lx + tw / 2, ph + TIME_AXIS_H / 2);
+      }
+    }
+  }
+
+  private indexTime(i: number): number | null {
+    const n = this.bars.length; if (!n) return null;
+    if (i >= 0 && i < n) return this.bars[i].t;
+    if (i >= n) return this.bars[n - 1].t + (i - n + 1) * this.intervalMs;
+    return this.bars[0].t + i * this.intervalMs;
+  }
+
+  // ---------- interaction ----------
+  private zone(x: number, y: number): 'plot' | 'price' | 'time' {
+    if (x > this.plotW) return 'price';
+    if (y > this.plotH) return 'time';
+    return 'plot';
+  }
+
+  private local(e: PointerEvent | WheelEvent) { const r = this.el.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+
+  private bindEvents() {
+    const el = this.el;
+    el.addEventListener('pointerdown', e => this.onDown(e));
+    el.addEventListener('pointermove', e => this.onMove(e));
+    el.addEventListener('pointerup', e => this.onUp(e));
+    el.addEventListener('pointercancel', e => this.onUp(e));
+    el.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !this.pointers.size) { this.cross = null; this.emitCross(); this.dirtyTop = true; this.schedule(); } });
+    el.addEventListener('wheel', e => this.onWheel(e), { passive: false });
+    el.addEventListener('dblclick', e => { const p = this.local(e as any); if (this.zone(p.x, p.y) === 'price') this.resetPriceScale(); });
+    el.addEventListener('contextmenu', e => e.preventDefault());
+  }
+
+  private freezePrice() { if (this.priceAuto) { const r = this.priceRange(); this.pMin = r.min; this.pMax = r.max; } }
+
+  private onDown(e: PointerEvent) {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    this.el.setPointerCapture(e.pointerId);
+    const p = this.local(e);
+    this.pointers.set(e.pointerId, { id: e.pointerId, x: p.x, y: p.y, type: e.pointerType });
+    this.stopInertia();
+    this.moved = false; this.justActivated = false;
+    clearTimeout(this.longTimer);
+
+    if (this.pointers.size === 2) {
+      // pinch zoom
+      const [a, b] = [...this.pointers.values()];
+      this.mode = 'pinch';
+      this.start.dist = Math.max(10, Math.abs(a.x - b.x));
+      this.start.spacing = this.spacing;
+      this.start.cx = (a.x + b.x) / 2;
+      this.start.offset = this.rightOffset;
+      this.cross = null; this.crossSticky = false; this.emitCross();
+      return;
+    }
+
+    const z = this.zone(p.x, p.y);
+    Object.assign(this.start, { x: p.x, y: p.y, offset: this.rightOffset, spacing: this.spacing });
+    this.samples = [{ x: p.x, t: performance.now() }];
+
+    if (z === 'price') { this.freezePrice(); this.start.pMin = this.pMin; this.start.pMax = this.pMax; this.mode = 'priceAxis'; return; }
+    if (z === 'time') { this.mode = 'timeAxis'; return; }
+
+    if (e.pointerType !== 'mouse' && this.crossSticky) {
+      // touch: dragging while crosshair is shown moves the crosshair
+      this.mode = 'cross'; this.cross = { x: p.x, y: p.y }; this.emitCross(); this.dirtyTop = true; this.schedule(); return;
+    }
+    this.mode = 'pan';
+    this.start.pMin = this.pMin; this.start.pMax = this.pMax;
+    if (e.pointerType !== 'mouse') {
+      this.longTimer = window.setTimeout(() => {
+        if (!this.moved && this.mode === 'pan') { this.mode = 'cross'; this.crossSticky = true; this.justActivated = true; this.cross = { x: p.x, y: p.y }; this.emitCross(); this.dirtyTop = true; this.schedule(); navigator.vibrate?.(8); }
+      }, LONG_PRESS_MS);
+    }
+  }
+
+  private onMove(e: PointerEvent) {
+    const p = this.local(e);
+    const info = this.pointers.get(e.pointerId);
+    if (!info) {
+      // hover (mouse)
+      if (e.pointerType === 'mouse') { this.cross = this.zone(p.x, p.y) === 'plot' ? p : null; this.emitCross(); this.dirtyTop = true; this.schedule(); }
+      return;
+    }
+    info.x = p.x; info.y = p.y;
+    const dx = p.x - this.start.x, dy = p.y - this.start.y;
+    if (Math.abs(dx) > TAP_SLOP || Math.abs(dy) > TAP_SLOP) this.moved = true;
+
+    switch (this.mode) {
+      case 'pinch': {
+        const [a, b] = [...this.pointers.values()];
+        const dist = Math.max(10, Math.abs(a.x - b.x));
+        this.zoomAt(this.start.cx, clamp(this.start.spacing * dist / this.start.dist, MIN_SPACING, MAX_SPACING), this.start.offset, this.start.spacing);
+        break;
+      }
+      case 'pan': {
+        if (!this.moved) return;
+        clearTimeout(this.longTimer);
+        this.rightOffset = this.start.offset - dx / this.spacing;
+        this.clampOffset();
+        if (!this.priceAuto) { const span = this.start.pMax - this.start.pMin; const dp = dy / this.plotH * span; this.pMin = this.start.pMin + dp; this.pMax = this.start.pMax + dp; }
+        this.samples.push({ x: p.x, t: performance.now() }); if (this.samples.length > 6) this.samples.shift();
+        if (e.pointerType === 'mouse') this.cross = p;
+        this.invalidate(); this.emitCross();
+        break;
+      }
+      case 'priceAxis': {
+        const f = Math.exp(dy / 180);
+        const mid = (this.start.pMin + this.start.pMax) / 2, half = (this.start.pMax - this.start.pMin) / 2 * f;
+        this.priceAuto = false; this.pMin = mid - half; this.pMax = mid + half;
+        this.invalidate();
+        break;
+      }
+      case 'timeAxis': {
+        const ns = clamp(this.start.spacing * Math.exp(dx / 160), MIN_SPACING, MAX_SPACING);
+        this.zoomAt(this.plotW, ns, this.start.offset, this.start.spacing);
+        break;
+      }
+      case 'cross': {
+        this.cross = { x: Math.min(p.x, this.plotW), y: Math.min(p.y, this.plotH) }; this.emitCross(); this.dirtyTop = true; this.schedule();
+        break;
+      }
+    }
+  }
+
+  private onUp(e: PointerEvent) {
+    const info = this.pointers.get(e.pointerId);
+    if (!info) return;
+    this.pointers.delete(e.pointerId);
+    clearTimeout(this.longTimer);
+    const p = this.local(e);
+
+    if (this.mode === 'pinch') {
+      if (this.pointers.size === 1) {
+        // continue as pan with the remaining finger
+        const rest = [...this.pointers.values()][0];
+        Object.assign(this.start, { x: rest.x, y: rest.y, offset: this.rightOffset, pMin: this.pMin, pMax: this.pMax });
+        this.mode = 'pan'; this.moved = true; this.samples = [];
+      } else this.mode = 'none';
+      return;
+    }
+
+    if (this.mode === 'pan' && this.moved && e.pointerType !== 'mouse') {
+      // inertia
+      const s = this.samples; if (s.length >= 2) {
+        const a = s[0], b = s[s.length - 1]; const dt = b.t - a.t;
+        if (dt > 0 && performance.now() - b.t < 80) { const v = (b.x - a.x) / dt; if (Math.abs(v) > 0.25) this.startInertia(v * 16); }
+      }
+    }
+
+    if (!this.moved && e.pointerType !== 'mouse') {
+      const now = performance.now();
+      const z = this.zone(p.x, p.y);
+      const dbl = now - this.lastTap.t < 300 && Math.hypot(p.x - this.lastTap.x, p.y - this.lastTap.y) < 30;
+      this.lastTap = { t: now, x: p.x, y: p.y };
+      if (dbl && z === 'price') this.resetPriceScale();
+      else if (this.mode === 'pan' && this.crossSticky) { this.crossSticky = false; this.cross = null; this.emitCross(); this.dirtyTop = true; this.schedule(); }
+    }
+    if (this.mode === 'cross' && e.pointerType !== 'mouse' && !this.moved && !this.justActivated) { this.crossSticky = false; this.cross = null; this.emitCross(); this.dirtyTop = true; this.schedule(); }
+    if (!this.pointers.size) this.mode = 'none';
+  }
+
+  private onWheel(e: WheelEvent) {
+    e.preventDefault();
+    const p = this.local(e);
+    this.stopInertia();
+    const z = this.zone(p.x, p.y);
+    if (z === 'price') {
+      this.freezePrice(); const f = Math.exp(e.deltaY / 400); const mid = (this.pMin + this.pMax) / 2, half = (this.pMax - this.pMin) / 2 * f;
+      this.priceAuto = false; this.pMin = mid - half; this.pMax = mid + half; this.invalidate(); return;
+    }
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) {
+      const d = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY);
+      this.rightOffset += d / this.spacing; this.clampOffset(); this.invalidate(); return;
+    }
+    const ns = clamp(this.spacing * Math.exp(-e.deltaY / 500), MIN_SPACING, MAX_SPACING);
+    this.zoomAt(z === 'plot' ? p.x : this.plotW, ns, this.rightOffset, this.spacing);
+  }
+
+  /** zoom keeping the bar under anchorX fixed */
+  private zoomAt(anchorX: number, newSpacing: number, baseOffset: number, baseSpacing: number) {
+    const n = this.bars.length;
+    const rightEdge0 = n - 1 + baseOffset;
+    const idx = rightEdge0 - (this.plotW - anchorX - baseSpacing / 2) / baseSpacing;
+    this.spacing = newSpacing;
+    const rightEdge1 = idx + (this.plotW - anchorX - newSpacing / 2) / newSpacing;
+    this.rightOffset = rightEdge1 - (n - 1);
+    this.clampOffset();
+    this.invalidate(); this.emitCross();
+  }
+
+  private clampOffset() {
+    const n = this.bars.length; const visible = this.plotW / this.spacing;
+    const maxRight = visible - 3;          // keep at least ~3 bars on screen
+    const minLeft = -(n - 3);
+    this.rightOffset = clamp(this.rightOffset, minLeft, maxRight);
+  }
+
+  private startInertia(v: number) {
+    this.inertiaV = v;
+    const step = () => {
+      this.inertiaV *= 0.94;
+      if (Math.abs(this.inertiaV) < 0.4) { this.inertiaRaf = 0; return; }
+      this.rightOffset -= this.inertiaV / this.spacing; this.clampOffset(); this.invalidate();
+      this.inertiaRaf = requestAnimationFrame(step);
+    };
+    this.inertiaRaf = requestAnimationFrame(step);
+  }
+  private stopInertia() { if (this.inertiaRaf) cancelAnimationFrame(this.inertiaRaf); this.inertiaRaf = 0; }
+
+  private animateOffset(target: number) {
+    const from = this.rightOffset, t0 = performance.now(), dur = 280;
+    const step = () => { const k = Math.min(1, (performance.now() - t0) / dur); const e = 1 - Math.pow(1 - k, 3); this.rightOffset = from + (target - from) * e; this.invalidate(); if (k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  }
+
+  private emitCross() {
+    if (!this.events.onCrosshair) return;
+    if (!this.cross) { this.events.onCrosshair(null, -1); return; }
+    const i = Math.round(this.xToIndex(this.cross.x));
+    const b = this.bars[i] ?? null;
+    this.events.onCrosshair(b, i);
+  }
+}
+
+// ---------- helpers ----------
+function clamp(v: number, a: number, b: number) { return Math.max(a, Math.min(b, v)); }
+
+function niceTicks(min: number, max: number, count: number) {
+  const span = max - min; if (span <= 0) return [min];
+  const raw = span / count; const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const norm = raw / mag; const step = (norm < 1.5 ? 1 : norm < 2.25 ? 2 : norm < 3.5 ? 2.5 : norm < 7.5 ? 5 : 10) * mag;
+  const out: number[] = []; for (let v = Math.ceil(min / step) * step; v <= max + step * 1e-9; v += step) out.push(+v.toFixed(12));
+  return out;
+}
+
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+function fmtCountdown(ms: number) {
+  const s = Math.floor(ms / 1000), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60;
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  if (d > 0) return `${d}d ${p2(h)}h`;
+  return h > 0 ? `${p2(h)}:${p2(m)}:${p2(ss)}` : `${p2(m)}:${p2(ss)}`;
+}
+
+function fmtFull(t: number, interval: number) {
+  const d = new Date(t); const p2 = (n: number) => String(n).padStart(2, '0');
+  const M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const date = `${p2(d.getDate())} ${M[d.getMonth()]} '${String(d.getFullYear()).slice(2)}`;
+  return interval >= 86400e3 ? date : `${date}  ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+}
