@@ -224,11 +224,17 @@ async function applyAxis() {
 $('axBtn').addEventListener('click', () => { state.axis = state.axis === 'mcap' ? 'usd' : 'mcap'; store.set('axis', state.axis); applyAxis(); });
 
 // ---------- market dominance (live) ----------
+// Same method as TradingView's CRYPTOCAP:BTC.D: coin market cap / total market cap of the top-125 coins.
 async function loadDominance() {
   try {
-    const r = await fetch('https://api.coingecko.com/api/v3/global'); if (!r.ok) return;
-    const d = (await r.json())?.data?.market_cap_percentage; if (!d || !d.btc) return;
-    $('lgDom').innerHTML = `<i>BTC.D <b>${(+d.btc).toFixed(2)}%</b></i>` + (d.eth ? `<i>ETH.D <b class="e">${(+d.eth).toFixed(2)}%</b></i>` : '');
+    const r = await fetch('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=125&page=1');
+    if (!r.ok) return;
+    const coins: any[] = await r.json(); if (!Array.isArray(coins) || !coins.length) return;
+    const total = coins.reduce((a, c) => a + (+c.market_cap || 0), 0); if (!total) return;
+    const cap = (id: string) => +(coins.find(c => c.id === id)?.market_cap || 0);
+    const btc = cap('bitcoin') / total * 100, eth = cap('ethereum') / total * 100;
+    if (!btc) return;
+    $('lgDom').innerHTML = `<i>BTC.D <b>${btc.toFixed(2)}%</b></i>` + (eth ? `<i>ETH.D <b class="e">${eth.toFixed(2)}%</b></i>` : '');
   } catch { /* keep last value */ }
 }
 loadDominance(); setInterval(loadDominance, 120000);
