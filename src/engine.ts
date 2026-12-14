@@ -50,6 +50,7 @@ export class Chart {
   rightOffset = 6;        // empty bars to the right of the last bar
   priceAuto = true;
   pMin = 0; pMax = 1;     // manual price range (used when priceAuto=false)
+  private lastAuto: { min: number; max: number } | null = null;
 
   // interaction
   private pointers = new Map<number, PointerInfo>();
@@ -98,7 +99,7 @@ export class Chart {
     this.bars = bars;
     this.intervalMs = intervalMs;
     this.rightOffset = 6;
-    this.priceAuto = true;
+    this.priceAuto = true; this.lastAuto = null;
     this.historyAsked = 0;
     this.cross = null; this.crossSticky = false;
     this.invalidate();
@@ -148,11 +149,17 @@ export class Chart {
     const { from, to } = this.visibleRange();
     let lo = Infinity, hi = -Infinity;
     for (let i = from; i <= to; i++) { const b = this.bars[i]; if (!b) continue; if (b.l < lo) lo = b.l; if (b.h > hi) hi = b.h; }
-    if (!isFinite(lo)) { lo = 0; hi = 1; }
+    if (!isFinite(lo)) {
+      // no candles on screen (scrolled into the future): keep the last price range
+      if (this.lastAuto) return this.lastAuto;
+      const lb = this.bars[this.bars.length - 1];
+      if (lb) { lo = lb.l * 0.95; hi = lb.h * 1.05; } else { lo = 0; hi = 1; }
+    }
     if (hi === lo) { hi += hi * 0.01 || 1; lo -= lo * 0.01 || 1; }
     const pad = (hi - lo) * 0.1;
     // keep room at the bottom for volume
-    return { min: lo - pad - (hi - lo) * 0.18, max: hi + pad };
+    this.lastAuto = { min: lo - pad - (hi - lo) * 0.18, max: hi + pad };
+    return this.lastAuto;
   }
 
   priceToY(p: number, r = this.priceRange()) { return this.plotH * (1 - (p - r.min) / (r.max - r.min)); }
@@ -286,8 +293,10 @@ export class Chart {
     const steps = [60e3, 300e3, 900e3, 1800e3, 3600e3, 7200e3, 10800e3, 14400e3, 21600e3, 43200e3, 86400e3, 172800e3, 604800e3, 2629800e3, 7889400e3, 31557600e3];
     const step = steps.find(s => s >= want && s >= this.intervalMs) ?? steps[steps.length - 1];
     let prevKey = -1;
-    for (let i = Math.max(0, from - 1); i <= to; i++) {
-      const b = this.bars[i]; if (!b) continue;
+    const last = Math.max(to, Math.ceil(this.rightEdge) + 1);
+    for (let i = Math.max(0, from - 1); i <= last; i++) {
+      const bt = this.indexTime(i); if (bt == null) continue;
+      const b = { t: bt };
       const dt = new Date(b.t);
       let key: number;
       if (step >= 7889400e3) key = dt.getFullYear() * 12 + Math.floor(dt.getMonth() / (step >= 31557600e3 ? 12 : 3));
@@ -545,7 +554,9 @@ export class Chart {
 
   private clampOffset() {
     const n = this.bars.length; const visible = this.plotW / this.spacing;
-    const maxRight = visible - 3;          // keep at least ~3 bars on screen
+    // allow scrolling up to 10 years into the future (for projections and drawings)
+    const futureBars = Math.ceil((10 * 365.25 * 86400e3) / this.intervalMs);
+    const maxRight = Math.max(visible - 3, futureBars);
     const minLeft = -(n - 3);
     this.rightOffset = clamp(this.rightOffset, minLeft, maxRight);
   }

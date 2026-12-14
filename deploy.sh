@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Build and publish the app to the gh-pages branch (GitHub Pages).
+set -euo pipefail
+cd "$(dirname "$0")"
+python3 build.py
+tmp=$(mktemp -d)
+cp docs/index.html "$tmp/index.html"; touch "$tmp/.nojekyll"
+cd "$tmp"
+git init -q -b gh-pages
+git add -A
+git -c user.name="majidsufyani-ai" -c user.email="majidsufyani-ai@users.noreply.github.com" commit -qm "Publish Pivra app"
+git push -f https://github.com/majidsufyani-ai/Pivra gh-pages 2>&1 | tail -1
