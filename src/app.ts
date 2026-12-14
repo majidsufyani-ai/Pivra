@@ -225,20 +225,36 @@ $('axBtn').addEventListener('click', () => { state.axis = state.axis === 'mcap' 
 
 // ---------- market dominance (live) ----------
 // Same method as TradingView's CRYPTOCAP:BTC.D: coin market cap / total market cap of the top-125 coins.
-async function loadDominance() {
-  try {
-    const r = await fetch('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=1');
-    if (!r.ok) return;
-    const all250: any[] = await r.json(); if (!Array.isArray(all250) || !all250.length) return;
-    // CoinGecko also lists wrapped, bridged and staked copies (WBTC, WETH, stETH, bridged USDT...).
-    // They re-count coins that are already in the total, so leave them out before taking the top 125.
-    const dup = /wrapped|bridged|staked|restak|liquid-stak|binance-peg|-peg-|(^|-)w(eth|btc|steth|eeth|bnb|sol|trx)$|cbbtc|lbtc|solv-btc|tbtc|rocket-pool-eth|coinbase-wrapped/i;
-    const coins = all250.filter(c => !dup.test(String(c.id)) && !dup.test(String(c.name))).slice(0, 125);
-    const total = coins.reduce((a, c) => a + (+c.market_cap || 0), 0); if (!total) return;
-    const cap = (id: string) => +(coins.find(c => c.id === id)?.market_cap || 0);
-    const btc = cap('bitcoin') / total * 100, eth = cap('ethereum') / total * 100;
-    if (!btc) return;
-    $('lgDom').innerHTML = `<i>BTC.D <b>${btc.toFixed(2)}%</b></i>` + (eth ? `<i>ETH.D <b class="e">${eth.toFixed(2)}%</b></i>` : '');
-  } catch { /* keep last value */ }
+// Wrapped, bridged and staked copies (WBTC, WETH, stETH, bridged USDT...) re-count assets already in
+// the total, so they are left out before taking the top 125.
+const DUP = /wrapped|bridged|staked|restak|liquid-stak|binance-peg|-peg-|(^|-)w(eth|btc|steth|eeth|bnb|sol|trx)$|cbbtc|lbtc|solv-btc|tbtc|rocket-pool-eth|coinbase-wrapped/i;
+interface Cap { key: string; name: string; cap: number }
+function dominanceFrom(list: Cap[], btcKey: string, ethKey: string) {
+  const coins = list.filter(c => c.cap > 0 && !DUP.test(c.key) && !DUP.test(c.name)).sort((a, b) => b.cap - a.cap).slice(0, 125);
+  const total = coins.reduce((a, c) => a + c.cap, 0);
+  const cap = (k: string) => coins.find(c => c.key === k)?.cap ?? 0;
+  return total ? { btc: cap(btcKey) / total * 100, eth: cap(ethKey) / total * 100 } : null;
 }
-loadDominance(); setInterval(loadDominance, 120000);
+async function fromCoinGecko() {
+  const r = await fetch('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=1');
+  if (!r.ok) throw new Error('coingecko ' + r.status);
+  const j: any[] = await r.json();
+  return dominanceFrom(j.map(c => ({ key: String(c.id), name: String(c.name), cap: +c.market_cap || 0 })), 'bitcoin', 'ethereum');
+}
+async function fromCoinLore() {
+  const pages = await Promise.all([0, 100].map(st => fetch(`https://api.coinlore.net/api/tickers/?start=${st}&limit=100`).then(r => r.json())));
+  const list: Cap[] = pages.flatMap((p: any) => (p.data || []).map((c: any) => ({ key: String(c.nameid || c.symbol), name: String(c.name), cap: +c.market_cap_usd || 0 })));
+  return dominanceFrom(list, 'bitcoin', 'ethereum');
+}
+function paintDominance(d: { btc: number; eth: number }) {
+  $('lgDom').innerHTML = `<i>BTC.D <b>${d.btc.toFixed(2)}%</b></i>` + (d.eth ? `<i>ETH.D <b class="e">${d.eth.toFixed(2)}%</b></i>` : '');
+}
+let domRetry = 0;
+async function loadDominance() {
+  let d: { btc: number; eth: number } | null = null;
+  for (const src of [fromCoinGecko, fromCoinLore]) { try { d = await src(); if (d && d.btc) break; } catch { /* next source */ } }
+  if (d && d.btc) { paintDominance(d); store.set('dom', d); domRetry = 0; }
+  else if (domRetry++ < 5) setTimeout(loadDominance, 20000 * domRetry);
+}
+{ const cached = store.get<{ btc: number; eth: number } | null>('dom', null); if (cached && cached.btc) paintDominance(cached); }
+loadDominance(); setInterval(loadDominance, 180000);
