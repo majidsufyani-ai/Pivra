@@ -190,7 +190,13 @@ export class Chart {
     if (from < 60 && this.historyAsked !== this.bars[0].t) { this.historyAsked = this.bars[0].t; this.events.onNeedHistory(this.bars[0].t); }
   }
 
-  private fmtPrice(p: number) { return p.toLocaleString('en-US', { minimumFractionDigits: this.pricePrecision, maximumFractionDigits: this.pricePrecision }); }
+  /** Price-axis multiplier: 1 = price, circulating supply = market cap */
+  axisFactor = 1;
+  private fmtPrice(p: number) {
+    if (this.axisFactor !== 1) return fmtCompact(p * this.axisFactor);
+    return p.toLocaleString('en-US', { minimumFractionDigits: this.pricePrecision, maximumFractionDigits: this.pricePrecision });
+  }
+  setAxisFactor(k: number) { this.axisFactor = k > 0 ? k : 1; this.invalidate(); }
 
   private drawBase() {
     const ctx = this.bctx, th = this.theme, d = this.dpr;
@@ -202,7 +208,8 @@ export class Chart {
     const { from, to } = this.visibleRange();
 
     // price grid + labels
-    const ticks = niceTicks(r.min, r.max, Math.max(3, Math.floor(ph / 56)));
+    const k = this.axisFactor;
+    const ticks = niceTicks(r.min * k, r.max * k, Math.max(3, Math.floor(ph / 56))).map(v => v / k);
     ctx.font = '11px Inter, system-ui, sans-serif'; ctx.textBaseline = 'middle';
     ctx.strokeStyle = th.grid; ctx.lineWidth = 1; ctx.beginPath();
     for (const p of ticks) { const y = Math.round(this.priceToY(p, r)) + 0.5; if (y < 0 || y > ph) continue; ctx.moveTo(0, y); ctx.lineTo(pw, y); }
@@ -281,6 +288,7 @@ export class Chart {
   }
 
   private fmtTick(p: number, ticks: number[]) {
+    if (this.axisFactor !== 1) return fmtCompact(p * this.axisFactor);
     const step = ticks.length > 1 ? Math.abs(ticks[1] - ticks[0]) : 1;
     const dec = Math.max(0, Math.min(10, Math.ceil(-Math.log10(step)) + (step < 1 ? 1 : 0)));
     return p.toLocaleString('en-US', { minimumFractionDigits: Math.min(dec, this.pricePrecision), maximumFractionDigits: Math.max(Math.min(dec, this.pricePrecision), 0) });
@@ -605,6 +613,16 @@ function niceTicks(min: number, max: number, count: number) {
   const norm = raw / mag; const step = (norm < 1.5 ? 1 : norm < 2.25 ? 2 : norm < 3.5 ? 2.5 : norm < 7.5 ? 5 : 10) * mag;
   const out: number[] = []; for (let v = Math.ceil(min / step) * step; v <= max + step * 1e-9; v += step) out.push(+v.toFixed(12));
   return out;
+}
+
+function fmtCompact(v: number) {
+  const a = Math.abs(v), sg = v < 0 ? '-' : '';
+  const f = (x: number, u: string) => sg + (x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(2)) + u;
+  if (a >= 1e12) return f(a / 1e12, 'T');
+  if (a >= 1e9) return f(a / 1e9, 'B');
+  if (a >= 1e6) return f(a / 1e6, 'M');
+  if (a >= 1e3) return f(a / 1e3, 'K');
+  return sg + a.toFixed(2);
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {

@@ -35,7 +35,7 @@ const TFS: [string, string, number][] = [
 const TF_BAR = ['1m', '5m', '15m', '1h', '4h', '1d', '1w'];
 
 interface Meta { base: string; quote: string; pp: number }
-const state = { symbol: store.get('symbol', 'BTCUSDT'), tf: store.get('tf', '1h') };
+const state = { symbol: store.get('symbol', 'BTCUSDT'), tf: store.get('tf', '1h'), axis: store.get<'usd' | 'mcap'>('axis', 'usd') };
 const meta: Record<string, Meta> = {};
 const tickers: Record<string, { c: number; o: number; v: number }> = {};
 let ws: WebSocket | null = null; let tws: WebSocket | null = null; let req = 0; let retry = 0;
@@ -75,7 +75,7 @@ async function load() {
     chart.pricePrecision = m.pp;
     chart.setData(j.map(toBar), tfMs(state.tf));
     $('load').style.display = 'none';
-    openWs(my); paintLegend(null); paintPrice();
+    openWs(my); paintLegend(null); paintPrice(); applyAxis();
   } catch {
     if (my !== req) return; $('load').innerHTML = 'Could not load data.<br><small style="opacity:.7">' + esc(lastErr || 'network error') + '</small>'; setStatus('err'); setTimeout(() => { if (my === req) load(); }, 5000);
   }
@@ -104,7 +104,8 @@ function paintLegend(b: Bar | null) {
   $('lgOhlc').innerHTML = `<i>O <em class="${cl}">${fmtP(d.o)}</em></i><i>H <em class="${cl}">${fmtP(d.h)}</em></i><i>L <em class="${cl}">${fmtP(d.l)}</em></i><i>C <em class="${cl}">${fmtP(d.c)}</em></i><i class="${cl} nm">${pc >= 0 ? '+' : ''}${pc.toFixed(2)}%</i><i class="nm">Vol <em>${fmtV(d.v)}</em></i>`;
 }
 function paintPrice() {
-  const t = tickers[state.symbol]; if (!t) return; const p = t.o ? (t.c - t.o) / t.o * 100 : 0;
+  const t = tickers[state.symbol]; if (!t) return;
+  const sup = supplyOf(state.symbol); $('lgMcap').textContent = state.axis === 'mcap' && sup ? '· MCap ' + compact(t.c * sup) : ''; const p = t.o ? (t.c - t.o) / t.o * 100 : 0;
   $('lgLast').textContent = fmtP(t.c); $('lgLast').className = p >= 0 ? 'up' : 'dn';
   $('lgChg').textContent = (p >= 0 ? '+' : '') + p.toFixed(2) + '%'; $('lgChg').className = p >= 0 ? 'up' : 'dn';
 }
@@ -180,3 +181,44 @@ function subTicker() {
 }
 
 renderTfs(); load(); loadAll(); subTicker(); setInterval(loadAll, 60000);
+
+// ---------- market cap axis ----------
+const USD_QUOTES = new Set(['USDT', 'USDC', 'FDUSD', 'TUSD', 'USD1', 'DAI']);
+const supplies: Record<string, number | null> = {};
+const compact = (v: number) => v >= 1e12 ? (v / 1e12).toFixed(2) + 'T' : v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v.toLocaleString('en-US', { maximumFractionDigits: 0 });
+const supplyOf = (sym: string) => { const m = meta[sym]; return m ? supplies[m.base] ?? null : null; };
+let toastT = 0;
+function toast(msg: string) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = window.setTimeout(() => t.classList.remove('show'), 2600); }
+
+/** Circulating supply from CoinGecko, with CoinPaprika as a fallback */
+async function fetchSupply(base: string): Promise<number | null> {
+  if (base in supplies) return supplies[base];
+  let sup: number | null = null;
+  try {
+    const r = await fetch(`https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&symbols=${encodeURIComponent(base.toLowerCase())}`);
+    if (r.ok) { const j = await r.json(); const best = Array.isArray(j) ? j.filter((c: any) => c.circulating_supply > 0).sort((a: any, b: any) => (b.market_cap || 0) - (a.market_cap || 0))[0] : null; if (best) sup = +best.circulating_supply; }
+  } catch { /* try fallback */ }
+  if (!sup) {
+    try {
+      const r = await fetch(`https://api.coinpaprika.com/v1/search?q=${encodeURIComponent(base)}&c=currencies&limit=5`);
+      const j = await r.json(); const c = (j.currencies || []).filter((c: any) => String(c.symbol).toUpperCase() === base).sort((a: any, b: any) => (a.rank || 1e9) - (b.rank || 1e9))[0];
+      if (c) { const t = await (await fetch(`https://api.coinpaprika.com/v1/tickers/${c.id}`)).json(); if (t.circulating_supply > 0) sup = +t.circulating_supply; }
+    } catch { /* none */ }
+  }
+  supplies[base] = sup;
+  return sup;
+}
+
+async function applyAxis() {
+  const btn = $('axBtn');
+  const m = meta[state.symbol];
+  if (state.axis !== 'mcap' || !m) { chart.setAxisFactor(1); btn.textContent = 'USD'; btn.classList.remove('on'); paintPrice(); return; }
+  btn.textContent = 'MCap'; btn.classList.add('on');
+  if (!USD_QUOTES.has(m.quote)) { chart.setAxisFactor(1); toast('Market cap works on USD pairs only'); return; }
+  const sym = state.symbol;
+  const sup = await fetchSupply(m.base);
+  if (sym !== state.symbol || state.axis !== 'mcap') return;
+  if (!sup) { chart.setAxisFactor(1); btn.textContent = 'USD'; btn.classList.remove('on'); toast('No market cap data for ' + m.base); return; }
+  chart.setAxisFactor(sup); paintPrice();
+}
+$('axBtn').addEventListener('click', () => { state.axis = state.axis === 'mcap' ? 'usd' : 'mcap'; store.set('axis', state.axis); applyAxis(); });
