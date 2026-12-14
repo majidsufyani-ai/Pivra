@@ -283,29 +283,31 @@ export class Chart {
     // volume (bottom 18% of plot)
     let vmax = 0; for (let i = from; i <= to; i++) { const b = this.bars[i]; if (b && b.v > vmax) vmax = b.v; }
     const vh = ph * 0.16;
-    const bw = Math.max(1, Math.floor(this.spacing * 0.78));
+    // snap to the device pixel grid (not whole CSS pixels): on 2x/3x screens this removes the shimmer while panning
+    const D = d, snap = (v: number) => Math.round(v * D) / D;
+    const bw = Math.max(1, Math.floor(this.spacing * 0.78 * D)) / D;
     if (vmax > 0) {
       for (const up of [true, false]) {
         ctx.fillStyle = up ? th.volUp : th.volDown; ctx.beginPath();
         for (let i = from; i <= to; i++) { const b = this.bars[i]; if (!b || (b.c >= b.o) !== up) continue;
-          const x = Math.round(this.indexToX(i) - bw / 2); const hh = Math.max(1, b.v / vmax * vh); ctx.rect(x, ph - hh, bw, hh); }
+          const x = snap(this.indexToX(i) - bw / 2); const hh = Math.max(1 / D, snap(b.v / vmax * vh)); ctx.rect(x, ph - hh, bw, hh); }
         ctx.fill();
       }
     }
 
     // candles: wicks then bodies, batched by color
-    const wick = this.spacing > 4 ? 1 : 1;
+    const wick = Math.max(1, Math.round(D * (this.spacing >= 1.2 ? 1 : 0.67))) / D;
     for (const up of [true, false]) {
       ctx.fillStyle = up ? th.up : th.down; ctx.beginPath();
       for (let i = from; i <= to; i++) {
         const b = this.bars[i]; if (!b || (b.c >= b.o) !== up) continue;
-        const cx = Math.round(this.indexToX(i));
-        const yh = this.priceToY(b.h, r), yl = this.priceToY(b.l, r);
-        ctx.rect(cx - (wick >> 1), Math.round(yh), wick, Math.max(1, Math.round(yl - yh)));
+        const cx = snap(this.indexToX(i));
+        const yh = snap(this.priceToY(b.h, r)), yl = snap(this.priceToY(b.l, r));
+        ctx.rect(snap(cx - wick / 2), yh, wick, Math.max(1 / D, yl - yh));
         if (bw >= 3) {
-          const yo = this.priceToY(b.o, r), yc = this.priceToY(b.c, r);
-          const top = Math.round(Math.min(yo, yc)), bh = Math.max(1, Math.round(Math.abs(yc - yo)));
-          ctx.rect(cx - Math.floor(bw / 2), top, bw, bh);
+          const yo = snap(this.priceToY(b.o, r)), yc = snap(this.priceToY(b.c, r));
+          const top = Math.min(yo, yc), bh = Math.max(1 / D, Math.abs(yc - yo));
+          ctx.rect(snap(cx - bw / 2), top, bw, bh);
         }
       }
       ctx.fill();
