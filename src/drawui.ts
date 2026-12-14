@@ -170,7 +170,7 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
   function sync() {
     const hint = dw.hintText();
     $('dPill').classList.toggle('show', !!hint);
-    $('dPillTxt').textContent = hint + (hint && dw.touchUI && dw.tool ? (dw.placed ? ' — drag, then tap' : ' — tap to start') : '');
+    $('dPillTxt').textContent = hint + (hint && dw.touchUI && dw.tool ? ' — drag to aim, tap to place' : '');
     const d = dw.selected();
     bar.classList.toggle('show', !!d);
     if (!d) pal.classList.remove('show');
