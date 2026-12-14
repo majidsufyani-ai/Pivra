@@ -174,7 +174,10 @@ export class Chart {
 
   // ---------- geometry ----------
   private get plotW() { return this.w - PRICE_AXIS_W; }
-  private get plotH() { return this.h - TIME_AXIS_H; }
+  private get plotH() { return this.h - TIME_AXIS_H - this.padBottom; }
+  /** space under the time axis covered by a translucent toolbar (the chart shows through it) */
+  padBottom = 0;
+  setPadBottom(px: number) { px = Math.max(0, Math.round(px)); if (px !== this.padBottom) { this.padBottom = px; this.invalidate(); } }
   private get rightEdge() { return this.bars.length - 1 + this.rightOffset; }
 
   indexToX(i: number) { return this.plotW - (this.rightEdge - i) * this.spacing - this.spacing / 2; }
@@ -309,7 +312,7 @@ export class Chart {
     ctx.restore();
 
     // axes background + lines
-    ctx.fillStyle = th.bg; ctx.fillRect(pw, 0, PRICE_AXIS_W, this.h); ctx.fillRect(0, ph, this.w, TIME_AXIS_H);
+    ctx.fillStyle = th.bg; ctx.fillRect(pw, 0, PRICE_AXIS_W, this.h); ctx.fillRect(0, ph, this.w, TIME_AXIS_H + this.padBottom);
     ctx.strokeStyle = th.axisLine; ctx.beginPath(); ctx.moveTo(pw + 0.5, 0); ctx.lineTo(pw + 0.5, ph); ctx.moveTo(0, ph + 0.5); ctx.lineTo(this.w, ph + 0.5); ctx.stroke();
 
     // price labels

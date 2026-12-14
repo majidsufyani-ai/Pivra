@@ -44,6 +44,12 @@ let ws: WebSocket | null = null; let tws: WebSocket | null = null; let req = 0; 
 const chart = new Chart($('chart'));
 (window as any).__chart = chart;
 const drawings = mountDrawingUI(chart, store, m => toast(m));
+// mobile: the bottom bar is translucent glass floating over the chart; keep the axes above it
+{
+  const bar = document.querySelector<HTMLElement>('.top')!;
+  const fit = () => { const over = getComputedStyle(bar).position === 'absolute' ? bar.offsetHeight : 0; chart.setPadBottom(over); document.querySelector<HTMLElement>('.main')!.style.setProperty('--barh', over + 'px'); };
+  new ResizeObserver(fit).observe(bar); addEventListener('resize', fit); fit();
+}
 drawings.setSymbol(state.symbol);
 (window as any).__dw = drawings;
 
