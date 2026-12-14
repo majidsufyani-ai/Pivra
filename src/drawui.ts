@@ -1,0 +1,196 @@
+import { Drawings, TOOLS, TOOL, CATS, Store, Tool } from './drawings';
+import type { Chart } from './engine';
+
+const $ = (id: string) => document.getElementById(id)!;
+const svg = (inner: string, cls = 'tic') => `<svg class="${cls}" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
+const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+const PALETTE = ['#ffffff', '#b2b5be', '#787b86', '#2962ff', '#19c3e6', '#089981', '#4caf50', '#ffeb3b', '#ff9800', '#f23645', '#e91e63', '#9c27b0', '#673ab7', '#00bcd4', '#8bc34a', '#795548'];
+
+const UTIL: Record<string, string> = {
+  measure: '<path d="M4 19 19 4l5 5L9 24zM8 15l2 2M11 12l2 2M14 9l2 2M17 6l2 2"/>',
+  eraser: '<path d="M10 23h14M5 17 15 7l6 6-8 8H9z M10 12l6 6"/>',
+  keep: '<path d="M5 23l1-5L18 6l4 4-12 12zM15 9l4 4"/><rect x="18" y="18" width="7" height="6" rx="1"/><path d="M19.5 18v-2a2 2 0 0 1 4 0v2"/>',
+  hide: '<path d="M3 14s4-7 11-7 11 7 11 7-4 7-11 7S3 14 3 14z"/><circle cx="14" cy="14" r="3.5"/>',
+  lock: '<rect x="7" y="13" width="14" height="11" rx="2"/><path d="M10 13V9a4 4 0 0 1 8 0v4"/>',
+  magnet: '<path d="M7 5h5v10a2 2 0 0 0 4 0V5h5v10a7 7 0 0 1-14 0zM7 10h5M16 10h5"/>',
+  trash: '<path d="M6 8h16M11 8V5h6v3M8 8l1 16h10l1-16"/>',
+  zin: '<circle cx="12" cy="12" r="8"/><path d="m18 18 6 6M12 8v8M8 12h8"/>',
+  zout: '<circle cx="12" cy="12" r="8"/><path d="m18 18 6 6M8 12h8"/>',
+  star: '<path d="m14 4 3 6.3 6.8.8-5 4.7 1.3 6.8L14 19.3 7.9 22.6l1.3-6.8-5-4.7 6.8-.8z"/>',
+  pencil: '<path d="M5 23l1.5-5.5L18 6l4 4L10.5 21.5zM15.5 8.5l4 4"/>',
+  undo: '<path d="M9 9H18a6 6 0 0 1 0 12h-6M9 9l4-4M9 9l4 4"/>',
+  redo: '<path d="M19 9H10a6 6 0 0 0 0 12h6M19 9l-4-4M19 9l-4 4"/>',
+  clone: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M6 18V8a2 2 0 0 1 2-2h10"/>',
+  close: '<path d="M7 7l14 14M21 7 7 21"/>',
+  unlock: '<rect x="7" y="13" width="14" height="11" rx="2"/><path d="M10 13V9a4 4 0 0 1 7.5-2"/>',
+};
+
+export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => void) {
+  const dw = new Drawings(ch, store);
+  ch.overlay = dw;
+  let tab = store.get('dtab', 'trend');
+  let favs: string[] = store.get('dfav', ['trendline', 'hray', 'hline', 'fibret', 'pchannel', 'long']);
+  let favBar: boolean = store.get('dfavbar', false);
+  let query = '';
+  let confirmRemove = 0;
+
+  // ---------- DOM ----------
+  const host = document.createElement('div');
+  host.innerHTML = `
+  <div class="dsheet" id="dsheet">
+    <div class="dgrab"></div>
+    <div class="dhead"><b>Drawings</b><button class="dx" id="dClose" aria-label="Close">${svg(UTIL.close)}</button></div>
+    <div class="dsrch">${svg('<circle cx="12" cy="12" r="7"/><path d="m17 17 6 6"/>')}<input id="dQ" placeholder="Search" autocomplete="off" spellcheck="false"></div>
+    <div class="dtabs" id="dTabs"></div>
+    <div class="dbody" id="dBody"></div>
+    <label class="dfoot"><span>${svg(UTIL.pencil)}Show favorites on chart</span><input type="checkbox" id="dFavBar"><i class="sw"></i></label>
+  </div>
+  <div class="dfavs" id="dFavs"></div>
+  <div class="dpill" id="dPill"><span id="dPillTxt"></span><button id="dPillX" aria-label="Cancel">${svg(UTIL.close)}</button></div>
+  <div class="dbar" id="dBar">
+    <button id="dbColor" aria-label="Colour"><i class="sw2" id="dbSw"></i></button>
+    <button id="dbWidth" aria-label="Line width"><i class="lw" id="dbLw"></i></button>
+    <button id="dbDash" aria-label="Line style">${svg('<path d="M4 14h20"/>')}</button>
+    <button id="dbLock" aria-label="Lock"></button>
+    <button id="dbClone" aria-label="Clone">${svg(UTIL.clone)}</button>
+    <button id="dbDel" aria-label="Delete">${svg(UTIL.trash)}</button>
+  </div>
+  <div class="dpal" id="dPal">${PALETTE.map(c => `<button data-c="${c}" style="background:${c}"></button>`).join('')}</div>`;
+  const main = document.querySelector('.main')!;
+  for (const el of Array.from(host.children)) (el.classList.contains('dsheet') ? document.body : main).appendChild(el);
+
+  // ---------- sheet ----------
+  const card = (tl: Tool) => {
+    const fav = favs.includes(tl.id);
+    return `<button class="dcard${tl.ready ? '' : ' soon'}${dw.tool === tl.id ? ' on' : ''}" data-tool="${tl.id}">
+      ${svg(tl.icon)}<span>${esc(tl.name)}</span>
+      <i class="dstar${fav ? ' fav' : ''}" data-star="${tl.id}">${svg(UTIL.star, 'st')}</i>${tl.ready ? '' : '<em>Soon</em>'}</button>`;
+  };
+  const util = (id: string, icon: string, label: string, on = false, extra = '') =>
+    `<button class="dcard util${on ? ' on' : ''}" data-util="${id}">${svg(icon)}<span>${label}</span>${extra}</button>`;
+  function renderTabs() {
+    const tabs: [string, string][] = [...(favs.length ? [['fav', 'Favorites'] as [string, string]] : []), ['tools', 'Tools'], ...CATS];
+    if (tab === 'fav' && !favs.length) tab = 'trend';
+    $('dTabs').innerHTML = tabs.map(([id, n]) => `<button class="${id === tab && !query ? 'on' : ''}" data-tab="${id}">${n}</button>`).join('');
+  }
+  function renderBody() {
+    renderTabs();
+    let html = '';
+    if (query) {
+      const q = query.toLowerCase();
+      const hits = TOOLS.filter(x => x.name.toLowerCase().includes(q));
+      html = hits.length ? `<div class="dgrid">${hits.map(card).join('')}</div>` : '<div class="dempty">No tools found</div>';
+    } else if (tab === 'fav') {
+      for (const [cid, cn] of CATS) { const items = TOOLS.filter(x => x.cat === cid && favs.includes(x.id)); if (items.length) html += `<div class="dsec">${cn}</div><div class="dgrid">${items.map(card).join('')}</div>`; }
+    } else if (tab === 'tools') {
+      const mag = dw.magnet === 2 ? 'Strong magnet' : dw.magnet === 1 ? 'Weak magnet' : 'Magnet';
+      const n = dw.list.length;
+      html = `<div class="dgrid">${[
+        util('measure', UTIL.measure, 'Measure', dw.tool === 'measure'),
+        util('eraser', UTIL.eraser, 'Eraser', dw.eraser),
+        util('keep', UTIL.keep, 'Keep drawing', dw.keep),
+        util('hide', UTIL.hide, dw.hidden ? 'Show drawings' : 'Hide drawings', dw.hidden),
+        util('lock', dw.lockAll ? UTIL.lock : UTIL.unlock, dw.lockAll ? 'Unlock drawings' : 'Lock all drawings', dw.lockAll),
+        util('magnet', UTIL.magnet, mag, dw.magnet > 0, `<i class="dmore" data-util="magmenu">⋮</i>`),
+        util('remove', UTIL.trash, confirmRemove > Date.now() ? `Tap again: remove ${n}` : `Remove ${n} drawing${n === 1 ? '' : 's'}`, false),
+        util('zin', UTIL.zin, 'Zoom in'), util('zout', UTIL.zout, 'Zoom out'),
+      ].join('')}</div>`;
+    } else html = `<div class="dgrid">${TOOLS.filter(x => x.cat === tab).map(card).join('')}</div>`;
+    $('dBody').innerHTML = html;
+    ($('dFavBar') as HTMLInputElement).checked = favBar;
+  }
+  const open = () => { query = ''; ($('dQ') as HTMLInputElement).value = ''; renderBody(); $('dsheet').classList.add('open'); $('veil').classList.add('open'); requestAnimationFrame(() => $('dTabs').querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' })); };
+  const close = () => { $('dsheet').classList.remove('open'); $('veil').classList.remove('open'); };
+  $('veil').addEventListener('click', close);
+  $('dClose').addEventListener('click', close);
+  $('dQ').addEventListener('input', e => { query = (e.target as HTMLInputElement).value.trim(); renderBody(); });
+  $('dTabs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]'); if (!b) return; tab = b.dataset.tab!; store.set('dtab', tab); query = ''; ($('dQ') as HTMLInputElement).value = ''; renderBody(); });
+  $('dFavBar').addEventListener('change', e => { favBar = (e.target as HTMLInputElement).checked; store.set('dfavbar', favBar); renderFavs(); });
+  $('dBody').addEventListener('click', e => {
+    const el = e.target as HTMLElement;
+    const star = el.closest<HTMLElement>('[data-star]');
+    if (star) {
+      const id = star.dataset.star!; favs = favs.includes(id) ? favs.filter(x => x !== id) : [...favs, id]; store.set('dfav', favs); renderBody(); renderFavs(); return;
+    }
+    const u = el.closest<HTMLElement>('[data-util]');
+    if (u) { utilAction(u.dataset.util!); return; }
+    const c = el.closest<HTMLElement>('[data-tool]');
+    if (c) {
+      const tl = TOOL[c.dataset.tool!];
+      if (!tl.ready) { toast(`${tl.name} — coming in the next update`); return; }
+      dw.startTool(tl.id); close();
+    }
+  });
+  function utilAction(id: string) {
+    switch (id) {
+      case 'measure': dw.startTool('measure'); close(); return;
+      case 'eraser': dw.setEraser(!dw.eraser); close(); return;
+      case 'keep': dw.setKeep(!dw.keep); break;
+      case 'hide': dw.setHidden(!dw.hidden); break;
+      case 'lock': dw.setLockAll(!dw.lockAll); break;
+      case 'magnet': dw.setMagnet(dw.magnet ? 0 : 1); break;
+      case 'magmenu': dw.setMagnet(dw.magnet === 2 ? 1 : 2); toast(dw.magnet === 2 ? 'Strong magnet: points always stick to candles' : 'Weak magnet: points stick when close to a candle'); break;
+      case 'remove':
+        if (!dw.list.length) return;
+        if (confirmRemove > Date.now()) { const n = dw.list.length; dw.removeAll(); confirmRemove = 0; toast(`Removed ${n} drawing${n === 1 ? '' : 's'} · Undo to bring them back`); }
+        else { confirmRemove = Date.now() + 3000; setTimeout(renderBody, 3100); }
+        break;
+      case 'zin': ch.zoomBy(1.25); return;
+      case 'zout': ch.zoomBy(0.8); return;
+    }
+    renderBody();
+  }
+
+  // ---------- favorites bar on the chart ----------
+  function renderFavs() {
+    const el = $('dFavs');
+    const items = favs.map(id => TOOL[id]).filter(Boolean);
+    el.classList.toggle('show', favBar && items.length > 0);
+    el.innerHTML = items.map(tl => `<button class="${dw.tool === tl.id ? 'on' : ''}${tl.ready ? '' : ' soon'}" data-tool="${tl.id}" title="${esc(tl.name)}">${svg(tl.icon)}</button>`).join('');
+  }
+  $('dFavs').addEventListener('click', e => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tool]'); if (!b) return;
+    const tl = TOOL[b.dataset.tool!];
+    if (!tl.ready) { toast(`${tl.name} — coming in the next update`); return; }
+    dw.startTool(dw.tool === tl.id ? null : tl.id);
+  });
+
+  // ---------- hint pill + selection toolbar ----------
+  $('dPillX').addEventListener('click', () => { if (dw.eraser) dw.setEraser(false); else dw.startTool(null); });
+  const bar = $('dBar'), pal = $('dPal');
+  $('dbColor').addEventListener('click', () => pal.classList.toggle('show'));
+  pal.addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-c]'); if (b) { dw.styleSel({ c: b.dataset.c! }); pal.classList.remove('show'); } });
+  $('dbWidth').addEventListener('click', () => { const d = dw.selected(); if (d) dw.styleSel({ w: d.s.w >= 4 ? 1 : d.s.w + 1 }); });
+  $('dbDash').addEventListener('click', () => { const d = dw.selected(); if (d) dw.styleSel({ d: ((d.s.d + 1) % 3) as 0 | 1 | 2 }); });
+  $('dbLock').addEventListener('click', () => dw.toggleLockSel());
+  $('dbClone').addEventListener('click', () => dw.cloneSel());
+  $('dbDel').addEventListener('click', () => { const d = dw.selected(); if (d) dw.remove(d.id); });
+
+  function sync() {
+    const hint = dw.hintText();
+    $('dPill').classList.toggle('show', !!hint);
+    $('dPillTxt').textContent = hint + (hint && dw.touchUI && dw.tool ? ' — drag to aim, lift to place' : '');
+    const d = dw.selected();
+    bar.classList.toggle('show', !!d);
+    if (!d) pal.classList.remove('show');
+    if (d) {
+      $('dbSw').style.background = d.s.c;
+      $('dbLw').style.height = d.s.w + 'px';
+      $('dbDash').innerHTML = svg(`<path d="M4 14h20" stroke-width="2" ${d.s.d === 1 ? 'stroke-dasharray="5 3"' : d.s.d === 2 ? 'stroke-dasharray="1.5 3"' : ''}/>`);
+      $('dbLock').innerHTML = svg(d.lock ? UTIL.lock : UTIL.unlock); $('dbLock').classList.toggle('on', !!d.lock);
+    }
+    $('undoBtn').classList.toggle('show', dw.canUndo());
+    renderFavs();
+  }
+  dw.onChange = sync;
+  $('drawBtn').addEventListener('click', open);
+  $('undoBtn').addEventListener('click', () => dw.undo());
+  addEventListener('keydown', e => {
+    if (document.activeElement?.tagName === 'INPUT') return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? dw.redo() : dw.undo(); }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && dw.selected()) dw.remove(dw.selected()!.id);
+    else if (e.key === 'Escape') { if (dw.tool || dw.eraser) { dw.startTool(null); dw.setEraser(false); } close(); }
+  });
+  sync();
+  return dw;
+}

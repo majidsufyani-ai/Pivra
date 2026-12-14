@@ -21,7 +21,18 @@ const MAX_SPACING = 60;
 const LONG_PRESS_MS = 380;
 const TAP_SLOP = 8;
 
-type DragMode = 'none' | 'pan' | 'priceAxis' | 'timeAxis' | 'cross' | 'pinch';
+type DragMode = 'none' | 'pan' | 'priceAxis' | 'timeAxis' | 'cross' | 'pinch' | 'overlay';
+
+/** A layer drawn above the candles that can take pointer input first (drawing tools). */
+export interface Overlay {
+  draw(ctx: CanvasRenderingContext2D): void;
+  /** return true to take this gesture */
+  down(p: { x: number; y: number }, e: PointerEvent): boolean;
+  move(p: { x: number; y: number }, e: PointerEvent): void;
+  up(p: { x: number; y: number }, e: PointerEvent): void;
+  cancel(): void;
+  hover?(p: { x: number; y: number } | null): void;
+}
 
 interface PointerInfo { id: number; x: number; y: number; type: string }
 
@@ -72,6 +83,7 @@ export class Chart {
   private dirtyBase = true; private dirtyTop = true; private raf = 0;
   private historyAsked = 0;
   events: ChartEvents = {};
+  overlay: Overlay | null = null;
   private clockTimer = 0;
 
   constructor(el: HTMLElement) {
@@ -129,6 +141,34 @@ export class Chart {
   isAtLatest() { return this.rightOffset > -2; }
 
   destroy() { clearInterval(this.clockTimer); }
+
+  // ---------- API for overlays ----------
+  get plotWidth() { return this.plotW; }
+  get plotHeight() { return this.plotH; }
+  redraw() { this.dirtyTop = true; this.schedule(); }
+  getCross() { return this.cross; }
+  setCross(c: { x: number; y: number } | null) { this.cross = c; this.crossSticky = false; this.emitCross(); this.redraw(); }
+  /** fractional bar index of a time (extrapolates before the first and after the last bar) */
+  timeToIndex(t: number) {
+    const b = this.bars, n = b.length; if (!n) return 0;
+    if (t <= b[0].t) return (t - b[0].t) / this.intervalMs;
+    if (t >= b[n - 1].t) return n - 1 + (t - b[n - 1].t) / this.intervalMs;
+    let lo = 0, hi = n - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (b[m].t <= t) lo = m; else hi = m; }
+    return lo + (t - b[lo].t) / (b[hi].t - b[lo].t);
+  }
+  indexToTime(i: number) {
+    const b = this.bars, n = b.length; if (!n) return 0;
+    if (i <= 0) return b[0].t + i * this.intervalMs;
+    if (i >= n - 1) return b[n - 1].t + (i - n + 1) * this.intervalMs;
+    const lo = Math.floor(i); return b[lo].t + (i - lo) * (b[lo + 1].t - b[lo].t);
+  }
+  timeToX(t: number) { return this.indexToX(this.timeToIndex(t)); }
+  py(p: number) { return this.priceToY(p); }
+  yp(y: number) { return this.yToPrice(y); }
+  fmtP(p: number) { return this.fmtPrice(p); }
+  fmtT(t: number) { return fmtFull(t, this.intervalMs); }
+  zoomBy(f: number) { this.zoomAt(this.plotW, clamp(this.spacing * f, MIN_SPACING, MAX_SPACING), this.rightOffset, this.spacing); }
 
   // ---------- geometry ----------
   private get plotW() { return this.w - PRICE_AXIS_W; }
@@ -355,6 +395,8 @@ export class Chart {
     ctx.fillText(this.fmtPrice(last.c), pw + 6, yy);
     if (showCd) { ctx.globalAlpha = .85; ctx.fillText(cd, pw + 6, yy + 14); ctx.globalAlpha = 1; }
 
+    if (this.overlay) { ctx.save(); this.overlay.draw(ctx); ctx.restore(); ctx.font = '11px Inter, system-ui, sans-serif'; ctx.textBaseline = 'middle'; }
+
     // crosshair
     if (this.cross) {
       const { x, y } = this.cross;
@@ -419,6 +461,7 @@ export class Chart {
     clearTimeout(this.longTimer);
 
     if (this.pointers.size === 2) {
+      if (this.mode === 'overlay') this.overlay?.cancel();
       // pinch zoom
       const [a, b] = [...this.pointers.values()];
       this.mode = 'pinch';
@@ -436,6 +479,7 @@ export class Chart {
 
     if (z === 'price') { this.freezePrice(); this.start.pMin = this.pMin; this.start.pMax = this.pMax; this.mode = 'priceAxis'; return; }
     if (z === 'time') { this.mode = 'timeAxis'; return; }
+    if (this.overlay && this.overlay.down(p, e)) { this.mode = 'overlay'; this.crossSticky = false; return; }
 
     if (e.pointerType !== 'mouse' && this.crossSticky) {
       // touch: dragging while crosshair is shown moves the crosshair
@@ -456,7 +500,7 @@ export class Chart {
     const info = this.pointers.get(e.pointerId);
     if (!info) {
       // hover (mouse)
-      if (e.pointerType === 'mouse') { this.cross = this.zone(p.x, p.y) === 'plot' ? p : null; this.emitCross(); this.dirtyTop = true; this.schedule(); }
+      if (e.pointerType === 'mouse') { const inPlot = this.zone(p.x, p.y) === 'plot'; this.cross = inPlot ? p : null; this.overlay?.hover?.(inPlot ? p : null); this.emitCross(); this.dirtyTop = true; this.schedule(); }
       return;
     }
     info.x = p.x; info.y = p.y;
@@ -464,6 +508,7 @@ export class Chart {
     if (Math.abs(dx) > TAP_SLOP || Math.abs(dy) > TAP_SLOP) this.moved = true;
 
     switch (this.mode) {
+      case 'overlay': this.overlay?.move(p, e); break;
       case 'pinch': {
         const [a, b] = [...this.pointers.values()];
         const dist = Math.max(10, Math.abs(a.x - b.x));
@@ -509,6 +554,7 @@ export class Chart {
     clearTimeout(this.longTimer);
     const p = this.local(e);
 
+    if (this.mode === 'overlay') { this.overlay?.up(p, e); if (!this.pointers.size) this.mode = 'none'; return; }
     if (this.mode === 'pinch') {
       if (this.pointers.size === 1) {
         // continue as pan with the remaining finger

@@ -1,4 +1,5 @@
 import { Chart, Bar } from './engine';
+import { mountDrawingUI } from './drawui';
 
 const HOSTS = ['https://data-api.binance.vision', 'https://api.binance.com', 'https://api1.binance.com', 'https://api3.binance.com'];
 const WS_HOSTS = ['wss://data-stream.binance.vision', 'wss://stream.binance.com:9443'];
@@ -42,6 +43,9 @@ let ws: WebSocket | null = null; let tws: WebSocket | null = null; let req = 0; 
 
 const chart = new Chart($('chart'));
 (window as any).__chart = chart;
+const drawings = mountDrawingUI(chart, store, m => toast(m));
+drawings.setSymbol(state.symbol);
+(window as any).__dw = drawings;
 
 const toBar = (r: any[]): Bar => ({ t: r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] });
 const tfMs = (tf: string) => (TFS.find(t => t[0] === tf) || TFS[5])[2];
@@ -173,7 +177,7 @@ $('q').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Ente
 $('res').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (r) { pick(r.dataset.s!); closeSheets(); } });
 $('veil').addEventListener('click', closeSheets);
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); else if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); openSheet('srch'); } });
-function pick(s: string) { if (s === state.symbol) return; state.symbol = s; store.set('symbol', s); load(); subTicker(); paintDominance(); }
+function pick(s: string) { if (s === state.symbol) return; state.symbol = s; store.set('symbol', s); drawings.setSymbol(s); load(); subTicker(); paintDominance(); }
 function subTicker() {
   if (tws) { tws.onclose = null; tws.close(); }
   tws = new WebSocket(`${wss()}/ws/${state.symbol.toLowerCase()}@miniTicker`);
