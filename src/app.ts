@@ -44,11 +44,15 @@ function refreshLogos() { $('lgLogo').innerHTML = logo(nameOf(state.symbol), 'ic
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
 const TFS: [string, string, number][] = [
+  ['1s', '1s', 1e3],
   ['1m', '1m', 60e3], ['3m', '3m', 180e3], ['5m', '5m', 300e3], ['15m', '15m', 900e3], ['30m', '30m', 1800e3],
-  ['1h', '1H', 3600e3], ['2h', '2H', 7200e3], ['4h', '4H', 14400e3], ['6h', '6H', 21600e3], ['12h', '12H', 43200e3],
+  ['1h', '1H', 3600e3], ['2h', '2H', 7200e3], ['4h', '4H', 14400e3], ['6h', '6H', 21600e3], ['8h', '8H', 28800e3], ['12h', '12H', 43200e3],
   ['1d', '1D', 86400e3], ['3d', '3D', 259200e3], ['1w', '1W', 604800e3], ['1M', '1M', 2592000e3],
 ];
-const TF_BAR = ['1m', '5m', '15m', '1h', '4h', '1d', '1w'];
+let tfFav: string[] = store.get('tffav', ['1m', '5m', '15m', '1h', '4h', '1d', '1w']);
+/** date-range buttons: interval to use and how far back to show */
+const RANGES: [string, string, number | 'ytd' | 'all'][] = [['1D', '5m', 86400e3], ['5D', '15m', 5 * 86400e3], ['1M', '1h', 30 * 86400e3], ['3M', '4h', 91 * 86400e3], ['6M', '12h', 182 * 86400e3], ['YTD', '1d', 'ytd'], ['1Y', '1d', 365 * 86400e3], ['5Y', '1w', 5 * 365 * 86400e3], ['All', '1M', 'all']];
+let pendingRange: number | 'ytd' | 'all' | null = null;
 
 interface Meta { base: string; quote: string; pp: number }
 const state = { symbol: store.get('symbol', 'BTCUSDT'), tf: store.get('tf', '1h'), axis: store.get<'usd' | 'mcap'>('axis', 'usd') };
@@ -99,6 +103,11 @@ async function load() {
     const j = await api(`/klines?symbol=${sym}&interval=${state.tf}&limit=1000`); if (my !== req) return;
     chart.pricePrecision = m.pp;
     chart.setData(j.map(toBar), tfMs(state.tf));
+    if (pendingRange != null) {
+      const bars = chart.bars, last = bars[bars.length - 1].t, r = pendingRange; pendingRange = null;
+      const from = r === 'all' ? bars[0].t : r === 'ytd' ? new Date(new Date().getFullYear(), 0, 1).getTime() : last - r;
+      chart.showRange(from, last);
+    }
     $('load').style.display = 'none';
     openWs(my); paintLegend(null); paintPrice(); applyAxis();
   } catch {
@@ -138,14 +147,38 @@ function paintPrice() {
 
 // timeframes
 function renderTfs() {
-  $('tfs').innerHTML = TF_BAR.map(v => `<button class="tf ${v === state.tf ? 'on' : ''}" data-tf="${v}">${tfLabel(v)}</button>`).join('');
-  const grp: [string, (ms: number) => boolean][] = [['Minutes', ms => ms < 3600e3], ['Hours', ms => ms >= 3600e3 && ms < 86400e3], ['Days', ms => ms >= 86400e3]];
-  $('tfgrid').innerHTML = grp.map(([name, f]) => `<div class="dsec">${name}</div><div class="tfgrid">${TFS.filter(t => f(t[2])).map(([v, l]) => `<button class="${v === state.tf ? 'on' : ''}" data-tf="${v}">${l}</button>`).join('')}</div>`).join('');
+  const fav = TFS.filter(t => tfFav.includes(t[0]));
+  $('tfs').innerHTML = fav.map(([v, l]) => `<button class="tf ${v === state.tf ? 'on' : ''}" data-tf="${v}">${l}</button>`).join('');
+  const chip = ([v, l]: [string, string, number]) => `<button class="${v === state.tf ? 'on' : ''}" data-tf="${v}">${l}<i class="tstar${tfFav.includes(v) ? ' fav' : ''}" data-fav="${v}"><svg viewBox="0 0 28 28"><path d="m14 4 3 6.3 6.8.8-5 4.7 1.3 6.8L14 19.3 7.9 22.6l1.3-6.8-5-4.7 6.8-.8z"/></svg></i></button>`;
+  const grp: [string, (ms: number) => boolean][] = [['Seconds', ms => ms < 60e3], ['Minutes', ms => ms >= 60e3 && ms < 3600e3], ['Hours', ms => ms >= 3600e3 && ms < 86400e3], ['Days', ms => ms >= 86400e3]];
+  $('tfgrid').innerHTML =
+    `<div class="rng">${RANGES.map(([n]) => `<button data-rng="${n}">${n}</button>`).join('')}<button data-goto="1"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="m17 17 6 6"/></svg>Go to</button></div>` +
+    `<h4 class="ivh">Interval</h4>` +
+    (fav.length ? `<div class="dsec">Favorites</div><div class="tfrow fav">${fav.map(chip).join('')}</div>` : '') +
+    grp.map(([name, f]) => `<div class="dsec">${name}</div><div class="tfrow">${TFS.filter(t => f(t[2])).map(chip).join('')}</div>`).join('');
   $('tfTxt').textContent = tfLabel(state.tf);
 }
 function setTf(v: string) { if (v === state.tf) return; state.tf = v; store.set('tf', v); renderTfs(); load(); }
 $('tfs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tf]'); if (b) setTf(b.dataset.tf!); });
-$('tfgrid').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tf]'); if (b) { setTf(b.dataset.tf!); closeSheets(); } });
+$('tfgrid').addEventListener('click', e => {
+  const el = e.target as HTMLElement;
+  const st = el.closest<HTMLElement>('[data-fav]');
+  if (st) { const v = st.dataset.fav!; tfFav = tfFav.includes(v) ? tfFav.filter(x => x !== v) : [...tfFav, v]; store.set('tffav', tfFav); const y = $('tfgrid').scrollTop; renderTfs(); $('tfgrid').scrollTop = y; return; }
+  const r = el.closest<HTMLElement>('[data-rng]');
+  if (r) { const R = RANGES.find(x => x[0] === r.dataset.rng)!; closeSheets(); pendingRange = R[2]; if (R[1] === state.tf) { const p = pendingRange; pendingRange = null; const bars = chart.bars, last = bars[bars.length - 1].t; chart.showRange(p === 'all' ? bars[0].t : p === 'ytd' ? new Date(new Date().getFullYear(), 0, 1).getTime() : last - (p as number), last); } else { state.tf = R[1]; store.set('tf', R[1]); renderTfs(); load(); } return; }
+  if (el.closest('[data-goto]')) { const inp = $('gotoDate') as HTMLInputElement; try { (inp as any).showPicker(); } catch { inp.click(); } return; }
+  const b = el.closest<HTMLElement>('[data-tf]'); if (b) { setTf(b.dataset.tf!); closeSheets(); }
+});
+// "Go to": load older candles until the date is in the chart, then centre it
+$('gotoDate').addEventListener('change', async e => {
+  const v = (e.target as HTMLInputElement).value; if (!v) return;
+  const t = new Date(v + 'T00:00:00').getTime(); closeSheets();
+  const my = req;
+  for (let k = 0; k < 40 && chart.bars.length && chart.bars[0].t > t; k++) {
+    try { const j = await api(`/klines?symbol=${state.symbol}&interval=${state.tf}&limit=1000&endTime=${chart.bars[0].t - 1}`); if (my !== req || !Array.isArray(j) || !j.length) break; chart.prependHistory(j.map(toBar)); } catch { break; }
+  }
+  if (my === req) { if (chart.bars.length && chart.bars[0].t > t) toast('No data that far back for this coin'); chart.scrollToTime(t); }
+});
 $('tfBtn').addEventListener('click', () => openSheet('tfS'));
 $('tfClose').addEventListener('click', () => closeSheets());
 $('latest').addEventListener('click', () => chart.scrollToLatest());

@@ -16,7 +16,7 @@ export const darkTheme: Theme = {
 
 const PRICE_AXIS_W = 68;
 const TIME_AXIS_H = 26;
-const MIN_SPACING = 1.5;
+const MIN_SPACING = 0.6;
 const MAX_SPACING = 60;
 const LONG_PRESS_MS = 380;
 const TAP_SLOP = 8;
@@ -170,6 +170,20 @@ export class Chart {
   yp(y: number) { return this.yToPrice(y); }
   fmtP(p: number) { return this.fmtPrice(p); }
   fmtT(t: number) { return fmtFull(t, this.intervalMs); }
+  /** fit the time range [from, to] on screen */
+  showRange(from: number, to: number) {
+    if (!this.bars.length) return;
+    const i0 = Math.max(0, this.timeToIndex(from)), i1 = this.timeToIndex(to);
+    const n = Math.max(2, i1 - i0 + 1) + 4;
+    this.stopInertia(); this.spacing = clamp(this.plotW / n, MIN_SPACING, MAX_SPACING);
+    this.rightOffset = i1 + 4 - (this.bars.length - 1); this.clampOffset(); this.priceAuto = true; this.invalidate();
+  }
+  /** centre a time on screen */
+  scrollToTime(t: number) {
+    if (!this.bars.length) return;
+    this.stopInertia(); this.rightOffset = this.timeToIndex(t) + this.plotW / this.spacing / 2 - (this.bars.length - 1);
+    this.clampOffset(); this.priceAuto = true; this.invalidate();
+  }
   zoomBy(f: number) { this.zoomAt(this.plotW, clamp(this.spacing * f, MIN_SPACING, MAX_SPACING), this.rightOffset, this.spacing); }
 
   // ---------- geometry ----------

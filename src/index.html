@@ -67,8 +67,20 @@ svg{display:block}
 .empty{padding:16px;color:var(--mute)}
 .sh{padding:12px 14px 6px;font-size:12px;font-weight:600;color:var(--mute);text-transform:none;position:sticky;top:0;background:var(--panel2);z-index:1}
 .tfS{left:50%;transform:translateX(-50%);bottom:12px;width:min(420px,96vw);padding-bottom:8px}
-.tfsheet{height:auto;max-height:80vh}
-.tfsheet .dbody{flex:none;padding-bottom:22px}
+.tfsheet{height:min(88vh,820px)}
+.tfsheet .dbody{padding:0 0 28px}
+.gotoIn{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;bottom:0;left:50%}
+.rng{display:flex;gap:9px;overflow-x:auto;padding:6px 16px 18px;border-bottom:1px solid #2c2f36;scrollbar-width:none}.rng::-webkit-scrollbar{display:none}
+.rng button{flex:none;height:54px;padding:0 22px;border-radius:14px;background:#2c2f36;color:#e6e8ec;font-size:17px;display:flex;align-items:center;gap:10px}
+.rng button svg{width:22px;height:22px}
+.ivh{margin:18px 16px 2px;font-size:22px;font-weight:600}
+.tfsheet .dsec{margin:16px 16px 10px}
+.tfrow{display:flex;flex-wrap:wrap;gap:10px;padding:0 16px 16px;border-bottom:1px solid #2c2f36}
+.tfrow.fav{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-top:8px;margin-top:-8px}.tfrow.fav::-webkit-scrollbar{display:none}
+.tfrow button{position:relative;flex:none;min-width:64px;height:54px;padding:0 22px;border-radius:14px;background:#2c2f36;color:#e6e8ec;font-size:17px}
+.tfrow button.on{background:#fff;color:#111}
+.tstar{position:absolute;right:-2px;top:-6px;width:26px;height:26px;display:grid;place-items:center;opacity:.22}
+.tstar svg{width:17px;height:17px;fill:#a9adb5}.tstar.fav{opacity:1}.tstar.fav svg{fill:#f7a21b}
 .tfgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
 .tfgrid button{height:56px;border-radius:14px;background:#26292f;color:#e6e8ec;font-size:16px;font-weight:600}
 .tfgrid button.on{background:#2c3a5c;color:#fff;box-shadow:inset 0 0 0 1.5px #2962ff}
@@ -173,7 +185,7 @@ svg{display:block}
 </div>
 <div class="veil" id="veil"></div>
 <div class="dsheet srch" id="srch"><div class="dgrab"></div><div class="dhead"><b>Symbol search</b><button class="dx" id="srchClose" aria-label="Close"><svg class="tic" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M7 7l14 14M21 7 7 21"/></svg></button></div><div class="dsrch"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="m17 17 6 6"/></svg><input id="q" placeholder="Search: BTC, ETH, SOL…" autocomplete="off" spellcheck="false"></div><div class="res" id="res"></div></div>
-<div class="dsheet tfsheet" id="tfS"><div class="dgrab"></div><div class="dhead"><b>Timeframe</b><button class="dx" id="tfClose" aria-label="Close"><svg class="tic" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M7 7l14 14M21 7 7 21"/></svg></button></div><div class="dbody" id="tfgrid"></div></div>
+<div class="dsheet tfsheet" id="tfS"><div class="dgrab"></div><div class="dhead"><b>Date range</b><button class="dx" id="tfClose" aria-label="Close"><svg class="tic" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M7 7l14 14M21 7 7 21"/></svg></button></div><div class="dbody" id="tfgrid"></div><input type="date" id="gotoDate" class="gotoIn"></div>
 <script>/*APP*/</script>
 </body>
 </html>
