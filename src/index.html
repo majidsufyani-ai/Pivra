@@ -75,6 +75,8 @@ svg{display:block}
 
 /* ---------- drawings ---------- */
 .dbtn{width:44px;justify-content:center;padding:0}
+.cap{display:contents}
+#favBtn.on svg{color:#2962ff}
 .dbtn svg{width:22px;height:22px;color:var(--ink)}
 .dsnack{position:absolute;left:50%;bottom:calc(var(--barh,0px) + 44px);transform:translateX(-50%);display:none;align-items:center;gap:14px;padding:8px 8px 8px 16px;border-radius:12px;background:#2c2f36;border:1px solid #3a3d44;font-size:14px;z-index:7;white-space:nowrap;box-shadow:0 8px 24px #0008}
 .dsnack.show{display:flex}.dsnack button{height:34px;padding:0 14px;border-radius:8px;background:#2962ff;color:#fff;font-weight:650}
@@ -133,11 +135,14 @@ svg{display:block}
   .app{display:block;position:relative;padding:0}
   .main{position:absolute;left:0;right:0;bottom:0;top:env(safe-area-inset-top);background:var(--bg);border-radius:0 0 26px 26px;overflow:hidden}
   .top{position:absolute;left:0;right:0;bottom:0;z-index:10;border:0;padding:8px 12px calc(10px + env(safe-area-inset-bottom));gap:8px;background:#000;padding-top:10px}
-  .top .tb{background:linear-gradient(180deg,rgba(58,62,72,.62),rgba(34,37,44,.62));border:1px solid rgba(255,255,255,.12);-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);box-shadow:0 6px 20px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.06)}
-  .dbtn{height:46px;width:46px;border-radius:999px}
-  #symBtn,.tfBtn{height:46px;padding:0 15px;border-radius:999px}
-  #symBtn .ic.sm{width:24px;height:24px}
-  #symBtn b,.tfBtn b{font-size:15px}
+  /* TradingView: two glass capsules — symbol + timeframe on the left, drawing buttons on the right */
+  .cap{display:flex;align-items:center;height:56px;padding:0 6px;border-radius:999px;background:linear-gradient(180deg,rgba(52,55,63,.7),rgba(30,32,38,.7));border:1px solid rgba(255,255,255,.11);-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);box-shadow:0 6px 20px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.07)}
+  .top .tb{background:none;border:0;height:48px;border-radius:999px}
+  .top .tb:active{background:rgba(255,255,255,.08)}
+  .dbtn{width:52px}.dbtn svg{width:27px;height:27px}
+  #symBtn{padding:0 10px 0 4px;gap:10px}#symBtn .ic.sm{width:40px;height:40px}#symBtn b{font-size:17px;font-weight:600}
+  .tfBtn{padding:0 16px 0 10px}.tfBtn b{font-size:17px;font-weight:600}
+  .top .dot{display:none}
   .top .vr{display:none}
   .lt,.tfs,.logo{display:none}.tfBtn{display:flex}
   .legend{left:8px;top:6px;max-width:calc(100% - 78px)}
@@ -150,12 +155,17 @@ svg{display:block}
 <div class="app">
 <header class="top">
   <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#19c3e6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l6 9 4-6 8 7"/><circle cx="9" cy="17" r="2.2" fill="#19c3e6" stroke="none"/></svg><span class="lt">Pivra</span></div>
+  <div class="cap">
   <button class="tb" id="symBtn" aria-label="Search symbol"><span id="symLogo"></span><b id="symTxt">BTCUSDT</b></button>
   <div class="vr"></div>
   <div class="tfs" id="tfs"></div>
-  <button class="tb tfBtn" id="tfBtn"><b id="tfTxt">1H</b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px"><path d="m6 9 6 6 6-6"/></svg></button>
-  <button class="tb dbtn" id="drawBtn" aria-label="Drawing tools"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 23l1.5-5.5L18 6l4 4L10.5 21.5zM15.5 8.5l4 4"/></svg></button>
+  <button class="tb tfBtn" id="tfBtn"><b id="tfTxt">1H</b></button>
+  </div>
   <div class="grow"></div>
+  <div class="cap">
+  <button class="tb dbtn" id="drawBtn" aria-label="Drawing tools"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 4.5l4.5 4.5L12 20.5l-6 1.5 1.5-6z"/><path d="M16 7.5l4.5 4.5"/><path d="M4 25.5c2.5-1.6 4.6 1.4 7.2 0s4.6-1.2 6.3.2"/></svg></button>
+  <button class="tb dbtn" id="favBtn" aria-label="Favourite drawing tools on the chart"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15.5l5.5-6 4.5 4.5 10-8.5"/><path d="M4 22.5l5.5-6 4.5 4.5 10-8.5"/></svg></button>
+  </div>
   <span class="dot" id="dot"></span>
 </header>
 <main class="main">
