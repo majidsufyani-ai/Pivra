@@ -443,7 +443,7 @@ export class Chart {
     if (this.overlay) { ctx.save(); this.overlay.draw(ctx); ctx.restore(); ctx.font = '11px Inter, system-ui, sans-serif'; ctx.textBaseline = 'middle'; }
     // magnifier: copy the area around the crosshair now (candles + drawings, before the crosshair lines)
     const showLoupe = this.loupeOn && this.cross && this.pointers.size > 0;
-    if (showLoupe) this.grabLoupe();
+    if (showLoupe) { this.grabLoupe(); this.drawLoupe(ctx); }
 
     // crosshair
     if (this.cross) {
@@ -467,7 +467,6 @@ export class Chart {
         ctx.fillStyle = cc ? '#fff' : th.crossLabelText; ctx.textAlign = 'center'; ctx.fillText(label, lx + tw / 2, ph + TIME_AXIS_H / 2);
       }
     }
-    if (showLoupe) this.drawLoupe(ctx);
   }
 
   // ---------- magnifier (Pivra): hold the finger still while aiming and a loupe magnifies the crosshair spot ----------
@@ -506,12 +505,6 @@ export class Chart {
     ctx.beginPath(); ctx.arc(c.x, c.y, R, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
     ctx.beginPath(); ctx.arc(c.x, c.y, R, 0, Math.PI * 2); ctx.clip();
     ctx.drawImage(lc, c.x - R, c.y - R, 2 * R, 2 * R);
-    // fine crosshair inside the loupe: the exact point
-    const col = this.crossColor ?? 'rgba(232,237,243,.9)';
-    ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.setLineDash([]);
-    ctx.beginPath(); ctx.moveTo(c.x - R, c.y); ctx.lineTo(c.x - 6, c.y); ctx.moveTo(c.x + 6, c.y); ctx.lineTo(c.x + R, c.y);
-    ctx.moveTo(c.x, c.y - R); ctx.lineTo(c.x, c.y - 6); ctx.moveTo(c.x, c.y + 6); ctx.lineTo(c.x, c.y + R); ctx.stroke();
-    ctx.beginPath(); ctx.arc(c.x, c.y, 2, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
     // glass: a soft sheen on the upper half and a faint rim, no hard ring
     const sheen = ctx.createLinearGradient(c.x, c.y - R, c.x, c.y + R);
     sheen.addColorStop(0, 'rgba(255,255,255,.22)'); sheen.addColorStop(0.45, 'rgba(255,255,255,.04)'); sheen.addColorStop(1, 'rgba(255,255,255,0)');
