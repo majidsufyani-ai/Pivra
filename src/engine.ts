@@ -388,7 +388,9 @@ export class Chart {
     const step = steps.find(s => s >= want && s >= this.intervalMs) ?? steps[steps.length - 1];
     let prevKey = -1;
     const last = Math.max(to, Math.ceil(this.rightEdge) + 1);
-    for (let i = Math.max(0, from - 1); i <= last; i++) {
+    // start at the left edge of the screen even where the coin has no history yet, so the grid and dates continue
+    const first = Math.min(from - 1, Math.floor(this.rightEdge - this.plotW / this.spacing) - 1);
+    for (let i = first; i <= last; i++) {
       const bt = this.indexTime(i); if (bt == null) continue;
       const b = { t: bt };
       const dt = new Date(b.t);
