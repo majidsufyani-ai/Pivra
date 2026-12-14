@@ -222,3 +222,13 @@ async function applyAxis() {
   chart.setAxisFactor(sup); paintPrice();
 }
 $('axBtn').addEventListener('click', () => { state.axis = state.axis === 'mcap' ? 'usd' : 'mcap'; store.set('axis', state.axis); applyAxis(); });
+
+// ---------- market dominance (live) ----------
+async function loadDominance() {
+  try {
+    const r = await fetch('https://api.coingecko.com/api/v3/global'); if (!r.ok) return;
+    const d = (await r.json())?.data?.market_cap_percentage; if (!d || !d.btc) return;
+    $('lgDom').innerHTML = `<i>BTC.D <b>${(+d.btc).toFixed(2)}%</b></i>` + (d.eth ? `<i>ETH.D <b class="e">${(+d.eth).toFixed(2)}%</b></i>` : '');
+  } catch { /* keep last value */ }
+}
+loadDominance(); setInterval(loadDominance, 120000);

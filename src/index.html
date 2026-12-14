@@ -36,7 +36,8 @@ svg{display:block}
 .lg1 .s{font-weight:700;font-size:15px}
 .lg1 .m{color:var(--mute);font-size:12px}
 .lg2{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin-top:2px}
-.lg2 i{font-style:normal}.lg2 em{font-style:normal;color:var(--ink)}
+.lg2 i{font-style:normal}
+.dom{margin-top:3px}.dom b{color:#f7931a;font-weight:600}.dom b.e{color:#8a9cf5}.lg2 em{font-style:normal;color:var(--ink)}
 .ic{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;overflow:hidden;flex:none;vertical-align:middle;color:#fff;font-weight:700;font-size:11px;line-height:1}
 .ic img{width:100%;height:100%;display:block}
 .ic.sm{width:18px;height:18px}.ic.lg{width:22px;height:22px;align-self:center}
@@ -100,6 +101,7 @@ svg{display:block}
   <div class="legend">
     <div class="lg1"><span id="lgLogo"></span><span class="s" id="lgSym">—</span><span class="m" id="lgTf"></span><span class="m nm">· Binance</span><b id="lgLast">—</b><span id="lgChg" style="font-size:12px"></span><span class="m" id="lgMcap"></span></div>
     <div class="lg2" id="lgOhlc"></div>
+    <div class="lg2 dom" id="lgDom"></div>
   </div>
   <button class="axbtn" id="axBtn" aria-label="Switch price axis between price and market cap">USD</button>
   <div class="toast" id="toast"></div>
