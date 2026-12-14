@@ -703,9 +703,13 @@ export class Drawings implements Overlay {
   up(pt: { x: number; y: number }, e: PointerEvent) {
     const g = this.g; this.g = { k: 'none' };
     if (g.k === 'place') {
-      // a plain tap never places a point: it only moves the cursor there; dragging then lifting places it
-      if (g.moved) this.commitPoint();
-      else { const c = { x: clamp(pt.x, 0, this.ch.plotWidth - 1), y: clamp(pt.y, 0, this.ch.plotHeight - 1) }; this.ch.setCross(c); if (this.draft) this.draft.pts[this.placed] = this.snap(c.x, c.y, true); }
+      // TradingView mobile: a tap places a point (the first one where you tap, the next ones at the cursor);
+      // dragging between taps only moves the cursor, so the drawing follows until the last tap
+      if (!g.moved) {
+        if (this.placed === 0 && this.draft) { const c = { x: clamp(pt.x, 0, this.ch.plotWidth - 1), y: clamp(pt.y, 0, this.ch.plotHeight - 1) }; this.ch.setCross(c); this.draft.pts[0] = this.snap(c.x, c.y, true); }
+        this.commitPoint();
+        if (this.draft && this.touchUI) { const c = this.ch.getCross(); if (c) this.draft.pts[this.placed] = this.snap(c.x, c.y, true); }
+      }
     }
     else if (g.k === 'placeMouse') { if (g.moved) this.commitPoint(); }
     else if (g.k === 'handle' || g.k === 'body') {
