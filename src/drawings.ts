@@ -463,6 +463,18 @@ export class Drawings implements Overlay {
     this.magnet = store.get<0 | 1 | 2>('magnet', 0);
     this.keep = store.get('keepDraw', false);
     this.styles = store.get<Record<string, Style>>('dstyles', {});
+    // one-time: drawings made before the thin-line update were 2px; make them 1px like TradingView
+    if (!store.get('thin1', false)) {
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i)!; if (!k.startsWith('pivra_dw_')) continue;
+          const list: Dwg[] = JSON.parse(localStorage.getItem(k) || '[]'); list.forEach(d => { if (d.s && d.s.w === 2) d.s.w = 1; });
+          localStorage.setItem(k, JSON.stringify(list));
+        }
+      } catch { /* ignore */ }
+      for (const k in this.styles) if (this.styles[k].w === 2) this.styles[k].w = 1;
+      store.set('dstyles', this.styles); store.set('thin1', true);
+    }
   }
 
   // ----- persistence -----
