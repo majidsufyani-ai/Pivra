@@ -124,13 +124,15 @@ function paintPrice() {
 // timeframes
 function renderTfs() {
   $('tfs').innerHTML = TF_BAR.map(v => `<button class="tf ${v === state.tf ? 'on' : ''}" data-tf="${v}">${tfLabel(v)}</button>`).join('');
-  $('tfgrid').innerHTML = TFS.map(([v, l]) => `<button class="${v === state.tf ? 'on' : ''}" data-tf="${v}">${l}</button>`).join('');
+  const grp: [string, (ms: number) => boolean][] = [['Minutes', ms => ms < 3600e3], ['Hours', ms => ms >= 3600e3 && ms < 86400e3], ['Days', ms => ms >= 86400e3]];
+  $('tfgrid').innerHTML = grp.map(([name, f]) => `<div class="dsec">${name}</div><div class="tfgrid">${TFS.filter(t => f(t[2])).map(([v, l]) => `<button class="${v === state.tf ? 'on' : ''}" data-tf="${v}">${l}</button>`).join('')}</div>`).join('');
   $('tfTxt').textContent = tfLabel(state.tf);
 }
 function setTf(v: string) { if (v === state.tf) return; state.tf = v; store.set('tf', v); renderTfs(); load(); }
 $('tfs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tf]'); if (b) setTf(b.dataset.tf!); });
 $('tfgrid').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tf]'); if (b) { setTf(b.dataset.tf!); closeSheets(); } });
 $('tfBtn').addEventListener('click', () => openSheet('tfS'));
+$('tfClose').addEventListener('click', () => closeSheets());
 $('latest').addEventListener('click', () => chart.scrollToLatest());
 
 // search
