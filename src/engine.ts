@@ -441,6 +441,9 @@ export class Chart {
     if (showCd) { ctx.globalAlpha = .85; ctx.fillText(cd, pw + 6, yy + 14); ctx.globalAlpha = 1; }
 
     if (this.overlay) { ctx.save(); this.overlay.draw(ctx); ctx.restore(); ctx.font = '11px Inter, system-ui, sans-serif'; ctx.textBaseline = 'middle'; }
+    // magnifier: copy the area around the crosshair now (candles + drawings, before the crosshair lines)
+    const showLoupe = this.loupeOn && this.cross && this.pointers.size > 0;
+    if (showLoupe) this.grabLoupe();
 
     // crosshair
     if (this.cross) {
@@ -464,6 +467,53 @@ export class Chart {
         ctx.fillStyle = cc ? '#fff' : th.crossLabelText; ctx.textAlign = 'center'; ctx.fillText(label, lx + tw / 2, ph + TIME_AXIS_H / 2);
       }
     }
+    if (showLoupe) this.drawLoupe(ctx);
+  }
+
+  // ---------- magnifier (Pivra): hold the finger still while aiming and a loupe magnifies the crosshair spot ----------
+  private loupeOn = false;
+  private loupeTimer = 0;
+  private loupeAnchor = { x: 0, y: 0 };
+  private loupeCanvas: HTMLCanvasElement | null = null;
+  private static LOUPE_R = 62; private static LOUPE_ZOOM = 2.6;
+  /** called on every finger move while aiming: show the loupe once the finger rests ~0.3s */
+  private loupeTrack(p: { x: number; y: number }, touch: boolean) {
+    if (!touch) return;
+    if (this.loupeOn) return;
+    if (Math.hypot(p.x - this.loupeAnchor.x, p.y - this.loupeAnchor.y) < 4 && this.loupeTimer) return;
+    this.loupeAnchor = { x: p.x, y: p.y }; clearTimeout(this.loupeTimer);
+    this.loupeTimer = window.setTimeout(() => { this.loupeTimer = 0; if (this.pointers.size && this.cross && (this.mode === 'cross' || this.mode === 'overlay')) { this.loupeOn = true; navigator.vibrate?.(5); this.redraw(); } }, 300);
+  }
+  private loupeEnd() { clearTimeout(this.loupeTimer); this.loupeTimer = 0; if (this.loupeOn) { this.loupeOn = false; this.redraw(); } }
+  /** the crosshair point as drawn: x snapped to the candle centre */
+  private loupePoint() { const c = this.cross!; return { x: Math.round(this.indexToX(Math.round(this.xToIndex(c.x)))) + 0.5, y: Math.round(c.y) + 0.5 }; }
+  private grabLoupe() {
+    const R = Chart.LOUPE_R, z = Chart.LOUPE_ZOOM, d = this.dpr, c = this.loupePoint();
+    const size = Math.round(2 * R * d);
+    if (!this.loupeCanvas) this.loupeCanvas = document.createElement('canvas');
+    const lc = this.loupeCanvas; if (lc.width !== size) { lc.width = size; lc.height = size; }
+    const g = lc.getContext('2d')!; g.setTransform(1, 0, 0, 1, 0, 0);
+    g.fillStyle = this.theme.bg; g.fillRect(0, 0, size, size);
+    const r = R / z, sx = (c.x - r) * d, sy = (c.y - r) * d, sw = 2 * r * d;
+    g.imageSmoothingEnabled = true;
+    g.drawImage(this.base, sx, sy, sw, sw, 0, 0, size, size);
+    g.drawImage(this.top, sx, sy, sw, sw, 0, 0, size, size);
+  }
+  private drawLoupe(ctx: CanvasRenderingContext2D) {
+    const R = Chart.LOUPE_R, c = this.loupePoint(), lc = this.loupeCanvas!;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 18; ctx.fillStyle = this.theme.bg;
+    ctx.beginPath(); ctx.arc(c.x, c.y, R, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+    ctx.beginPath(); ctx.arc(c.x, c.y, R, 0, Math.PI * 2); ctx.clip();
+    ctx.drawImage(lc, c.x - R, c.y - R, 2 * R, 2 * R);
+    // fine crosshair inside the loupe: the exact point
+    const col = this.crossColor ?? 'rgba(232,237,243,.9)';
+    ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.setLineDash([]);
+    ctx.beginPath(); ctx.moveTo(c.x - R, c.y); ctx.lineTo(c.x - 6, c.y); ctx.moveTo(c.x + 6, c.y); ctx.lineTo(c.x + R, c.y);
+    ctx.moveTo(c.x, c.y - R); ctx.lineTo(c.x, c.y - 6); ctx.moveTo(c.x, c.y + 6); ctx.lineTo(c.x, c.y + R); ctx.stroke();
+    ctx.beginPath(); ctx.arc(c.x, c.y, 2, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+    ctx.restore();
+    ctx.beginPath(); ctx.arc(c.x, c.y, R, 0, Math.PI * 2); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.stroke();
   }
 
   private indexTime(i: number): number | null {
@@ -507,6 +557,7 @@ export class Chart {
 
     if (this.pointers.size === 2) {
       if (this.mode === 'overlay') this.overlay?.cancel();
+      this.loupeEnd();
       // pinch zoom
       const [a, b] = [...this.pointers.values()];
       this.mode = 'pinch';
@@ -524,18 +575,18 @@ export class Chart {
 
     if (z === 'price') { this.freezePrice(); this.start.pMin = this.pMin; this.start.pMax = this.pMax; this.mode = 'priceAxis'; return; }
     if (z === 'time') { this.mode = 'timeAxis'; return; }
-    if (this.overlay && this.overlay.down(p, e)) { this.mode = 'overlay'; this.crossSticky = false; return; }
+    if (this.overlay && this.overlay.down(p, e)) { this.mode = 'overlay'; this.crossSticky = false; if (this.cross) this.loupeTrack(p, e.pointerType !== 'mouse'); return; }
 
     if (e.pointerType !== 'mouse' && this.crossSticky) {
       // touch: dragging while crosshair is shown moves the crosshair
       // relative control: the crosshair stays where it is and follows the finger's movement
-      this.mode = 'cross'; const c = this.cross ?? { x: p.x, y: p.y }; this.crossAnchor = { cx: c.x, cy: c.y, fx: p.x, fy: p.y }; return;
+      this.mode = 'cross'; const c = this.cross ?? { x: p.x, y: p.y }; this.crossAnchor = { cx: c.x, cy: c.y, fx: p.x, fy: p.y }; this.loupeTrack(p, true); return;
     }
     this.mode = 'pan';
     this.start.pMin = this.pMin; this.start.pMax = this.pMax;
     if (e.pointerType !== 'mouse') {
       this.longTimer = window.setTimeout(() => {
-        if (!this.moved && this.mode === 'pan') { this.mode = 'cross'; this.crossSticky = true; this.justActivated = true; this.cross = { x: p.x, y: p.y }; const pi = this.pointers.get(e.pointerId); this.crossAnchor = { cx: p.x, cy: p.y, fx: pi?.x ?? p.x, fy: pi?.y ?? p.y }; this.emitCross(); this.dirtyTop = true; this.schedule(); navigator.vibrate?.(8); }
+        if (!this.moved && this.mode === 'pan') { this.mode = 'cross'; this.crossSticky = true; this.justActivated = true; this.cross = { x: p.x, y: p.y }; const pi = this.pointers.get(e.pointerId); this.crossAnchor = { cx: p.x, cy: p.y, fx: pi?.x ?? p.x, fy: pi?.y ?? p.y }; this.emitCross(); this.dirtyTop = true; this.schedule(); navigator.vibrate?.(8); this.loupeTrack(pi ?? p, true); }
       }, LONG_PRESS_MS);
     }
   }
@@ -553,7 +604,7 @@ export class Chart {
     if (Math.abs(dx) > TAP_SLOP || Math.abs(dy) > TAP_SLOP) this.moved = true;
 
     switch (this.mode) {
-      case 'overlay': this.overlay?.move(p, e); break;
+      case 'overlay': this.overlay?.move(p, e); if (this.cross) this.loupeTrack(p, e.pointerType !== 'mouse'); break;
       case 'pinch': {
         const [a, b] = [...this.pointers.values()];
         const dist = Math.max(10, Math.abs(a.x - b.x));
@@ -584,6 +635,7 @@ export class Chart {
         break;
       }
       case 'cross': {
+        this.loupeTrack(p, e.pointerType !== 'mouse');
         const a = this.crossAnchor;
         this.cross = { x: clamp(a.cx + p.x - a.fx, 0, this.plotW - 1), y: clamp(a.cy + p.y - a.fy, 0, this.plotH - 1) };
         this.emitCross(); this.dirtyTop = true; this.schedule();
@@ -598,6 +650,7 @@ export class Chart {
     this.pointers.delete(e.pointerId);
     clearTimeout(this.longTimer);
     const p = this.local(e);
+    this.loupeEnd();
 
     if (this.mode === 'overlay') { this.overlay?.up(p, e); if (!this.pointers.size) this.mode = 'none'; return; }
     if (this.mode === 'pinch') {
