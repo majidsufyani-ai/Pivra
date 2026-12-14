@@ -63,6 +63,7 @@ export class Chart {
   private moved = false;
   private lastTap = { t: 0, x: 0, y: 0 };
   private justActivated = false;
+  private crossAnchor = { cx: 0, cy: 0, fx: 0, fy: 0 };
 
   // crosshair
   private cross: { x: number; y: number } | null = null;
@@ -430,13 +431,14 @@ export class Chart {
 
     if (e.pointerType !== 'mouse' && this.crossSticky) {
       // touch: dragging while crosshair is shown moves the crosshair
-      this.mode = 'cross'; this.cross = { x: p.x, y: p.y }; this.emitCross(); this.dirtyTop = true; this.schedule(); return;
+      // relative control: the crosshair stays where it is and follows the finger's movement
+      this.mode = 'cross'; const c = this.cross ?? { x: p.x, y: p.y }; this.crossAnchor = { cx: c.x, cy: c.y, fx: p.x, fy: p.y }; return;
     }
     this.mode = 'pan';
     this.start.pMin = this.pMin; this.start.pMax = this.pMax;
     if (e.pointerType !== 'mouse') {
       this.longTimer = window.setTimeout(() => {
-        if (!this.moved && this.mode === 'pan') { this.mode = 'cross'; this.crossSticky = true; this.justActivated = true; this.cross = { x: p.x, y: p.y }; this.emitCross(); this.dirtyTop = true; this.schedule(); navigator.vibrate?.(8); }
+        if (!this.moved && this.mode === 'pan') { this.mode = 'cross'; this.crossSticky = true; this.justActivated = true; this.cross = { x: p.x, y: p.y }; const pi = this.pointers.get(e.pointerId); this.crossAnchor = { cx: p.x, cy: p.y, fx: pi?.x ?? p.x, fy: pi?.y ?? p.y }; this.emitCross(); this.dirtyTop = true; this.schedule(); navigator.vibrate?.(8); }
       }, LONG_PRESS_MS);
     }
   }
@@ -484,7 +486,9 @@ export class Chart {
         break;
       }
       case 'cross': {
-        this.cross = { x: Math.min(p.x, this.plotW), y: Math.min(p.y, this.plotH) }; this.emitCross(); this.dirtyTop = true; this.schedule();
+        const a = this.crossAnchor;
+        this.cross = { x: clamp(a.cx + p.x - a.fx, 0, this.plotW - 1), y: clamp(a.cy + p.y - a.fy, 0, this.plotH - 1) };
+        this.emitCross(); this.dirtyTop = true; this.schedule();
         break;
       }
     }
