@@ -1,6 +1,6 @@
 import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
-import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars } from './sources';
+import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart } from './sources';
 
 let lastErr = '';
 const $ = (id: string) => document.getElementById(id)!;
@@ -105,10 +105,35 @@ async function load() {
     if (my !== req) return; $('load').innerHTML = 'Could not load data.<br><small style="opacity:.7">' + esc(lastErr || 'network error') + '</small>'; setStatus('err'); setTimeout(() => { if (my === req) load(); }, 5000);
   }
 }
-function closeWs() { if (stopKl) { stopKl(); stopKl = null; } }
+function closeWs() { if (stopKl) { stopKl(); stopKl = null; } if (stopTr) { stopTr(); stopTr = null; } }
+// ---------- tick-by-tick: every trade moves the last candle and the price ----------
+let stopTr: (() => void) | null = null, lastTrade = { p: 0, t: 0 }, tradePaint = 0;
+function openTrades(my: number) {
+  const { src, sym } = cur(); if (!src.streamTrades) return;
+  const tf = parseTf(state.tf)!; lastTrade = { p: 0, t: 0 };
+  stopTr = src.streamTrades(sym, (p, q, t) => {
+    if (my !== req || !(p > 0)) return;
+    const last = chart.bars[chart.bars.length - 1]; if (!last) return;
+    // which candle the trade belongs to (months follow the calendar; everything else steps by the interval)
+    const start = tf.u === 'M' ? bucketStart(tf, t) : t < last.t ? -1 : last.t + Math.floor((t - last.t) / tf.ms) * tf.ms;
+    if (start < last.t) return;
+    lastTrade = { p, t: Date.now() };
+    if (start === last.t) chart.update({ ...last, h: Math.max(last.h, p), l: Math.min(last.l, p), c: p, v: last.v + q });
+    else chart.update({ t: start, o: p, h: p, l: p, c: p, v: q });
+    const tk = tickers[state.symbol]; if (tk) tk.c = p;
+    if (!tradePaint) tradePaint = requestAnimationFrame(() => { tradePaint = 0; paintPrice(); if (!crossOn) paintLegend(null); });
+  });
+}
 function openWs(my: number) {
   const { src, sym } = cur(); let dropped = false;
-  stopKl = streamBars(src, sym, state.tf, chart.bars.slice(-1), b => { if (my !== req) return; chart.update(b); if (!crossOn) paintLegend(null); },
+  openTrades(my);
+  stopKl = streamBars(src, sym, state.tf, chart.bars.slice(-1), b => {
+    if (my !== req) return;
+    // candle snapshots lag the trade stream a little: keep the newest trade price so the candle doesn't jump back
+    const last = chart.bars[chart.bars.length - 1];
+    if (last && b.t === last.t && Date.now() - lastTrade.t < 3000 && lastTrade.p) b = { ...b, c: lastTrade.p, h: Math.max(b.h, lastTrade.p), l: Math.min(b.l, lastTrade.p) };
+    chart.update(b); if (!crossOn) paintLegend(null);
+  },
     st => { if (my !== req) return; setStatus(st); if (st === 'err') dropped = true; else if (dropped) { dropped = false; load(); } });
 }
 function setStatus(c: string) { $('dot').className = 'dot ' + c; }
@@ -301,7 +326,7 @@ function pick(s: string) { if (s === state.symbol) return; state.symbol = s; sto
 function subTicker() {
   if (stopTick) stopTick();
   const key = state.symbol, { src, sym } = cur();
-  stopTick = src.streamTicker(sym, t => { tickers[key] = { c: t.c, o: t.o, v: t.v }; if (key === state.symbol) paintPrice(); });
+  stopTick = src.streamTicker(sym, t => { tickers[key] = { c: Date.now() - lastTrade.t < 3000 && lastTrade.p ? lastTrade.p : t.c, o: t.o, v: t.v }; if (key === state.symbol) paintPrice(); });
 }
 
 renderTfs(); load(); loadAll(); subTicker(); setInterval(loadAll, 60000);

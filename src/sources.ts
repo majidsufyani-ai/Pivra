@@ -13,6 +13,8 @@ export interface Source {
   /** live candles; returns a function that stops the stream */
   streamKlines(sym: string, tf: string, onBar: (b: Bar) => void, onStatus: (s: 'live' | 'err') => void): () => void;
   streamTicker(sym: string, onTick: (t: Tick) => void): () => void;
+  /** every trade as it happens (price, size, time ms) — moves the last candle tick by tick */
+  streamTrades?(sym: string, onTrade: (p: number, q: number, t: number) => void): () => void;
 }
 
 export const QUOTES = ['USDT', 'USDC', 'FDUSD', 'USD1', 'TUSD', 'DAI', 'USD', 'BTC', 'ETH', 'BNB', 'EUR', 'TRY', 'BRL', 'JPY'];
@@ -74,6 +76,9 @@ const binance: Source = {
   streamTicker(sym, onTick) {
     return liveSocket(BN_WS.map(h => `${h}/ws/${sym.toLowerCase()}@miniTicker`), null, null, d => { if (d && d.s) onTick({ c: +d.c, o: +d.o, v: +d.q }); });
   },
+  streamTrades(sym, onTrade) {
+    return liveSocket(BN_WS.map(h => `${h}/ws/${sym.toLowerCase()}@aggTrade`), null, null, d => { if (d && d.p) onTrade(+d.p, +d.q, +d.T); });
+  },
 };
 
 // ---------------- Bybit (spot) ----------------
@@ -101,6 +106,10 @@ const bybit: Source = {
   streamTicker(sym, onTick) {
     return liveSocket(['wss://stream.bybit.com/v5/public/spot'], JSON.stringify({ op: 'subscribe', args: [`tickers.${sym}`] }), { msg: '{"op":"ping"}', every: 20000 },
       d => { const t = d.data; if (String(d.topic || '').startsWith('tickers.') && t) onTick({ c: +t.lastPrice, o: +t.prevPrice24h, v: +t.turnover24h }); });
+  },
+  streamTrades(sym, onTrade) {
+    return liveSocket(['wss://stream.bybit.com/v5/public/spot'], JSON.stringify({ op: 'subscribe', args: [`publicTrade.${sym}`] }), { msg: '{"op":"ping"}', every: 20000 },
+      d => { if (String(d.topic || '').startsWith('publicTrade.')) for (const x of d.data ?? []) onTrade(+x.p, +x.v, +x.T); });
   },
 };
 
@@ -143,6 +152,10 @@ const okx: Source = {
   streamTicker(sym, onTick) {
     return liveSocket(['wss://ws.okx.com:8443/ws/v5/public'], JSON.stringify({ op: 'subscribe', args: [{ channel: 'tickers', instId: okId(sym) }] }), { msg: 'ping', every: 25000 },
       d => { const t = d.data?.[0]; if (d.arg?.channel === 'tickers' && t) onTick({ c: +t.last, o: +t.open24h, v: +t.volCcy24h }); });
+  },
+  streamTrades(sym, onTrade) {
+    return liveSocket(['wss://ws.okx.com:8443/ws/v5/public'], JSON.stringify({ op: 'subscribe', args: [{ channel: 'trades', instId: okId(sym) }] }), { msg: 'ping', every: 25000 },
+      d => { if (d.arg?.channel === 'trades') for (const x of d.data ?? []) onTrade(+x.px, +x.sz, +x.ts); });
   },
 };
 
@@ -202,6 +215,10 @@ const coinbase: Source = {
     return liveSocket(['wss://ws-feed.exchange.coinbase.com'], JSON.stringify({ type: 'subscribe', product_ids: [cbId(sym)], channels: ['ticker'] }), null,
       d => { if (d.type === 'ticker') onTick({ c: +d.price, o: +d.open_24h, v: +d.volume_24h * +d.price }); });
   },
+  streamTrades(sym, onTrade) {
+    return liveSocket(['wss://ws-feed.exchange.coinbase.com'], JSON.stringify({ type: 'subscribe', product_ids: [cbId(sym)], channels: ['matches'] }), null,
+      d => { if (d.type === 'match' || d.type === 'last_match') onTrade(+d.price, +d.size, Date.parse(d.time)); });
+  },
 };
 
 // ---------------- Bitget (spot) ----------------
@@ -236,6 +253,10 @@ const bitget: Source = {
   streamTicker(sym, onTick) {
     return liveSocket(['wss://ws.bitget.com/v2/ws/public'], JSON.stringify({ op: 'subscribe', args: [{ instType: 'SPOT', channel: 'ticker', instId: sym }] }), { msg: 'ping', every: 25000 },
       d => { const t = d.data?.[0]; if (d.arg?.channel === 'ticker' && t) onTick({ c: +t.lastPr, o: +t.open24h, v: +t.quoteVolume }); });
+  },
+  streamTrades(sym, onTrade) {
+    return liveSocket(['wss://ws.bitget.com/v2/ws/public'], JSON.stringify({ op: 'subscribe', args: [{ instType: 'SPOT', channel: 'trade', instId: sym }] }), { msg: 'ping', every: 25000 },
+      d => { if (d.arg?.channel === 'trade' && d.action === 'update') for (const x of d.data ?? []) onTrade(+x.price, +x.size, +x.ts); });
   },
 };
 
@@ -302,6 +323,10 @@ const gate: Source = {
   streamTicker(sym, onTick) {
     return liveSocket(['wss://api.gateio.ws/ws/v4/'], JSON.stringify({ time: Math.floor(Date.now() / 1000), channel: 'spot.tickers', event: 'subscribe', payload: [gtId(sym)] }), { msg: JSON.stringify({ channel: 'spot.ping' }), every: 20000 },
       d => { const r = d.result; if (d.channel === 'spot.tickers' && d.event === 'update' && r) { const c = +r.last; onTick({ c, o: c / (1 + +r.change_percentage / 100), v: +r.quote_volume }); } });
+  },
+  streamTrades(sym, onTrade) {
+    return liveSocket(['wss://api.gateio.ws/ws/v4/'], JSON.stringify({ time: Math.floor(Date.now() / 1000), channel: 'spot.trades', event: 'subscribe', payload: [gtId(sym)] }), { msg: JSON.stringify({ channel: 'spot.ping' }), every: 20000 },
+      d => { const r = d.result; if (d.channel === 'spot.trades' && d.event === 'update' && r) onTrade(+r.price, +r.amount, +r.create_time_ms || Date.now()); });
   },
 };
 
