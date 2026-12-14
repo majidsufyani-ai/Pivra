@@ -49,9 +49,11 @@ const TFS: [string, string, number][] = [
   ['1h', '1H', 3600e3], ['2h', '2H', 7200e3], ['4h', '4H', 14400e3], ['6h', '6H', 21600e3], ['8h', '8H', 28800e3], ['12h', '12H', 43200e3],
   ['1d', '1D', 86400e3], ['3d', '3D', 259200e3], ['1w', '1W', 604800e3], ['1M', '1M', 2592000e3],
 ];
-let tfFav: string[] = store.get('tffav', ['1m', '5m', '15m', '1h', '4h', '1d', '1w']);
+const TF_DEF = ['1m', '5m', '15m', '1h', '4h', '1d', '1w'];
+let tfFav: string[] = store.get<string[]>('tffav', TF_DEF);
+if (!Array.isArray(tfFav) || !tfFav.length) tfFav = TF_DEF.slice();
 /** date-range buttons: interval to use and how far back to show */
-const RANGES: [string, string, number | 'ytd' | 'all'][] = [['1D', '5m', 86400e3], ['5D', '15m', 5 * 86400e3], ['1M', '1h', 30 * 86400e3], ['3M', '4h', 91 * 86400e3], ['6M', '12h', 182 * 86400e3], ['YTD', '1d', 'ytd'], ['1Y', '1d', 365 * 86400e3], ['5Y', '1w', 5 * 365 * 86400e3], ['All', '1M', 'all']];
+const RANGES: [string, string, number | 'ytd' | 'all'][] = [['1D', '5m', 86400e3], ['5D', '30m', 5 * 86400e3], ['1M', '2h', 30 * 86400e3], ['3M', '1d', 91 * 86400e3], ['6M', '1d', 182 * 86400e3], ['YTD', '1d', 'ytd'], ['1Y', '1d', 365 * 86400e3], ['5Y', '1w', 5 * 365 * 86400e3], ['All', '1M', 'all']];
 let pendingRange: number | 'ytd' | 'all' | null = null;
 
 interface Meta { base: string; quote: string; pp: number }
@@ -160,8 +162,18 @@ function renderTfs() {
 }
 function setTf(v: string) { if (v === state.tf) return; state.tf = v; store.set('tf', v); renderTfs(); load(); }
 $('tfs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tf]'); if (b) setTf(b.dataset.tf!); });
-$('tfgrid').addEventListener('click', e => {
-  const el = e.target as HTMLElement;
+/** reliable taps inside scrolling rows on iPhone: act on pointerup when the finger did not move, ignore the click that follows */
+function onTap(root: HTMLElement, fn: (el: HTMLElement) => void) {
+  let sx = 0, sy = 0, st: EventTarget | null = null, last = 0;
+  root.addEventListener('pointerdown', e => { sx = e.clientX; sy = e.clientY; st = e.target; });
+  root.addEventListener('pointerup', e => {
+    if (!st || Math.hypot(e.clientX - sx, e.clientY - sy) > 10) { st = null; return; }
+    const el = (document.elementFromPoint(e.clientX, e.clientY) || st) as HTMLElement; st = null; last = Date.now(); fn(el);
+  });
+  root.addEventListener('pointercancel', () => { st = null; });
+  root.addEventListener('click', e => { if (Date.now() - last < 600) return; fn(e.target as HTMLElement); });
+}
+onTap($('tfgrid'), el => {
   const st = el.closest<HTMLElement>('[data-fav]');
   if (st) { const v = st.dataset.fav!; tfFav = tfFav.includes(v) ? tfFav.filter(x => x !== v) : [...tfFav, v]; store.set('tffav', tfFav); const y = $('tfgrid').scrollTop; renderTfs(); $('tfgrid').scrollTop = y; return; }
   const r = el.closest<HTMLElement>('[data-rng]');
