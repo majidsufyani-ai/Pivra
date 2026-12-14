@@ -1,22 +1,8 @@
 import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
+import { SOURCES, parseSym, keyOf, splitPair } from './sources';
 
-const HOSTS = ['https://data-api.binance.vision', 'https://api.binance.com', 'https://api1.binance.com', 'https://api3.binance.com'];
-const WS_HOSTS = ['wss://data-stream.binance.vision', 'wss://stream.binance.com:9443'];
-let hostI = 0, wsI = 0, lastErr = '';
-async function api(path: string): Promise<any> {
-  let err: any = null;
-  for (let k = 0; k < HOSTS.length; k++) {
-    const i = (hostI + k) % HOSTS.length;
-    try {
-      const r = await fetch(HOSTS[i] + '/api/v3' + path);
-      if (!r.ok) throw new Error('HTTP ' + r.status + ' from ' + HOSTS[i].replace('https://', ''));
-      const j = await r.json(); hostI = i; return j;
-    } catch (e: any) { err = e; lastErr = (e && e.message) || String(e); }
-  }
-  throw err;
-}
-const wss = () => WS_HOSTS[wsI % WS_HOSTS.length];
+let lastErr = '';
 const $ = (id: string) => document.getElementById(id)!;
 const store = {
   get<T>(k: string, d: T): T { try { const v = localStorage.getItem('pivra_' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
@@ -60,7 +46,9 @@ interface Meta { base: string; quote: string; pp: number }
 const state = { symbol: store.get('symbol', 'BTCUSDT'), tf: store.get('tf', '1h'), axis: store.get<'usd' | 'mcap'>('axis', 'usd') };
 const meta: Record<string, Meta> = {};
 const tickers: Record<string, { c: number; o: number; v: number }> = {};
-let ws: WebSocket | null = null; let tws: WebSocket | null = null; let req = 0; let retry = 0;
+let stopKl: (() => void) | null = null, stopTick: (() => void) | null = null; let req = 0;
+/** base/quote of every listed pair, from the exchanges' ticker lists */
+const pairOf: Record<string, { base: string; quote: string }> = {};
 
 const chart = new Chart($('chart'));
 (window as any).__chart = chart;
@@ -74,17 +62,17 @@ const drawings = mountDrawingUI(chart, store, m => toast(m));
 drawings.setSymbol(state.symbol);
 (window as any).__dw = drawings;
 
-const toBar = (r: any[]): Bar => ({ t: r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] });
 const tfMs = (tf: string) => (TFS.find(t => t[0] === tf) || TFS[5])[2];
 const tfLabel = (tf: string) => (TFS.find(t => t[0] === tf) || TFS[5])[1];
-const dec = (s: string) => { const x = String(+s); return x.includes('.') ? x.split('.')[1].length : 0; };
+const cur = () => parseSym(state.symbol);
+const olderBars = (end: number) => { const { src, sym } = cur(); return src.klines(sym, state.tf, end); };
 
 let loadingHistory = false;
 chart.events.onNeedHistory = async (oldest) => {
   if (loadingHistory) return; loadingHistory = true; const my = req;
   try {
-    const j = await api(`/klines?symbol=${state.symbol}&interval=${state.tf}&limit=1000&endTime=${oldest - 1}`);
-    if (my === req && Array.isArray(j)) chart.prependHistory(j.map(toBar));
+    const j = await olderBars(oldest - 1);
+    if (my === req) chart.prependHistory(j);
   } catch { /* ignore */ } finally { loadingHistory = false; }
 };
 chart.events.onCrosshair = (b) => paintLegend(b);
@@ -93,18 +81,17 @@ chart.events.onViewChange = () => { $('latest').classList.toggle('show', !chart.
 async function load() {
   const my = ++req; closeWs();
   $('load').style.display = 'grid'; $('load').textContent = 'Loading…';
-  const sym = state.symbol;
+  const key = state.symbol, { src, sym } = cur();
+  if (!src.tfs.has(state.tf)) { toast(`${tfLabel(state.tf)} is not available on ${src.name} — showing 1H`); state.tf = '1h'; store.set('tf', '1h'); renderTfs(); }
+  $('lgEx').textContent = '· ' + src.name;
   try {
-    if (!meta[sym]) {
-      const j = await api(`/exchangeInfo?symbol=${sym}`); const s = j.symbols?.[0];
-      const pf = s?.filters?.find((f: any) => f.filterType === 'PRICE_FILTER');
-      meta[sym] = s ? { base: s.baseAsset, quote: s.quoteAsset, pp: pf ? dec(pf.tickSize) : 2 } : { base: sym, quote: '', pp: 2 };
-    }
-    const m = meta[sym];
+    if (!meta[key]) meta[key] = await src.info(sym);
+    const m = meta[key];
     $('symTxt').textContent = m.base + m.quote; $('symLogo').innerHTML = logo(m.base, 'ic sm'); document.title = `${m.base} · Pivra`;
-    const j = await api(`/klines?symbol=${sym}&interval=${state.tf}&limit=1000`); if (my !== req) return;
+    const j = await src.klines(sym, state.tf); if (my !== req) return;
+    if (!j.length) throw new Error('no candles from ' + src.name);
     chart.pricePrecision = m.pp;
-    chart.setData(j.map(toBar), tfMs(state.tf));
+    chart.setData(j, tfMs(state.tf));
     if (pendingRange != null) {
       const bars = chart.bars, last = bars[bars.length - 1].t, r = pendingRange; pendingRange = null;
       const from = r === 'all' ? bars[0].t : r === 'ytd' ? new Date(new Date().getFullYear(), 0, 1).getTime() : last - r;
@@ -112,16 +99,16 @@ async function load() {
     }
     $('load').style.display = 'none';
     openWs(my); paintLegend(null); paintPrice(); applyAxis();
-  } catch {
+  } catch (e: any) {
+    lastErr = (e && e.message) || String(e);
     if (my !== req) return; $('load').innerHTML = 'Could not load data.<br><small style="opacity:.7">' + esc(lastErr || 'network error') + '</small>'; setStatus('err'); setTimeout(() => { if (my === req) load(); }, 5000);
   }
 }
-function closeWs() { if (ws) { ws.onclose = null; ws.close(); ws = null; } }
+function closeWs() { if (stopKl) { stopKl(); stopKl = null; } }
 function openWs(my: number) {
-  ws = new WebSocket(`${wss()}/ws/${state.symbol.toLowerCase()}@kline_${state.tf}`);
-  ws.onopen = () => { retry = 0; setStatus('live'); };
-  ws.onmessage = ev => { if (my !== req) return; const k = JSON.parse(ev.data).k; if (!k) return; chart.update({ t: k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c, v: +k.v }); if (!crossOn) paintLegend(null); };
-  ws.onclose = () => { if (my !== req) return; setStatus('err'); wsI++; const d = Math.min(15000, 1000 * 2 ** retry++); setTimeout(() => { if (my === req) load(); }, d); };
+  const { src, sym } = cur(); let dropped = false;
+  stopKl = src.streamKlines(sym, state.tf, b => { if (my !== req) return; chart.update(b); if (!crossOn) paintLegend(null); },
+    st => { if (my !== req) return; setStatus(st); if (st === 'err') dropped = true; else if (dropped) { dropped = false; load(); } });
 }
 function setStatus(c: string) { $('dot').className = 'dot ' + c; }
 
@@ -151,14 +138,14 @@ function paintPrice() {
 function renderTfs() {
   const fav = TFS.filter(t => tfFav.includes(t[0]));
   $('tfs').innerHTML = fav.map(([v, l]) => `<button class="tf ${v === state.tf ? 'on' : ''}" data-tf="${v}">${l}</button>`).join('');
-  const chip = ([v, l]: [string, string, number]) => `<button class="${v === state.tf ? 'on' : ''}" data-tf="${v}">${l}<i class="tstar${tfFav.includes(v) ? ' fav' : ''}" data-fav="${v}"><svg viewBox="0 0 28 28"><path d="m14 4 3 6.3 6.8.8-5 4.7 1.3 6.8L14 19.3 7.9 22.6l1.3-6.8-5-4.7 6.8-.8z"/></svg></i></button>`;
+  const chip = ([v, l]: [string, string, number]) => `<button class="${v === state.tf ? 'on' : ''}${cur().src.tfs.has(v) ? '' : ' na'}" data-tf="${v}">${l}<i class="tstar${tfFav.includes(v) ? ' fav' : ''}" data-fav="${v}"><svg viewBox="0 0 28 28"><path d="m14 4 3 6.3 6.8.8-5 4.7 1.3 6.8L14 19.3 7.9 22.6l1.3-6.8-5-4.7 6.8-.8z"/></svg></i></button>`;
   const grp: [string, (ms: number) => boolean][] = [['Seconds', ms => ms < 60e3], ['Minutes', ms => ms >= 60e3 && ms < 3600e3], ['Hours', ms => ms >= 3600e3 && ms < 86400e3], ['Days', ms => ms >= 86400e3]];
   $('tfgrid').innerHTML =
     (fav.length ? `<div class="dsec">Favorites</div><div class="tfrow fav">${fav.map(chip).join('')}</div>` : '') +
     grp.map(([name, f]) => `<div class="dsec">${name}</div><div class="tfrow">${TFS.filter(t => f(t[2])).map(chip).join('')}</div>`).join('');
   $('tfTxt').textContent = tfLabel(state.tf);
 }
-function setTf(v: string) { if (v === state.tf) return; state.tf = v; store.set('tf', v); renderTfs(); load(); }
+function setTf(v: string) { if (v === state.tf) return; const src = cur().src; if (!src.tfs.has(v)) { toast(`${tfLabel(v)} is not available on ${src.name}`); return; } state.tf = v; store.set('tf', v); renderTfs(); load(); }
 $('tfs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tf]'); if (b) setTf(b.dataset.tf!); });
 /** reliable taps inside scrolling rows on iPhone: act on pointerup when the finger did not move, ignore the click that follows */
 function onTap(root: HTMLElement, fn: (el: HTMLElement) => void) {
@@ -187,7 +174,7 @@ async function showRangeKeepTf(p: number | 'ytd' | 'all') {
   // never fetch more than the screen can show
   const maxBars = Math.ceil(chart.plotWidth / 0.05) + 10;
   for (let k = 0; k < 30 && chart.bars[0].t > from && chart.bars.length < maxBars; k++) {
-    try { const j = await api(`/klines?symbol=${state.symbol}&interval=${state.tf}&limit=1000&endTime=${chart.bars[0].t - 1}`); if (my !== req || !Array.isArray(j) || !j.length) break; chart.prependHistory(j.map(toBar)); } catch { break; }
+    try { const j = await olderBars(chart.bars[0].t - 1); if (my !== req || !j.length) break; chart.prependHistory(j); } catch { break; }
   }
   if (my !== req) return;
   const f = Math.max(from, chart.bars[0].t);
@@ -200,7 +187,7 @@ $('gotoDate').addEventListener('change', async e => {
   const t = new Date(v + 'T00:00:00').getTime(); closeSheets();
   const my = req;
   for (let k = 0; k < 40 && chart.bars.length && chart.bars[0].t > t; k++) {
-    try { const j = await api(`/klines?symbol=${state.symbol}&interval=${state.tf}&limit=1000&endTime=${chart.bars[0].t - 1}`); if (my !== req || !Array.isArray(j) || !j.length) break; chart.prependHistory(j.map(toBar)); } catch { break; }
+    try { const j = await olderBars(chart.bars[0].t - 1); if (my !== req || !j.length) break; chart.prependHistory(j); } catch { break; }
   }
   if (my === req) { if (chart.bars.length && chart.bars[0].t > t) toast('No data that far back for this coin'); chart.scrollToTime(t); }
 });
@@ -210,24 +197,28 @@ $('latest').addEventListener('click', () => chart.scrollToLatest());
 
 // search
 let all: string[] = [];
-const QS = ['USDT', 'USDC', 'FDUSD', 'BTC', 'ETH', 'BNB', 'TRY', 'EUR'];
-const nameOf = (s: string) => meta[s]?.base ?? (QS.find(q => s.endsWith(q)) ? s.slice(0, -QS.find(q => s.endsWith(q))!.length) : s);
-const quoteOf = (s: string) => meta[s]?.quote ?? (QS.find(q => s.endsWith(q)) || '');
+const nameOf = (k: string) => meta[k]?.base ?? pairOf[k]?.base ?? splitPair(parseSym(k).sym).base;
+const quoteOf = (k: string) => meta[k]?.quote ?? pairOf[k]?.quote ?? splitPair(parseSym(k).sym).quote;
+const exOf = (k: string) => parseSym(k).src;
 const fmtW = (v: number) => { const pp = v >= 1000 ? 2 : v >= 1 ? 3 : v >= 0.01 ? 5 : 8; return v.toLocaleString('en-US', { maximumFractionDigits: pp, minimumFractionDigits: Math.min(pp, 2) }); };
 async function loadAll() {
-  try {
-    const j = await api(`/ticker/24hr?type=MINI`);
-    for (const t of j) tickers[t.symbol] = { c: +t.lastPrice, o: +t.openPrice, v: +t.quoteVolume };
-    all = j.filter((t: any) => +t.quoteVolume > 0).sort((a: any, b: any) => tickers[b.symbol].v - tickers[a.symbol].v).map((t: any) => t.symbol);
-    paintPrice(); if ($('srch').classList.contains('open')) renderRes();
-  } catch { /* ignore */ }
+  const res = await Promise.allSettled(SOURCES.map(async src => {
+    const list = await src.tickers();
+    for (const [sym, t] of Object.entries(list)) {
+      const k = keyOf(src, sym); tickers[k] = { c: t.c, o: t.o, v: t.v };
+      if (t.base) pairOf[k] = { base: t.base, quote: t.quote ?? '' };
+    }
+    return Object.keys(list).map(sym => keyOf(src, sym));
+  }));
+  const keys = res.flatMap(r => r.status === 'fulfilled' ? r.value : []);
+  if (keys.length) { all = keys.sort((a, b) => vol(b) - vol(a)); paintPrice(); if ($('srch').classList.contains('open')) renderRes(); }
 }
 const POPULAR = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'TRX', 'AVAX', 'LINK', 'TON', 'SUI', 'DOT', 'LTC', 'SHIB', 'PEPE', 'NEAR', 'APT', 'ARB', 'OP'];
 const STABLE = new Set(['USDC', 'FDUSD', 'TUSD', 'USDP', 'DAI', 'EUR', 'AEUR', 'EURI', 'USD1', 'BFUSD', 'XUSD', 'USDE', 'PAXG']);
 const vol = (s: string) => tickers[s]?.v ?? 0;
 function rowHtml(s: string) {
   const t = tickers[s]; const p = t && t.o ? (t.c - t.o) / t.o * 100 : 0;
-  return `<button class="row" data-s="${esc(s)}"><span class="n">${logo(nameOf(s))}${esc(nameOf(s))}<span class="q">/${esc(quoteOf(s))}</span></span><span class="p">${t ? fmtW(t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span></button>`;
+  return `<button class="row" data-s="${esc(s)}"><span class="n">${logo(nameOf(s))}${esc(nameOf(s))}<span class="q">/${esc(quoteOf(s))}</span><span class="ex ex-${exOf(s).id}">${exOf(s).name}</span></span><span class="p">${t ? fmtW(t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span></button>`;
 }
 function renderRes() {
   const q = ($('q') as HTMLInputElement).value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -236,18 +227,19 @@ function renderRes() {
     // like TradingView: the best-known coins first, then the most traded USDT pairs
     const pop = POPULAR.map(b => b + 'USDT').filter(s => !all.length || all.includes(s));
     const popSet = new Set(pop);
-    const top = all.filter(s => quoteOf(s) === 'USDT' && !popSet.has(s) && !STABLE.has(nameOf(s))).slice(0, 40);
+    const top = all.filter(s => exOf(s).id === 'binance' && quoteOf(s) === 'USDT' && !popSet.has(s) && !STABLE.has(nameOf(s))).slice(0, 40);
     $('res').innerHTML = head('Popular') + pop.map(rowHtml).join('') + (top.length ? head('Most traded today') + top.map(rowHtml).join('') : '');
     return;
   }
   const score = (s: string) => {
     const base = nameOf(s), quote = quoteOf(s);
-    let sc = base === q ? 0 : s === q ? 0 : base.startsWith(q) ? 2 : 4;
+    let sc = base === q || base + quote === q ? 0 : base.startsWith(q) ? 2 : 4;
     if (quote !== 'USDT') sc += 1;
     return sc;
   };
-  const list = all.filter(s => s.startsWith(q) || nameOf(s).startsWith(q))
-    .sort((a, b) => score(a) - score(b) || vol(b) - vol(a)).slice(0, 60);
+  const exRank = (k: string) => SOURCES.indexOf(exOf(k));
+  const list = all.filter(s => parseSym(s).sym.startsWith(q) || nameOf(s).startsWith(q))
+    .sort((a, b) => score(a) - score(b) || (nameOf(a) + quoteOf(a)).localeCompare(nameOf(b) + quoteOf(b)) || exRank(a) - exRank(b)).slice(0, 80);
   $('res').innerHTML = list.length ? list.map(rowHtml).join('') : `<div class="empty">${all.length ? 'No results' : 'Loading markets…'}</div>`;
 }
 function openSheet(id: string) { closeSheets(); $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; renderRes(); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
@@ -259,12 +251,11 @@ $('q').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Ente
 $('res').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (r) { pick(r.dataset.s!); closeSheets(); } });
 $('veil').addEventListener('click', closeSheets);
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); else if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); openSheet('srch'); } });
-function pick(s: string) { if (s === state.symbol) return; state.symbol = s; store.set('symbol', s); drawings.setSymbol(s); load(); subTicker(); paintDominance(); }
+function pick(s: string) { if (s === state.symbol) return; state.symbol = s; store.set('symbol', s); drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
 function subTicker() {
-  if (tws) { tws.onclose = null; tws.close(); }
-  tws = new WebSocket(`${wss()}/ws/${state.symbol.toLowerCase()}@miniTicker`);
-  tws.onmessage = ev => { const d = JSON.parse(ev.data); if (d && d.s) { tickers[d.s] = { c: +d.c, o: +d.o, v: +d.q }; if (d.s === state.symbol) paintPrice(); } };
-  tws.onclose = () => setTimeout(subTicker, 3000);
+  if (stopTick) stopTick();
+  const key = state.symbol, { src, sym } = cur();
+  stopTick = src.streamTicker(sym, t => { tickers[key] = { c: t.c, o: t.o, v: t.v }; if (key === state.symbol) paintPrice(); });
 }
 
 renderTfs(); load(); loadAll(); subTicker(); setInterval(loadAll, 60000);
