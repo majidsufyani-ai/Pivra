@@ -475,7 +475,7 @@ export class Chart {
   private loupeTimer = 0;
   private loupeAnchor = { x: 0, y: 0 };
   private loupeCanvas: HTMLCanvasElement | null = null;
-  private static LOUPE_R = 62; private static LOUPE_ZOOM = 2.6;
+  private static LOUPE_R = 42; private static LOUPE_ZOOM = 2.4;
   /** called on every finger move while aiming: show the loupe once the finger rests ~0.3s */
   private loupeTrack(p: { x: number; y: number }, touch: boolean) {
     if (!touch) return;
@@ -512,8 +512,15 @@ export class Chart {
     ctx.beginPath(); ctx.moveTo(c.x - R, c.y); ctx.lineTo(c.x - 6, c.y); ctx.moveTo(c.x + 6, c.y); ctx.lineTo(c.x + R, c.y);
     ctx.moveTo(c.x, c.y - R); ctx.lineTo(c.x, c.y - 6); ctx.moveTo(c.x, c.y + 6); ctx.lineTo(c.x, c.y + R); ctx.stroke();
     ctx.beginPath(); ctx.arc(c.x, c.y, 2, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+    // glass: a soft sheen on the upper half and a faint rim, no hard ring
+    const sheen = ctx.createLinearGradient(c.x, c.y - R, c.x, c.y + R);
+    sheen.addColorStop(0, 'rgba(255,255,255,.22)'); sheen.addColorStop(0.45, 'rgba(255,255,255,.04)'); sheen.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = sheen; ctx.fillRect(c.x - R, c.y - R, 2 * R, 2 * R);
+    const rim = ctx.createRadialGradient(c.x, c.y, R * 0.78, c.x, c.y, R);
+    rim.addColorStop(0, 'rgba(0,0,0,0)'); rim.addColorStop(1, 'rgba(0,0,0,.28)');
+    ctx.fillStyle = rim; ctx.fillRect(c.x - R, c.y - R, 2 * R, 2 * R);
     ctx.restore();
-    ctx.beginPath(); ctx.arc(c.x, c.y, R, 0, Math.PI * 2); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.stroke();
+    ctx.beginPath(); ctx.arc(c.x, c.y, R - 0.5, 0, Math.PI * 2); ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,.28)'; ctx.stroke();
   }
 
   private indexTime(i: number): number | null {
