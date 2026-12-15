@@ -396,15 +396,15 @@ function gtPools(j: any): DexPool[] {
     return p;
   }).filter((p: DexPool) => p.net && p.addr);
 }
-// GeckoTerminal's free API allows ~30 calls a minute per user. Every call goes through here:
-// at most 24 a minute (the rest wait their turn), identical calls in flight are shared,
+// GeckoTerminal's keyless API now allows only ~10 calls a minute per user (IP). Every call goes through here:
+// at most 9 a minute (the rest wait their turn), identical calls in flight are shared,
 // and a refused call (429 — which the browser reports as "Failed to fetch") is retried after a pause.
 const gtTimes: number[] = [], gtLive = new Map<string, Promise<any>>();
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 async function gtSlot() {
   for (;;) {
     const now = Date.now(); while (gtTimes.length && now - gtTimes[0] > 60000) gtTimes.shift();
-    if (gtTimes.length < 24) { gtTimes.push(now); return; }
+    if (gtTimes.length < 9) { gtTimes.push(now); return; }
     await sleep(60000 - (now - gtTimes[0]) + 50);
   }
 }
@@ -436,18 +436,19 @@ export async function dexTrending(): Promise<DexPool[]> { return gtPools(await g
 export type DiscKind = 'trending' | 'new' | 'gainers' | 'losers' | 'volume';
 const discCache = new Map<string, { t: number; v: DexPool[] }>();
 async function gtList(path: string): Promise<DexPool[]> {
-  const hit = discCache.get(path); if (hit && Date.now() - hit.t < 60000) return hit.v;
+  const hit = discCache.get(path); if (hit && Date.now() - hit.t < 120000) return hit.v;
   const v = gtPools(await gtGet(`${GKT}${path}${path.includes('?') ? '&' : '?'}${GT_INC}`)); discCache.set(path, { t: Date.now(), v }); return v;
 }
 const uniq = (a: DexPool[]) => { const s = new Set<string>(); return a.filter(p => !s.has(p.key) && (s.add(p.key), true)); };
 export async function dexDiscover(kind: DiscKind, net: string, win: Win): Promise<DexPool[]> {
   const base = net === 'all' ? '/networks' : `/networks/${net}`, dur = win === 'm5' ? '5m' : win === 'h1' ? '1h' : win === 'h6' ? '6h' : '24h';
   if (kind === 'new') return gtList(`${base}/new_pools?page=1`);
-  if (kind === 'trending') { const [a, b] = await Promise.all([gtList(`${base}/trending_pools?duration=${dur}&page=1`), gtList(`${base}/trending_pools?duration=${dur}&page=2`).catch(() => [])]); return uniq([...a, ...b]); }
+  if (kind === 'trending') return gtList(`${base}/trending_pools?duration=${dur}&page=1`);
   // the rest are built from the busiest pools we can see, keeping only pools with real liquidity (filters out most scams)
+  // one call: the trending list (shared with the Trending tab through the cache), plus the top-volume list for a single chain
   const pools = net === 'all'
-    ? uniq((await Promise.all([1, 2, 3].map(pg => gtList(`/networks/trending_pools?duration=${dur}&page=${pg}`).catch(() => [])))).flat())
-    : uniq((await Promise.all([gtList(`${base}/pools?sort=h24_volume_usd_desc&page=1`), gtList(`${base}/trending_pools?duration=${dur}&page=1`).catch(() => [])])).flat());
+    ? await gtList(`/networks/trending_pools?duration=${dur}&page=1`)
+    : uniq((await Promise.all([gtList(`${base}/trending_pools?duration=${dur}&page=1`), kind === 'volume' ? gtList(`${base}/pools?sort=h24_volume_usd_desc&page=1`).catch(() => []) : Promise.resolve([])])).flat());
   const ok = pools.filter(p => p.liq >= 10000), c = (p: DexPool) => p.st?.chg[win] ?? p.chg, v = (p: DexPool) => p.st?.vol[win] ?? p.vol;
   if (kind === 'gainers') return ok.filter(p => c(p) > 0).sort((a, z) => c(z) - c(a));
   if (kind === 'losers') return ok.filter(p => c(p) < 0).sort((a, z) => c(a) - c(z));
@@ -469,8 +470,8 @@ export const dex: Source = {
   klines: (sym, tf, end) => gkBars(sym, tf, end),
   async tickers() { return {}; },
   // no public live stream for pools: poll gently (the free API allows ~30 calls a minute)
-  streamKlines: (sym, tf, onBar, onStatus) => pollKlines(() => gkBars(sym, tf, undefined, 3), onBar, onStatus, 15000),
-  streamTicker: (sym, onTick) => pollTicker(async () => dexTicker(await gtPool(sym, 25000)), onTick, 30000),
+  streamKlines: (sym, tf, onBar, onStatus) => pollKlines(() => gkBars(sym, tf, undefined, 3), onBar, onStatus, 30000),
+  streamTicker: (sym, onTick) => pollTicker(async () => dexTicker(await gtPool(sym, 90000)), onTick, 90000),
 };
 
 export const SOURCES: Source[] = [binance, bybit, okx, coinbase, bitget, kucoin, gate, mexc];

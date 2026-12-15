@@ -159,7 +159,7 @@ async function load() {
     lastErr = (e && e.message) || String(e);
     if (my !== req) return;
     const why = /HTTP 429/.test(lastErr) ? 'The on-chain data service is busy — retrying in a few seconds' : /HTTP 404/.test(lastErr) && isDex(key) ? 'This pool is not indexed yet — it usually appears within a few minutes' : lastErr || 'network error';
-    $('load').innerHTML = 'Could not load data.<br><small style="opacity:.7">' + esc(why) + '</small>'; setStatus('err'); setTimeout(() => { if (my === req) load(); }, 5000);
+    $('load').innerHTML = 'Could not load data.<br><small style="opacity:.7">' + esc(why) + '</small>'; setStatus('err'); setTimeout(() => { if (my === req) load(); }, isDex(key) ? 20000 : 5000);
   }
 }
 function closeWs() { if (stopKl) { stopKl(); stopKl = null; } if (stopTr) { stopTr(); stopTr = null; } }
@@ -594,11 +594,11 @@ function wlLive(on: boolean) {
   clearInterval(wlTimer); wlTimer = 0; if (!on) return;
   const tick = async () => {
     const dexKeys = wlCur().items.filter(isDex); if (!dexKeys.length) return;
-    const batch = Array.from({ length: Math.min(3, dexKeys.length) }, (_, i) => dexKeys[(wlTurn + i) % dexKeys.length]); wlTurn += batch.length;
+    const batch = [dexKeys[wlTurn % dexKeys.length]]; wlTurn++;
     await Promise.allSettled(batch.map(async k => { const p = await gtPool(parseSym(k).sym); tickers[k] = dexTicker(p); }));
     queueRows();
   };
-  tick(); wlTimer = window.setInterval(tick, 10000);
+  tick(); wlTimer = window.setInterval(tick, 20000);
 }
 let wlFormMode: 'new' | 'ren' = 'new';
 function wlForm(mode: 'new' | 'ren') {
@@ -643,7 +643,7 @@ async function renderDisc(quiet = false) {
     if (quiet) box.scrollTop = y;
   } catch { if (my === discReq && !quiet) box.innerHTML = '<div class="empty">Could not reach the DEX data service — try again</div>'; }
 }
-function openDisc() { openSheet('discS'); renderDisc(); clearInterval(discTimer); discTimer = window.setInterval(() => renderDisc(true), 60000); }
+function openDisc() { openSheet('discS'); renderDisc(); clearInterval(discTimer); discTimer = window.setInterval(() => renderDisc(true), 120000); }
 $('discBtn').addEventListener('click', e => { e.stopPropagation(); openDisc(); });
 $('discClose').addEventListener('click', () => closeSheets());
 $('discTabs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-k]'); if (b && b.dataset.k !== disc.k) { disc.k = b.dataset.k as DiscKind; $('discRes').scrollTop = 0; renderDisc(); } });
