@@ -21,7 +21,7 @@ const MAX_SPACING = 60;
 const LONG_PRESS_MS = 380;
 const TAP_SLOP = 8;
 
-type DragMode = 'none' | 'pan' | 'priceAxis' | 'paneAxis' | 'timeAxis' | 'cross' | 'pinch' | 'overlay';
+type DragMode = 'none' | 'pan' | 'priceAxis' | 'paneAxis' | 'sep' | 'timeAxis' | 'cross' | 'pinch' | 'overlay';
 
 /** A layer drawn above the candles that can take pointer input first (drawing tools). */
 /** an indicator window under the price chart (RSI, MACD…), sharing the time axis */
@@ -105,7 +105,14 @@ export class Chart {
   setPanes(p: Pane[]) { this.panes = p; this.invalidate(); }
   /** height of each indicator window */
   private get paneEach() { const n = this.panes.length; if (!n) return 0; const avail = this.h - TIME_AXIS_H; return Math.floor(Math.min(Math.max(70, avail * 0.2), avail * 0.55 / n)); }
-  private get paneTotal() { return this.paneEach * this.panes.length; }
+  /** heights the user set by dragging a separator line (by pane id) */
+  private paneHs = new Map<string, number>();
+  private paneH(k: number) { const pn = this.panes[k]; return pn ? Math.round(this.paneHs.get(pn.id) ?? this.paneEach) : 0; }
+  private paneTop(k: number) { let t = this.plotHRaw; for (let i = 0; i < k; i++) t += this.paneH(i); return t; }
+  private get paneTotal() {
+    let t = 0; for (let i = 0; i < this.panes.length; i++) t += this.paneH(i);
+    return t;
+  }
   /** top of the time axis */
   private get axisY() { return this.plotH + this.paneTotal; }
   /** crosshair colour while a drawing tool is active (null = theme) */
@@ -229,7 +236,8 @@ export class Chart {
 
   // ---------- geometry ----------
   private get plotW() { return this.w - PRICE_AXIS_W; }
-  private get plotH() { return this.h - TIME_AXIS_H - this.padBottom - this.paneTotal; }
+  private get plotH() { return this.plotHRaw; }
+  private get plotHRaw() { return this.h - TIME_AXIS_H - this.padBottom - this.paneTotal; }
   /** space under the time axis covered by a translucent toolbar (the chart shows through it) */
   padBottom = 0;
   setPadBottom(px: number) { px = Math.max(0, Math.round(px)); if (px !== this.padBottom) { this.padBottom = px; this.invalidate(); } }
@@ -402,13 +410,21 @@ export class Chart {
   /** which indicator window a y position is in (-1 = price chart / time axis) */
   private paneAt(y: number) {
     const ph = this.plotH; if (!this.panes.length || y <= ph || y > this.axisY) return -1;
-    return Math.min(this.panes.length - 1, Math.floor((y - ph) / this.paneEach));
+    for (let k = 0; k < this.panes.length; k++) if (y <= this.paneTop(k) + this.paneH(k)) return k;
+    return this.panes.length - 1;
   }
+  /** separator line near y (index of the window under it), -1 if none */
+  private sepAt(y: number, touch: boolean) {
+    const tol = touch ? 12 : 4;
+    for (let k = 0; k < this.panes.length; k++) if (Math.abs(y - this.paneTop(k)) <= tol) return k;
+    return -1;
+  }
+  private sepK = -1; private sepStart: number[] = [];
   resetPaneScale(k: number) { const pn = this.panes[k]; if (pn && this.paneManual.delete(pn.id)) this.invalidate(); }
   private drawPanes(ctx: CanvasRenderingContext2D, from: number, to: number, tticks: { i: number }[], ci: number) {
-    const th = this.theme, pw = this.plotW, H = this.paneEach; this.paneRanges = [];
+    const th = this.theme, pw = this.plotW; this.paneRanges = [];
     this.panes.forEach((pane, k) => {
-      const top = this.plotH + k * H, ih = H - 8;
+      const H = this.paneH(k), top = this.paneTop(k), ih = H - 8;
       let r = this.paneManual.get(pane.id);
       if (!r) {
         r = pane.range(from, to) ?? { min: 0, max: 1 };
@@ -552,9 +568,9 @@ export class Chart {
         ctx.fillStyle = cc ?? th.crossLabel; roundRect(ctx, pw + 1, y - 10, PRICE_AXIS_W - 2, 20, 3); ctx.fill();
         ctx.fillStyle = cc ? '#fff' : th.crossLabelText; ctx.textAlign = 'left'; ctx.fillText(this.fmtPrice(this.yToPrice(y, r)), pw + 6, y);
       } else if (y > ph && y <= ay && this.panes.length) {
-        const k = Math.min(this.panes.length - 1, Math.floor((y - ph) / this.paneEach)), pr = this.paneRanges[k];
+        const k = this.paneAt(y), pr = this.paneRanges[k];
         if (pr) {
-          const top = ph + k * this.paneEach, v = pr.min + (1 - (y - top - 6) / (this.paneEach - 8)) * (pr.max - pr.min);
+          const top = this.paneTop(k), v = pr.min + (1 - (y - top - 6) / (this.paneH(k) - 8)) * (pr.max - pr.min);
           ctx.fillStyle = cc ?? th.crossLabel; roundRect(ctx, pw + 1, y - 10, PRICE_AXIS_W - 2, 20, 3); ctx.fill();
           ctx.fillStyle = cc ? '#fff' : th.crossLabelText; ctx.textAlign = 'left'; ctx.fillText((this.panes[k].fmt ?? fmtInd)(v), pw + 6, y);
         }
@@ -674,6 +690,8 @@ export class Chart {
     Object.assign(this.start, { x: p.x, y: p.y, offset: this.rightOffset, spacing: this.spacing });
     this.samples = [{ x: p.x, t: performance.now() }];
 
+    const sk = this.sepAt(p.y, e.pointerType !== 'mouse');
+    if (sk >= 0) { this.mode = 'sep'; this.sepK = sk; this.sepStart = this.panes.map((_, i) => this.paneH(i)); this.cross = null; this.crossSticky = false; this.emitCross(); return; }
     const pk = this.paneAt(p.y); this.dragPane = pk;
     if (pk >= 0 && this.paneRanges[pk]) this.dragPaneR = { ...this.paneRanges[pk] };
     if (z === 'price' && pk >= 0) { this.mode = 'paneAxis'; return; }
@@ -700,6 +718,7 @@ export class Chart {
     const info = this.pointers.get(e.pointerId);
     if (!info) {
       // hover (mouse)
+      if (e.pointerType === 'mouse') this.el.style.cursor = this.sepAt(p.y, false) >= 0 ? 'ns-resize' : '';
       if (e.pointerType === 'mouse') { const inPlot = this.zone(p.x, p.y) === 'plot'; this.cross = inPlot ? p : null; this.overlay?.hover?.(inPlot ? p : null); this.emitCross(); this.dirtyTop = true; this.schedule(); }
       return;
     }
@@ -721,7 +740,7 @@ export class Chart {
         this.rightOffset = this.start.offset - dx / this.spacing;
         this.clampOffset();
         const pn = this.panes[this.dragPane];
-        if (pn) { if (this.paneManual.has(pn.id)) { const r0 = this.dragPaneR, dv = dy / (this.paneEach - 8) * (r0.max - r0.min); this.paneManual.set(pn.id, { min: r0.min + dv, max: r0.max + dv }); } }
+        if (pn) { if (this.paneManual.has(pn.id)) { const r0 = this.dragPaneR, dv = dy / (this.paneH(this.dragPane) - 8) * (r0.max - r0.min); this.paneManual.set(pn.id, { min: r0.min + dv, max: r0.max + dv }); } }
         else if (!this.priceAuto) { const span = this.start.pMax - this.start.pMin; const dp = dy / this.plotH * span; this.pMin = this.start.pMin + dp; this.pMax = this.start.pMax + dp; }
         this.samples.push({ x: p.x, t: performance.now() }); if (this.samples.length > 6) this.samples.shift();
         if (e.pointerType === 'mouse') this.cross = p;
@@ -732,6 +751,21 @@ export class Chart {
         const f = Math.exp(dy / 180);
         const mid = (this.start.pMin + this.start.pMax) / 2, half = (this.start.pMax - this.start.pMin) / 2 * f;
         this.priceAuto = false; this.pMin = mid - half; this.pMax = mid + half;
+        this.invalidate();
+        break;
+      }
+      case 'sep': {
+        const k = this.sepK, st = this.sepStart, MIN = 30, avail = this.h - TIME_AXIS_H - this.padBottom;
+        if (k === 0) {
+          // line between the price chart and the first window: the window grows when dragged up
+          const others = st.reduce((a, b) => a + b, 0) - st[0];
+          const nh = clamp(st[0] - dy, MIN, Math.max(MIN, avail - 80 - others));
+          this.paneHs.set(this.panes[0].id, nh);
+        } else {
+          // line between two windows: one grows, the other shrinks
+          const sum = st[k - 1] + st[k], a = clamp(st[k - 1] + dy, MIN, sum - MIN);
+          this.paneHs.set(this.panes[k - 1].id, a); this.paneHs.set(this.panes[k].id, sum - a);
+        }
         this.invalidate();
         break;
       }
