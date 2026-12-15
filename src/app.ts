@@ -52,6 +52,9 @@ let pendingRange: number | 'ytd' | 'all' | null = null;
 interface Meta { base: string; quote: string; pp: number }
 const state = { symbol: store.get('symbol', 'BTCUSDT'), tf: store.get('tf', '1h'), axis: store.get<'usd' | 'mcap'>('axis', 'usd') };
 const meta: Record<string, Meta> = {};
+/** each chart remembers its own timeframe: BTC on 1D stays 1D after visiting another coin */
+const tfBy: Record<string, string> = store.get('tfby', {});
+const saveTf = () => { tfBy[state.symbol] = state.tf; store.set('tfby', tfBy); };
 const tickers: Record<string, { c: number; o: number; v: number }> = {};
 let stopKl: (() => void) | null = null, stopTick: (() => void) | null = null; let req = 0;
 /** base/quote of every listed pair, from the exchanges' ticker lists */
@@ -114,7 +117,7 @@ async function load() {
   const my = ++req; closeWs();
   $('load').style.display = 'grid'; $('load').textContent = 'Loading…';
   const key = state.symbol, { src, sym } = cur();
-  if (!canTf(src, state.tf)) { toast(`${tfLabel(state.tf)} is not available on ${src.name} — showing 1H`); state.tf = '1h'; store.set('tf', '1h'); renderTfs(); }
+  if (!canTf(src, state.tf)) { toast(`${tfLabel(state.tf)} is not available on ${src.name} — showing 1H`); state.tf = '1h'; store.set('tf', '1h'); saveTf(); renderTfs(); }
   const dp = DEX_POOLS[key]; $('lgEx').textContent = isDex(key) ? `· ${dp?.dex || 'DEX'} · ${chainName(parseSym(key).sym.split(':')[0])}` : '· ' + src.name;
   try {
     if (!meta[key]) meta[key] = await src.info(sym);
@@ -217,7 +220,7 @@ function renderTfs() {
     `<div class="addiv"><input id="ivN" type="number" inputmode="numeric" min="1" max="999" value="2"><select id="ivU"><option value="s">seconds</option><option value="m" selected>minutes</option><option value="h">hours</option><option value="d">days</option><option value="w">weeks</option><option value="M">months</option></select><button id="ivAdd">+ Add interval</button></div>`;
   $('tfTxt').textContent = tfLabel(state.tf);
 }
-function setTf(v: string) { if (v === state.tf) return; const src = cur().src; if (!canTf(src, v)) { toast(`${tfLabel(v)} is not available on ${src.name}`); return; } state.tf = v; store.set('tf', v); renderTfs(); load(); }
+function setTf(v: string) { if (v === state.tf) return; const src = cur().src; if (!canTf(src, v)) { toast(`${tfLabel(v)} is not available on ${src.name}`); return; } state.tf = v; store.set('tf', v); saveTf(); renderTfs(); load(); }
 $('tfs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tf]'); if (b) setTf(b.dataset.tf!); });
 /** reliable taps inside scrolling rows on iPhone: act on pointerup when the finger did not move, ignore the click that follows */
 function onTap(root: HTMLElement, fn: (el: HTMLElement) => void) {
@@ -405,7 +408,7 @@ $('q').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Ente
 $('res').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (r) { pick(r.dataset.s!); closeSheets(); } });
 $('veil').addEventListener('click', () => { if (document.querySelector('#dText.open,#dPick.open')) return; closeSheets(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); else if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); openSheet('srch'); } });
-function pick(s: string) { if (s === state.symbol) return; state.symbol = s; store.set('symbol', s); drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
+function pick(s: string) { if (s === state.symbol) return; saveTf(); state.symbol = s; store.set('symbol', s); if (tfBy[s] && parseTf(tfBy[s])) { state.tf = tfBy[s]; store.set('tf', state.tf); } drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
 function subTicker() {
   if (stopTick) stopTick();
   const key = state.symbol, { src, sym } = cur();
