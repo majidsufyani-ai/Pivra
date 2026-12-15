@@ -1,5 +1,6 @@
 import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
+import { MarketEye, type EyeOpts, type Peer } from './eye';
 import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, type DexPool } from './sources';
 
 let lastErr = '';
@@ -297,7 +298,7 @@ async function loadAll() {
     return Object.keys(list).map(sym => keyOf(src, sym));
   }));
   const keys = res.flatMap(r => r.status === 'fulfilled' ? r.value : []);
-  if (keys.length) { all = keys.sort((a, b) => vol(b) - vol(a)); paintPrice(); if ($('srch').classList.contains('open')) { if ($('res').querySelector('[data-s]')) queueRows(); else renderRes(); } }
+  if (keys.length) { const first = !all.length; all = keys.sort((a, b) => vol(b) - vol(a)); if (first) setTimeout(eyePeers, 0); paintPrice(); if ($('srch').classList.contains('open')) { if ($('res').querySelector('[data-s]')) queueRows(); else renderRes(); } }
 }
 const POPULAR = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'TRX', 'AVAX', 'LINK', 'TON', 'SUI', 'DOT', 'LTC', 'SHIB', 'PEPE', 'NEAR', 'APT', 'ARB', 'OP'];
 const STABLE = new Set(['USDC', 'FDUSD', 'TUSD', 'USDP', 'DAI', 'EUR', 'AEUR', 'EURI', 'USD1', 'BFUSD', 'XUSD', 'USDE', 'PAXG']);
@@ -363,7 +364,7 @@ function renderRes() {
   $('res').innerHTML = list.length ? list.map(rowHtml).join('') : `<div class="empty">${all.length ? 'No results' : 'Loading markets…'}</div>`;
 }
 function openSheet(id: string) { const adding = wlAdding; closeSheets(); wlAdding = adding && id === 'srch'; $('srchTitle').textContent = wlAdding ? 'Add to ' + wlCur().name : 'Symbol search'; $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; dexQ = '\u0000'; setMkt(mkt); liveList(true); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
-function closeSheets() { for (const id of ['srch', 'tfS', 'setS', 'wlS', 'veil']) $(id).classList.remove('open'); liveList(false); wlLive(false); }
+function closeSheets() { for (const id of ['srch', 'tfS', 'setS', 'wlS', 'eyeS', 'veil']) $(id).classList.remove('open'); liveList(false); wlLive(false); }
 
 // ---------- live prices in the search list ----------
 // Binance: one stream with every pair's price each second; other exchanges: refreshed every few seconds while listed
@@ -408,7 +409,7 @@ $('q').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Ente
 $('res').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (!r) return; if (wlAdding) { wlAdd(r.dataset.s!); wlAdding = false; openWl(); return; } pick(r.dataset.s!); closeSheets(); });
 $('veil').addEventListener('click', () => { if (document.querySelector('#dText.open,#dPick.open')) return; closeSheets(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); else if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); openSheet('srch'); } });
-function pick(s: string) { if (s === state.symbol) return; saveTf(); setTimeout(wlStar, 0); state.symbol = s; store.set('symbol', s); if (tfBy[s] && parseTf(tfBy[s])) { state.tf = tfBy[s]; store.set('tf', state.tf); } drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
+function pick(s: string) { if (s === state.symbol) return; saveTf(); setTimeout(wlStar, 0); setTimeout(eyePeers, 0); state.symbol = s; store.set('symbol', s); if (tfBy[s] && parseTf(tfBy[s])) { state.tf = tfBy[s]; store.set('tf', state.tf); } drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
 function subTicker() {
   if (stopTick) stopTick();
   const key = state.symbol, { src, sym } = cur();
@@ -680,3 +681,51 @@ function wlDelete(k: string) {
   };
   res.addEventListener('pointerup', end); res.addEventListener('pointercancel', end);
 }
+
+
+// ================= Market Eye =================
+const eyeOpts = store.get<EyeOpts>('eye', { on: false, liq: true, whales: true, lead: true, op: 60 });
+const eye = new MarketEye(chart, { ...eyeOpts });
+(window as any).__eye = eye;
+const USDISH = ['USDT', 'USDC', 'USD', 'FDUSD'];
+eye.onLeader = t => { $('lgLead').textContent = t; };
+/** the same coin on every exchange (USD-like quotes), the open market first */
+function peersFor(key: string): Peer[] {
+  if (isDex(key)) return [];
+  const base = nameOf(key), q = quoteOf(key); if (!USDISH.includes(q)) return [parseSym(key)];
+  const out: Peer[] = [parseSym(key)];
+  for (const src of SOURCES) {
+    if (src === out[0].src) continue;
+    for (const qq of [q, ...USDISH]) { const k = keyOf(src, base + qq); if (tickers[k] && tickers[k].v > 0) { out.push({ src, sym: parseSym(k).sym }); break; } }
+  }
+  return out;
+}
+let eyeKey = '';
+function eyePeers(force = false) {
+  const key = state.symbol, peers = eyeOpts.on ? peersFor(key) : [];
+  const sig = key + '|' + peers.map(p => p.src.id).join(',');
+  if (!force && sig === eyeKey) return; eyeKey = sig;
+  const v = tickers[key]?.v ?? 0; eye.floorUsd = Math.max(2000, Math.min(250000, v * 1e-5));
+  eye.opts = { ...eyeOpts }; eye.setPeers(peers);
+  $('eyeBtn').classList.toggle('on', eyeOpts.on);
+  if (eyeOpts.on && isDex(key)) $('lgLead').textContent = 'Market Eye: exchange markets only';
+}
+function eyeUi() {
+  ($('eyeOn') as HTMLInputElement).checked = eyeOpts.on; ($('eyeLiq') as HTMLInputElement).checked = eyeOpts.liq;
+  ($('eyeWh') as HTMLInputElement).checked = eyeOpts.whales; ($('eyeLead') as HTMLInputElement).checked = eyeOpts.lead;
+  ($('eyeOp') as HTMLInputElement).value = String(eyeOpts.op); $('eyeOpV').textContent = eyeOpts.op + '%';
+  $('eyeSub').classList.toggle('off', !eyeOpts.on); $('eyeBtn').classList.toggle('on', eyeOpts.on);
+}
+function eyeSet(ch: Partial<EyeOpts>) {
+  const wasOn = eyeOpts.on; Object.assign(eyeOpts, ch); store.set('eye', eyeOpts); eyeUi();
+  if (wasOn !== eyeOpts.on) eyePeers(true); else eye.apply({ ...eyeOpts });
+  if (!eyeOpts.lead || !eyeOpts.on) $('lgLead').textContent = '';
+}
+$('eyeBtn').addEventListener('click', e => { e.stopPropagation(); eyeUi(); openSheet('eyeS'); });
+$('eyeClose').addEventListener('click', () => closeSheets());
+$('eyeOn').addEventListener('change', e => eyeSet({ on: (e.target as HTMLInputElement).checked }));
+$('eyeLiq').addEventListener('change', e => eyeSet({ liq: (e.target as HTMLInputElement).checked }));
+$('eyeWh').addEventListener('change', e => eyeSet({ whales: (e.target as HTMLInputElement).checked }));
+$('eyeLead').addEventListener('change', e => eyeSet({ lead: (e.target as HTMLInputElement).checked }));
+$('eyeOp').addEventListener('input', e => eyeSet({ op: +(e.target as HTMLInputElement).value }));
+eyeUi(); eyePeers(true);

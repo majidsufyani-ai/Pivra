@@ -84,6 +84,10 @@ export class Chart {
   private historyAsked = 0;
   events: ChartEvents = {};
   overlay: Overlay | null = null;
+  /** drawn behind the candles (inside the plot) */
+  underlays: ((ctx: CanvasRenderingContext2D) => void)[] = [];
+  /** drawn above the candles, below drawings and the crosshair */
+  layers: ((ctx: CanvasRenderingContext2D) => void)[] = [];
   /** crosshair colour while a drawing tool is active (null = theme) */
   crossColor: string | null = null;
   private clockTimer = 0;
@@ -296,6 +300,7 @@ export class Chart {
 
     // clip plot
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, pw, ph); ctx.clip();
+    for (const u of this.underlays) { ctx.save(); u(ctx); ctx.restore(); }
 
     // volume (bottom 18% of plot)
     let vmax = 0; for (let i = from; i <= to; i++) { const b = this.bars[i]; if (b && b.v > vmax) vmax = b.v; }
@@ -462,6 +467,7 @@ export class Chart {
     ctx.fillText(this.fmtPrice(last.c), pw + 6, yy);
     if (showCd) { ctx.globalAlpha = .85; ctx.fillText(cd, pw + 6, yy + 14); ctx.globalAlpha = 1; }
 
+    if (this.layers.length) { ctx.save(); ctx.beginPath(); ctx.rect(0, 0, pw, ph); ctx.clip(); for (const l of this.layers) { ctx.save(); l(ctx); ctx.restore(); } ctx.restore(); }
     if (this.overlay) { ctx.save(); this.overlay.draw(ctx); ctx.restore(); ctx.font = '11px Inter, system-ui, sans-serif'; ctx.textBaseline = 'middle'; }
     // magnifier: copy the area around the crosshair now (candles + drawings, before the crosshair lines)
     const showLoupe = this.loupeOn && this.cross && this.pointers.size > 0;

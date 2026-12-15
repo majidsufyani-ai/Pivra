@@ -13,10 +13,15 @@ export interface Source {
   /** live candles; returns a function that stops the stream */
   streamKlines(sym: string, tf: string, onBar: (b: Bar) => void, onStatus: (s: 'live' | 'err') => void): () => void;
   streamTicker(sym: string, onTick: (t: Tick) => void): () => void;
-  /** every trade as it happens (price, size, time ms) — moves the last candle tick by tick */
-  streamTrades?(sym: string, onTrade: (p: number, q: number, t: number) => void): () => void;
+  /** every trade as it happens (price, size, time ms, taker side: 1 buy / -1 sell) — moves the last candle tick by tick */
+  streamTrades?(sym: string, onTrade: (p: number, q: number, t: number, side: 1 | -1) => void): () => void;
+  /** order book snapshot (price, size in base units), best levels first */
+  depth?(sym: string): Promise<Book>;
 }
 
+export interface Book { bids: [number, number][]; asks: [number, number][] }
+const lv = (a: any[] | undefined): [number, number][] => (a ?? []).map((r: any) => [+r[0], +r[1]] as [number, number]).filter(r => r[0] > 0 && r[1] > 0);
+const book = (b: any, a: any): Book => ({ bids: lv(b), asks: lv(a) });
 export const QUOTES = ['USDT', 'USDC', 'FDUSD', 'USD1', 'TUSD', 'DAI', 'USD', 'BTC', 'ETH', 'BNB', 'EUR', 'TRY', 'BRL', 'JPY'];
 export const splitPair = (s: string) => { const q = QUOTES.find(q => s.endsWith(q) && s.length > q.length); return q ? { base: s.slice(0, -q.length), quote: q } : { base: s, quote: '' }; };
 const dec = (s: string) => { const x = String(+s); return x.includes('.') ? x.split('.')[1].length : 0; };
@@ -77,8 +82,9 @@ const binance: Source = {
     return liveSocket(BN_WS.map(h => `${h}/ws/${sym.toLowerCase()}@miniTicker`), null, null, d => { if (d && d.s) onTick({ c: +d.c, o: +d.o, v: +d.q }); });
   },
   streamTrades(sym, onTrade) {
-    return liveSocket(BN_WS.map(h => `${h}/ws/${sym.toLowerCase()}@aggTrade`), null, null, d => { if (d && d.p) onTrade(+d.p, +d.q, +d.T); });
+    return liveSocket(BN_WS.map(h => `${h}/ws/${sym.toLowerCase()}@aggTrade`), null, null, d => { if (d && d.p) onTrade(+d.p, +d.q, +d.T, d.m ? -1 : 1); });
   },
+  async depth(sym) { const j = await bn(`/depth?symbol=${sym}&limit=1000`); return book(j.bids, j.asks); },
 };
 
 // ---------------- Bybit (spot) ----------------
@@ -109,8 +115,9 @@ const bybit: Source = {
   },
   streamTrades(sym, onTrade) {
     return liveSocket(['wss://stream.bybit.com/v5/public/spot'], JSON.stringify({ op: 'subscribe', args: [`publicTrade.${sym}`] }), { msg: '{"op":"ping"}', every: 20000 },
-      d => { if (String(d.topic || '').startsWith('publicTrade.')) for (const x of d.data ?? []) onTrade(+x.p, +x.v, +x.T); });
+      d => { if (String(d.topic || '').startsWith('publicTrade.')) for (const x of d.data ?? []) onTrade(+x.p, +x.v, +x.T, x.S === 'Sell' ? -1 : 1); });
   },
+  async depth(sym) { const r = (await getJson(`${BY}/market/orderbook?category=spot&symbol=${sym}&limit=200`)).result ?? {}; return book(r.b, r.a); },
 };
 
 // ---------------- OKX (spot) ----------------
@@ -155,8 +162,9 @@ const okx: Source = {
   },
   streamTrades(sym, onTrade) {
     return liveSocket(['wss://ws.okx.com:8443/ws/v5/public'], JSON.stringify({ op: 'subscribe', args: [{ channel: 'trades', instId: okId(sym) }] }), { msg: 'ping', every: 25000 },
-      d => { if (d.arg?.channel === 'trades') for (const x of d.data ?? []) onTrade(+x.px, +x.sz, +x.ts); });
+      d => { if (d.arg?.channel === 'trades') for (const x of d.data ?? []) onTrade(+x.px, +x.sz, +x.ts, x.side === 'sell' ? -1 : 1); });
   },
+  async depth(sym) { const r = (await getJson(`${OK}/market/books?instId=${okId(sym)}&sz=400`)).data?.[0] ?? {}; return book(r.bids, r.asks); },
 };
 
 
@@ -217,8 +225,9 @@ const coinbase: Source = {
   },
   streamTrades(sym, onTrade) {
     return liveSocket(['wss://ws-feed.exchange.coinbase.com'], JSON.stringify({ type: 'subscribe', product_ids: [cbId(sym)], channels: ['matches'] }), null,
-      d => { if (d.type === 'match' || d.type === 'last_match') onTrade(+d.price, +d.size, Date.parse(d.time)); });
+      d => { if (d.type === 'match' || d.type === 'last_match') onTrade(+d.price, +d.size, Date.parse(d.time), d.side === 'sell' ? 1 : -1); });
   },
+  async depth(sym) { const j = await getJson(`${CB}/products/${cbId(sym)}/book?level=2`); return book((j.bids ?? []).slice(0, 1000), (j.asks ?? []).slice(0, 1000)); },
 };
 
 // ---------------- Bitget (spot) ----------------
@@ -256,8 +265,9 @@ const bitget: Source = {
   },
   streamTrades(sym, onTrade) {
     return liveSocket(['wss://ws.bitget.com/v2/ws/public'], JSON.stringify({ op: 'subscribe', args: [{ instType: 'SPOT', channel: 'trade', instId: sym }] }), { msg: 'ping', every: 25000 },
-      d => { if (d.arg?.channel === 'trade' && d.action === 'update') for (const x of d.data ?? []) onTrade(+x.price, +x.size, +x.ts); });
+      d => { if (d.arg?.channel === 'trade' && d.action === 'update') for (const x of d.data ?? []) onTrade(+x.price, +x.size, +x.ts, x.side === 'sell' ? -1 : 1); });
   },
+  async depth(sym) { const r = (await getJson(`${BG}/market/orderbook?symbol=${sym}&type=step0&limit=150`)).data ?? {}; return book(r.bids, r.asks); },
 };
 
 // ---------------- KuCoin (spot) ----------------
@@ -291,6 +301,7 @@ const kucoin: Source = {
   streamTicker(sym, onTick) {
     return pollTicker(async () => { const t = (await getJson(`${KC}/v1/market/stats?symbol=${kcId(sym)}`)).data; return t ? { c: +t.last, o: +t.last / (1 + +t.changeRate), v: +t.volValue } : null; }, onTick);
   },
+  async depth(sym) { const d = (await getJson(`${KC}/v1/market/orderbook/level2_100?symbol=${kcId(sym)}`)).data ?? {}; return book(d.bids, d.asks); },
 };
 
 // ---------------- Gate (spot) ----------------
@@ -326,8 +337,9 @@ const gate: Source = {
   },
   streamTrades(sym, onTrade) {
     return liveSocket(['wss://api.gateio.ws/ws/v4/'], JSON.stringify({ time: Math.floor(Date.now() / 1000), channel: 'spot.trades', event: 'subscribe', payload: [gtId(sym)] }), { msg: JSON.stringify({ channel: 'spot.ping' }), every: 20000 },
-      d => { const r = d.result; if (d.channel === 'spot.trades' && d.event === 'update' && r) onTrade(+r.price, +r.amount, +r.create_time_ms || Date.now()); });
+      d => { const r = d.result; if (d.channel === 'spot.trades' && d.event === 'update' && r) onTrade(+r.price, +r.amount, +r.create_time_ms || Date.now(), r.side === 'sell' ? -1 : 1); });
   },
+  async depth(sym) { const j = await getJson(`${GT}/order_book?currency_pair=${gtId(sym)}&limit=100`); return book(j.bids, j.asks); },
 };
 
 // ---------------- MEXC (spot, Binance-style REST) ----------------
@@ -348,6 +360,7 @@ const mexc: Source = {
   },
   streamKlines(sym, tf, onBar, onStatus) { return pollKlines(async () => mxBars(await getJson(`${MX}/klines?symbol=${sym}&interval=${MX_I[tf]}&limit=2`)), onBar, onStatus); },
   streamTicker(sym, onTick) { return pollTicker(async () => { const t = await getJson(`${MX}/ticker/24hr?symbol=${sym}`); return { c: +t.lastPrice, o: +t.openPrice, v: +t.quoteVolume }; }, onTick); },
+  async depth(sym) { const j = await getJson(`${MX}/depth?symbol=${sym}&limit=1000`); return book(j.bids, j.asks); },
 };
 
 // ---------------- DEX pools (GeckoTerminal public API: every chain, prices in USD) ----------------

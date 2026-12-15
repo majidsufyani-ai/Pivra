@@ -94,6 +94,13 @@ svg{display:block}
 .wdelbg{position:absolute;inset:0;background:#f23645;color:#fff;font-weight:700;font-size:15px;display:flex;justify-content:flex-end;align-items:center;border-radius:12px}
 .wdelbg span{width:88px;text-align:center;transition:width .15s}.wsw.far .wdelbg span{width:100%}
 .wempty{text-align:center;line-height:1.7;padding:40px 20px}
+.eyerow{align-items:center;margin-top:4px}.eyebtn{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px 0 6px;border-radius:12px;background:rgba(120,123,134,.16);color:var(--mute);font-size:11.5px;font-weight:600;pointer-events:auto}
+.eyebtn svg{width:16px;height:16px}.eyebtn.on{background:rgba(41,98,255,.22);color:#5b9cf6}#lgLead{color:#ffd54f;font-weight:600}
+.eyeb{padding:4px 16px 24px}.eyer{display:flex;align-items:center;gap:12px;padding:12px 4px;border-bottom:1px solid #26292f}.eyer>span{flex:1;display:flex;flex-direction:column;gap:2px}.eyer b{font-size:15px}.eyer small{font-size:12px;color:#a9adb5;line-height:1.35}
+.eyer input{display:none}.sw{flex:none;width:46px;height:28px;border-radius:14px;background:#3a3d44;position:relative;transition:background .2s}.sw::after{content:'';position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform .2s}
+.eyer input:checked+.sw{background:#2962ff}.eyer input:checked+.sw::after{transform:translateX(18px)}
+.eyesub{transition:opacity .2s}.eyesub.off{opacity:.4;pointer-events:none}.eyeop{margin:16px 4px 10px}
+#eyeOp{width:100%;-webkit-appearance:none;appearance:none;height:6px;border-radius:3px;background:linear-gradient(90deg,rgba(41,98,255,.3),#00bcd4,#ffd54f);outline:none}#eyeOp::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;background:#fff;border:2px solid #111}
 .mkt{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:0 14px 10px;padding:4px;border-radius:12px;background:#26292f}
 .mkt button{padding:8px 0;border-radius:9px;font-weight:700;font-size:15px;color:#a9adb5;display:flex;flex-direction:column;align-items:center;line-height:1.15}
 .mkt button small{font-size:10.5px;font-weight:500;opacity:.75}
@@ -256,6 +263,7 @@ svg{display:block}
     <div class="lg1"><span id="lgLogo"></span><span class="s" id="lgSym">—</span><button class="lgstar" id="lgStar" aria-label="Add to watchlist"><svg viewBox="0 0 28 28"><path d="m14 4 3 6.3 6.8.8-5 4.7 1.3 6.8L14 19.3 7.9 22.6l1.3-6.8-5-4.7 6.8-.8z"/></svg></button><span class="m" id="lgTf"></span><span class="m" id="lgEx">· Binance</span><b id="lgLast">—</b><span id="lgChg" style="font-size:12px"></span><span class="m" id="lgMcap"></span></div>
     <div class="lg2" id="lgOhlc"></div>
     <div class="lg2 dom" id="lgDom"></div>
+    <div class="lg2 eyerow"><button class="eyebtn" id="eyeBtn" aria-label="Market Eye"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14s4-7.5 11-7.5S25 14 25 14s-4 7.5-11 7.5S3 14 3 14z"/><circle cx="14" cy="14" r="3.6"/></svg><span>Market Eye</span></button><span id="lgLead"></span></div>
   </div>
   <button class="axbtn" id="axBtn" aria-label="Switch price axis between price and market cap">USD</button>
   <div class="toast" id="toast"></div>
@@ -269,6 +277,10 @@ svg{display:block}
 <div class="dsheet wlsheet" id="wlS"><div class="dgrab"></div><div class="whead"><button class="wtitle" id="wlTitle"><b id="wlName">Watchlist</b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></button><button class="wbtn" id="wlEdit">Edit</button><button class="wbtn wplus" id="wlAdd" aria-label="Add symbol"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M14 7v14M7 14h14"/></svg></button><button class="dx" id="wlClose" aria-label="Close"><svg class="tic" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M7 7l14 14M21 7 7 21"/></svg></button>
   <div class="wmenu" id="wlMenu"></div><div class="wform" id="wlForm"><input id="wlInput" maxlength="40" autocomplete="off"><button id="wlCancel">Cancel</button><button id="wlOk" class="ok">Save</button></div></div>
   <div class="wcols"><span>Symbol</span><span>Last</span><span>Chg%</span></div><div class="res" id="wlRes"></div></div>
+<div class="dsheet dsmall eyesheet" id="eyeS"><div class="dgrab"></div><div class="dhead"><b>Market Eye</b><button class="dx" id="eyeClose" aria-label="Close"><svg class="tic" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M7 7l14 14M21 7 7 21"/></svg></button></div>
+  <div class="eyeb"><label class="eyer"><span><b>Market Eye</b><small>See what moves the price — from all exchanges at once</small></span><input type="checkbox" id="eyeOn"><i class="sw"></i></label>
+  <div class="eyesub" id="eyeSub"><label class="eyer"><span><b>Liquidity</b><small>Resting orders of every exchange as a heatmap behind the candles</small></span><input type="checkbox" id="eyeLiq"><i class="sw"></i></label><label class="eyer"><span><b>Whales</b><small>The biggest trades as bubbles — green buy, red sell</small></span><input type="checkbox" id="eyeWh"><i class="sw"></i></label><label class="eyer"><span><b>Who moves first</b><small>Which exchange leads the price, and by how much</small></span><input type="checkbox" id="eyeLead"><i class="sw"></i></label>
+  <div class="setrow eyeop"><span>Heatmap strength</span><b id="eyeOpV"></b></div><input type="range" id="eyeOp" min="10" max="100" step="5"></div></div></div>
 <div class="dsheet tfsheet" id="tfS"><div class="dgrab"></div><div class="dhead"><b>Interval</b><button class="dx" id="tfClose" aria-label="Close"><svg class="tic" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M7 7l14 14M21 7 7 21"/></svg></button></div><div class="dbody" id="tfgrid"></div><input type="date" id="gotoDate" class="gotoIn"></div>
 <script>/*APP*/</script>
 </body>
