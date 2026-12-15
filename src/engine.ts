@@ -16,7 +16,7 @@ export const darkTheme: Theme = {
 
 const PRICE_AXIS_W = 68;
 const TIME_AXIS_H = 26;
-const MIN_SPACING = 0.05;
+const MIN_SPACING = 0.5; // same zoom-out limit as TradingView (half a pixel per candle)
 const MAX_SPACING = 60;
 const LONG_PRESS_MS = 380;
 const TAP_SLOP = 8;
