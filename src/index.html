@@ -89,7 +89,10 @@ svg{display:block}
 .wrow{border-radius:12px;padding:11px 10px;border-bottom:0;background:#1b1d22;touch-action:pan-y}.wrow.cur{background:#22252b}.wrow .ex,.wrow .ch{font-size:10px;font-weight:700;margin-left:4px;vertical-align:1px}
 .wrow .ch{color:#e6e8ec;background:#2c2f36;border-radius:4px;padding:1px 5px}
 .wrow .wdel,.wrow .wgrip{display:grid;place-items:center;width:36px;height:30px;color:#a9adb5}.wrow .wdel{color:#f23645;justify-self:end}.wrow .wgrip{touch-action:none;cursor:grab}.wrow svg{width:22px;height:22px}
-.wrow.drag{position:relative;z-index:2;background:#2a2d34;box-shadow:0 8px 24px #000a}.wph{border-radius:12px;background:#ffffff08}
+.wsw.drag{position:relative;z-index:2;box-shadow:0 8px 24px #000a}.wsw.drag .wrow{background:#2a2d34}.wph{border-radius:12px;background:#ffffff08}
+.wsw{position:relative;overflow:hidden;border-radius:12px;margin-bottom:2px}.wsw .wrow{position:relative;z-index:1;width:100%}
+.wdelbg{position:absolute;inset:0;background:#f23645;color:#fff;font-weight:700;font-size:15px;display:flex;justify-content:flex-end;align-items:center;border-radius:12px}
+.wdelbg span{width:88px;text-align:center;transition:width .15s}.wsw.far .wdelbg span{width:100%}
 .wempty{text-align:center;line-height:1.7;padding:40px 20px}
 .mkt{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:0 14px 10px;padding:4px;border-radius:12px;background:#26292f}
 .mkt button{padding:8px 0;border-radius:9px;font-weight:700;font-size:15px;color:#a9adb5;display:flex;flex-direction:column;align-items:center;line-height:1.15}

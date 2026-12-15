@@ -551,7 +551,7 @@ function wlRow(k: string) {
   const sub = isDex(k) && dp ? `<small>${esc(dp.dex)} · ${esc(short(dp.addr))}</small>` : '';
   const right = wlEdit ? `<span class="wdel" data-del="${esc(k)}" aria-label="Remove">${svgX}</span><span class="wgrip" aria-label="Drag to reorder">${gripSvg}</span>`
     : `<span class="p">${t ? fmtW(t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span>`;
-  return `<button class="row wrow${isDex(k) ? ' dexrow' : ''}${k === state.symbol ? ' cur' : ''}" data-s="${esc(k)}"><span class="n">${logo(nameOf(k), 'ic', imgOf(k))}<span class="dn2"><span>${esc(nameOf(k))}<span class="q">/${esc(quoteOf(k))}</span> ${badge}</span>${sub}</span></span>${right}</button>`;
+  return `<div class="wsw">${wlEdit ? '' : `<button class="wdelbg" data-del="${esc(k)}"><span>Delete</span></button>`}<button class="row wrow${isDex(k) ? ' dexrow' : ''}${k === state.symbol ? ' cur' : ''}" data-s="${esc(k)}"><span class="n">${logo(nameOf(k), 'ic', imgOf(k))}<span class="dn2"><span>${esc(nameOf(k))}<span class="q">/${esc(quoteOf(k))}</span> ${badge}</span>${sub}</span></span>${right}</button></div>`;
 }
 const svgX = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 9l10 10M19 9 9 19"/></svg>';
 const gripSvg = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M7 10h14M7 14h14M7 18h14"/></svg>';
@@ -606,8 +606,9 @@ $('wlCancel').addEventListener('click', () => $('wlForm').classList.remove('show
 $('wlInput').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Enter') wlFormOk(); if ((e as KeyboardEvent).key === 'Escape') $('wlForm').classList.remove('show'); });
 $('wlRes').addEventListener('click', e => {
   const el = e.target as HTMLElement;
-  const d = el.closest<HTMLElement>('[data-del]'); if (d) { wlRemove(d.dataset.del!); renderWl(); return; }
-  if (wlEdit) return;
+  const d = el.closest<HTMLElement>('[data-del]'); if (d) { wlDelete(d.dataset.del!); return; }
+  if (wlEdit || Date.now() - swipedAt < 400) return;
+  if (openSw) { closeSwipe(); return; }
   const r = el.closest<HTMLElement>('[data-s]'); if (r) { pick(r.dataset.s!); closeSheets(); }
 });
 // drag to reorder (edit mode): hold the ≡ handle and move
@@ -615,7 +616,7 @@ $('wlRes').addEventListener('click', e => {
   let drag: HTMLElement | null = null, startY = 0, ph: HTMLElement | null = null;
   $('wlRes').addEventListener('pointerdown', e => {
     const g = (e.target as HTMLElement).closest('.wgrip'); if (!g) return;
-    drag = g.closest<HTMLElement>('[data-s]'); if (!drag) return;
+    drag = g.closest<HTMLElement>('.wsw'); if (!drag) return;
     e.preventDefault(); startY = e.clientY; (g as HTMLElement).setPointerCapture(e.pointerId);
     ph = document.createElement('div'); ph.className = 'wph'; ph.style.height = drag.offsetHeight + 'px';
     drag.classList.add('drag'); drag.after(ph);
@@ -623,7 +624,7 @@ $('wlRes').addEventListener('click', e => {
   $('wlRes').addEventListener('pointermove', e => {
     if (!drag || !ph) return;
     drag.style.transform = `translateY(${e.clientY - startY}px)`;
-    const rows = [...$('wlRes').querySelectorAll<HTMLElement>('[data-s]')].filter(r => r !== drag);
+    const rows = [...$('wlRes').querySelectorAll<HTMLElement>('.wsw')].filter(r => r !== drag);
     const before = rows.find(r => { const b = r.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
     if (before) before.before(ph); else $('wlRes').append(ph);
   });
@@ -638,3 +639,44 @@ $('wlRes').addEventListener('click', e => {
 $('lgStar').addEventListener('click', e => { e.stopPropagation(); if (wlCur().items.includes(state.symbol)) { wlRemove(state.symbol); toast(`Removed from ${wlCur().name}`); } else wlAdd(state.symbol); });
 // a DEX pool opened from anywhere is remembered for the watchlist
 setTimeout(wlStar, 0);
+
+// swipe a row left: "Delete" appears; keep swiping (or let go past half) and it is removed
+let swipedAt = 0, openSw: HTMLElement | null = null;
+const OPEN_W = 88;
+function closeSwipe() { if (!openSw) return; const r = openSw; r.style.transition = 'transform .2s'; r.style.transform = ''; openSw = null; }
+function wlDelete(k: string) {
+  const w = $('wlRes').querySelector<HTMLElement>(`.wsw [data-s="${CSS.escape(k)}"]`)?.parentElement;
+  const done = () => { wlRemove(k); renderWl(); };
+  if (!w) { done(); return; }
+  const row = w.querySelector<HTMLElement>('.wrow')!; row.style.transition = 'transform .18s'; row.style.transform = 'translateX(-110%)';
+  w.style.transition = 'height .2s .15s, opacity .2s .15s'; w.style.height = w.offsetHeight + 'px'; void w.offsetHeight; w.style.height = '0px'; w.style.opacity = '0';
+  openSw = null; setTimeout(done, 360);
+}
+{
+  let row: HTMLElement | null = null, sx = 0, sy = 0, base = 0, mode: '' | 'h' | 'v' = '', dx = 0;
+  const res = $('wlRes');
+  res.addEventListener('pointerdown', e => {
+    if (wlEdit || (e.target as HTMLElement).closest('.wdelbg')) return;
+    const r = (e.target as HTMLElement).closest<HTMLElement>('.wrow'); if (!r) return;
+    if (openSw && openSw !== r) closeSwipe();
+    row = r; sx = e.clientX; sy = e.clientY; mode = ''; dx = 0; base = r === openSw ? -OPEN_W : 0;
+  });
+  res.addEventListener('pointermove', e => {
+    if (!row) return;
+    const mx = e.clientX - sx, my = e.clientY - sy;
+    if (!mode) { if (Math.abs(mx) > 8 && Math.abs(mx) > Math.abs(my) * 1.2) { mode = 'h'; row.setPointerCapture(e.pointerId); row.style.transition = 'none'; } else if (Math.abs(my) > 8) { mode = 'v'; row = null; return; } else return; }
+    dx = Math.min(0, base + mx);
+    row.style.transform = `translateX(${dx}px)`;
+    row.parentElement!.classList.toggle('far', -dx > row.offsetWidth * 0.5);
+  });
+  const end = () => {
+    if (!row) return; const r = row; row = null;
+    if (mode !== 'h') return;
+    swipedAt = Date.now(); r.style.transition = 'transform .2s';
+    const k = r.dataset.s!;
+    if (-dx > r.offsetWidth * 0.5) { wlDelete(k); return; }
+    if (-dx > OPEN_W * 0.5) { r.style.transform = `translateX(${-OPEN_W}px)`; openSw = r; } else { r.style.transform = ''; if (openSw === r) openSw = null; }
+    r.parentElement!.classList.remove('far');
+  };
+  res.addEventListener('pointerup', end); res.addEventListener('pointercancel', end);
+}
