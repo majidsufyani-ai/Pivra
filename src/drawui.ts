@@ -243,7 +243,7 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
     bar.style.left = x + 'px'; bar.style.top = y + 'px'; bar.style.transform = 'none';
     return { x, y };
   };
-  function placePal() { const r = bar.getBoundingClientRect(), host = bar.parentElement!.getBoundingClientRect(); const below = r.top - host.top < host.height / 2; pal.style.left = Math.max(8, Math.min(host.width - Math.min(340, host.width - 16) - 8, r.left - host.left)) + 'px'; pal.style.transform = 'none'; pal.style.top = below ? (r.bottom - host.top + 6) + 'px' : 'auto'; pal.style.bottom = below ? 'auto' : (host.bottom - r.top + 6) + 'px'; }
+  function placePal() { const r = bar.getBoundingClientRect(), host = bar.parentElement!.getBoundingClientRect(); const below = r.top - host.top < host.height / 2; pal.style.left = Math.max(8, Math.min(host.width - Math.min(250, host.width - 16) - 8, r.left - host.left)) + 'px'; pal.style.transform = 'none'; pal.style.top = below ? (r.bottom - host.top + 6) + 'px' : 'auto'; pal.style.bottom = below ? 'auto' : (host.bottom - r.top + 6) + 'px'; }
   let barPos: { x: number; y: number } | null = store.get('dbarpos', null);
   const grip = $('dbGrip');
   grip.addEventListener('pointerdown', e => {
