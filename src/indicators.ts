@@ -17,6 +17,10 @@ export interface Def {
   decimals?: number;
   /** series drawn as columns coloured by candle direction (volume) */
   bars?: number;
+  /** series drawn as dots instead of a line (Parabolic SAR) */
+  dots?: number[];
+  /** cloud between two series, green when the first is above, red when below (Ichimoku) */
+  cloud?: [number, number];
 }
 /** a line drawn between two points of a pane series, with a tag (divergences) */
 export interface Seg { i1: number; v1: number; i2: number; v2: number; col: string; tag: string; up: boolean }
@@ -123,6 +127,43 @@ function dmi(b: Bar[], diLen: number, adxLen: number) {
   const adx = rma(dx, adxLen).map(v => v * 100);
   return { p, m, adx };
 }
+/** TradingView ta.atr (Wilder) */
+function atrOf(b: Bar[], len: number) { return rma(b.map((x, i) => i ? Math.max(x.h - x.l, Math.abs(x.h - b[i - 1].c), Math.abs(x.l - b[i - 1].c)) : x.h - x.l), len); }
+function psar(b: Bar[], start: number, inc: number, max: number) {
+  const n = b.length, o = nan(n); if (n < 2) return o;
+  let up = b[1].c >= b[0].c, sar = up ? b[0].l : b[0].h, ep = up ? b[0].h : b[0].l, af = start;
+  for (let i = 1; i < n; i++) {
+    sar = sar + af * (ep - sar);
+    if (up) {
+      sar = Math.min(sar, b[i - 1].l, i > 1 ? b[i - 2].l : b[i - 1].l);
+      if (b[i].l < sar) { up = false; sar = ep; ep = b[i].l; af = start; }
+      else if (b[i].h > ep) { ep = b[i].h; af = Math.min(af + inc, max); }
+    } else {
+      sar = Math.max(sar, b[i - 1].h, i > 1 ? b[i - 2].h : b[i - 1].h);
+      if (b[i].h > sar) { up = true; sar = ep; ep = b[i].h; af = start; }
+      else if (b[i].l < ep) { ep = b[i].l; af = Math.min(af + inc, max); }
+    }
+    o[i] = sar;
+  }
+  return o;
+}
+/** TradingView ta.supertrend → [line while up-trend, line while down-trend] */
+function supertrend(b: Bar[], factor: number, len: number) {
+  const n = b.length, atr = atrOf(b, len), upL = nan(n), dnL = nan(n);
+  let lower = NaN, upper = NaN, dir = 1, st = NaN;
+  for (let i = 0; i < n; i++) {
+    if (isNaN(atr[i])) continue;
+    const hl2 = (b[i].h + b[i].l) / 2; let lo = hl2 - factor * atr[i], hi = hl2 + factor * atr[i];
+    const pc = i ? b[i - 1].c : b[i].c;
+    if (!isNaN(lower)) lo = lo > lower || pc < lower ? lo : lower;
+    if (!isNaN(upper)) hi = hi < upper || pc > upper ? hi : upper;
+    if (isNaN(st)) dir = 1; else if (st === upper) dir = b[i].c > hi ? -1 : 1; else dir = b[i].c < lo ? 1 : -1;
+    st = dir === -1 ? lo : hi; lower = lo; upper = hi;
+    if (dir === -1) upL[i] = st; else dnL[i] = st;
+  }
+  return [upL, dnL];
+}
+const donch = (b: Bar[], len: number, i: number) => { let h = -Infinity, l = Infinity; for (let j = i - len + 1; j <= i; j++) { if (b[j].h > h) h = b[j].h; if (b[j].l < l) l = b[j].l; } return (h + l) / 2; };
 
 export const DEFS: Def[] = [
   { id: 'ma', name: 'Moving Average', short: 'MA', desc: 'Simple average of the last N closes', pane: false,
@@ -135,6 +176,36 @@ export const DEFS: Def[] = [
     inputs: [{ k: 'len', label: 'Length', def: 20, min: 2, max: 500, step: 1 }, { k: 'mult', label: 'StdDev', def: 2, min: 0.1, max: 10, step: 0.1 }],
     lines: ['Basis', 'Upper', 'Lower'], colors: ['#f7525f', '#2962ff', '#089981'], fill: [1, 2],
     calc: (b, [len, mult]) => { const c = close(b), m = sma(c, len), sd = stdev(c, m, len); return [m, m.map((v, i) => v + mult * sd[i]), m.map((v, i) => v - mult * sd[i])]; } },
+  { id: 'psar', name: 'Parabolic SAR', short: 'SAR', desc: 'Dots that trail the price and flip side when the trend turns', pane: false,
+    inputs: [{ k: 'st', label: 'Start', def: 0.02, min: 0.001, max: 1, step: 0.001 }, { k: 'inc', label: 'Increment', def: 0.02, min: 0.001, max: 1, step: 0.001 }, { k: 'max', label: 'Max value', def: 0.2, min: 0.01, max: 1, step: 0.01 }],
+    lines: ['SAR'], colors: ['#2962ff'], dots: [0],
+    calc: (b, [st, inc, mx]) => [psar(b, st, inc, mx)] },
+  { id: 'supertrend', name: 'Supertrend', short: 'Supertrend', desc: 'ATR trailing line: green under price in up-trends, red above in down-trends', pane: false,
+    inputs: [{ k: 'len', label: 'ATR length', def: 10, min: 1, max: 200, step: 1 }, { k: 'f', label: 'Factor', def: 3, min: 0.1, max: 20, step: 0.1 }],
+    lines: ['Up trend', 'Down trend'], colors: ['#089981', '#f23645'],
+    calc: (b, [len, f]) => supertrend(b, f, len) },
+  { id: 'ichimoku', name: 'Ichimoku Cloud', short: 'Ichimoku', desc: 'Trend, support and resistance at a glance, with a cloud projected ahead', pane: false,
+    inputs: [{ k: 'conv', label: 'Conversion', def: 9, min: 1, max: 200, step: 1 }, { k: 'base', label: 'Base', def: 26, min: 1, max: 200, step: 1 }, { k: 'span', label: 'Leading span B', def: 52, min: 1, max: 400, step: 1 }, { k: 'lag', label: 'Lagging span', def: 26, min: 1, max: 200, step: 1 }],
+    lines: ['Conversion', 'Base', 'Lagging', 'Lead A', 'Lead B'], colors: ['#2962ff', '#b71c1c', '#43a047', '#a5d6a7', '#ef9a9a'], cloud: [3, 4],
+    calc: (b, [cv, bs, sp, lg]) => {
+      const n = b.length, off = lg - 1, conv = nan(n), base = nan(n), lag = nan(n), A = nan(n + off), B = nan(n + off);
+      for (let i = 0; i < n; i++) {
+        if (i >= cv - 1) conv[i] = donch(b, cv, i);
+        if (i >= bs - 1) base[i] = donch(b, bs, i);
+        if (i + off < n) lag[i] = b[i + off].c;
+        if (!isNaN(conv[i]) && !isNaN(base[i])) A[i + off] = (conv[i] + base[i]) / 2;
+        if (i >= sp - 1) B[i + off] = donch(b, sp, i);
+      }
+      return [conv, base, lag, A, B];
+    } },
+  { id: 'donchian', name: 'Donchian Channels', short: 'DC', desc: 'Highest high and lowest low of the last N candles, with their midline', pane: false,
+    inputs: [{ k: 'len', label: 'Length', def: 20, min: 1, max: 500, step: 1 }],
+    lines: ['Basis', 'Upper', 'Lower'], colors: ['#ff6d00', '#2962ff', '#2962ff'], fill: [1, 2],
+    calc: (b, [len]) => { const hh = highest(b.map(x => x.h), len), ll = lowest(b.map(x => x.l), len); return [hh.map((h, i) => (h + ll[i]) / 2), hh, ll]; } },
+  { id: 'keltner', name: 'Keltner Channels', short: 'KC', desc: 'EMA with bands at a multiple of the ATR around it', pane: false,
+    inputs: [{ k: 'len', label: 'Length', def: 20, min: 1, max: 500, step: 1 }, { k: 'mult', label: 'Multiplier', def: 2, min: 0.1, max: 10, step: 0.1 }, { k: 'atr', label: 'ATR length', def: 10, min: 1, max: 200, step: 1 }],
+    lines: ['Basis', 'Upper', 'Lower'], colors: ['#2962ff', '#2962ff', '#2962ff'], fill: [1, 2],
+    calc: (b, [len, mult, al]) => { const m = ema(close(b), len), r = atrOf(b, al); return [m, m.map((v, i) => v + mult * r[i]), m.map((v, i) => v - mult * r[i])]; } },
   { id: 'vwap', name: 'VWAP', short: 'VWAP', desc: 'Volume-weighted average price, resets every day (UTC)', pane: false,
     inputs: [], lines: ['VWAP'], colors: ['#2196f3'],
     calc: b => { const o = nan(b.length); let day = -1, pv = 0, vv = 0; b.forEach((x, i) => { const d = Math.floor(x.t / 864e5); if (d !== day) { day = d; pv = 0; vv = 0; } const tp = (x.h + x.l + x.c) / 3; pv += tp * x.v; vv += x.v; o[i] = vv ? pv / vv : tp; }); return [o]; } },
@@ -245,9 +316,14 @@ export class Indicators {
     const from = Math.max(0, Math.floor(ch.xToIndex(0)) - 1), to = Math.min(ch.bars.length - 1, Math.ceil(ch.xToIndex(pw)) + 1);
     for (const x of this.list) {
       const d = DEF[x.id]; if (d.pane || x.hide) continue;
-      const v = this.values(x);
-      if (d.fill) fillBetween(ctx, v[d.fill[0]], v[d.fill[1]], from, to, i => ch.indexToX(i), y => ch.py(y), hexA(x.col[d.fill[0]], 0.07));
-      v.forEach((s, k) => line(ctx, s, from, to, i => ch.indexToX(i), y => ch.py(y), x.col[k], 1.3));
+      const v = this.values(x), end = Math.ceil(ch.xToIndex(pw)) + 1, X = (i: number) => ch.indexToX(i), Y = (y: number) => ch.py(y);
+      if (d.fill) fillBetween(ctx, v[d.fill[0]], v[d.fill[1]], from, to, X, Y, hexA(x.col[d.fill[0]], 0.07));
+      if (d.cloud) cloud(ctx, v[d.cloud[0]], v[d.cloud[1]], from, Math.min(end, v[d.cloud[0]].length - 1), X, Y);
+      v.forEach((s, k) => {
+        const t2 = Math.min(end, s.length - 1);
+        if (d.dots?.includes(k)) { ctx.fillStyle = x.col[k]; const r = Math.max(1, Math.min(2.2, ch.spacing * 0.22)); ctx.beginPath(); for (let i = from; i <= t2; i++) { const val = s[i]; if (isNaN(val)) continue; const px = X(i), py = Y(val); ctx.moveTo(px + r, py); ctx.arc(px, py, r, 0, Math.PI * 2); } ctx.fill(); }
+        else line(ctx, s, from, t2, X, Y, x.col[k], 1.3);
+      });
     }
   }
 
@@ -329,6 +405,14 @@ function fillBetween(ctx: CanvasRenderingContext2D, a: Float64Array, b: Float64A
   let last = i0; for (let i = i0; i <= to; i++) if (!isNaN(a[i])) { ctx.lineTo(X(i), Y(a[i])); last = i; }
   for (let i = last; i >= i0; i--) if (!isNaN(b[i])) ctx.lineTo(X(i), Y(b[i]));
   ctx.closePath(); ctx.fill();
+}
+/** filled cloud between a and b, green where a ≥ b and red where a < b */
+function cloud(ctx: CanvasRenderingContext2D, a: Float64Array, b: Float64Array, from: number, to: number, X: (i: number) => number, Y: (v: number) => number) {
+  for (let i = Math.max(from, 1); i <= to; i++) {
+    const a0 = a[i - 1], b0 = b[i - 1], a1 = a[i], b1 = b[i]; if (isNaN(a0) || isNaN(b0) || isNaN(a1) || isNaN(b1)) continue;
+    ctx.fillStyle = a1 >= b1 ? 'rgba(67,160,71,.16)' : 'rgba(244,67,54,.16)';
+    ctx.beginPath(); ctx.moveTo(X(i - 1), Y(a0)); ctx.lineTo(X(i), Y(a1)); ctx.lineTo(X(i), Y(b1)); ctx.lineTo(X(i - 1), Y(b0)); ctx.closePath(); ctx.fill();
+  }
 }
 export function hexA(hex: string, a: number) { const h = hex.replace('#', ''); const n = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h.slice(0, 6), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; }
 export function fmtV(v: number, dec?: number) {
