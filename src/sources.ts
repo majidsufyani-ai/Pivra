@@ -371,7 +371,9 @@ const GT_INC = 'include=base_token,quote_token,dex';
 const GT_TF: Record<string, [string, number]> = { '1m': ['minute', 1], '5m': ['minute', 5], '15m': ['minute', 15], '1h': ['hour', 1], '4h': ['hour', 4], '12h': ['hour', 12], '1d': ['day', 1] };
 const CHAINS: Record<string, string> = { eth: 'Ethereum', solana: 'Solana', bsc: 'BNB Chain', base: 'Base', arbitrum: 'Arbitrum', polygon_pos: 'Polygon', avax: 'Avalanche', optimism: 'Optimism', ton: 'TON', tron: 'Tron', 'sui-network': 'Sui', blast: 'Blast', linea: 'Linea', zksync: 'zkSync', sonic: 'Sonic', hyperevm: 'HyperEVM', abstract: 'Abstract', unichain: 'Unichain' };
 export const chainName = (net: string) => CHAINS[net] ?? net.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-export interface DexPool { key: string; net: string; addr: string; base: string; quote: string; name: string; img: string; dex: string; token: string; price: number; chg: number; vol: number; liq: number; mcap: number }
+export type Win = 'm5' | 'h1' | 'h6' | 'h24';
+export interface DexStats { chg: Record<Win, number>; vol: Record<Win, number>; buys: Record<Win, number>; sells: Record<Win, number>; created: number; fdv: number }
+export interface DexPool { key: string; net: string; addr: string; base: string; quote: string; name: string; img: string; dex: string; token: string; price: number; chg: number; vol: number; liq: number; mcap: number; st?: DexStats }
 /** every pool seen (search, trending, opened), by key */
 export const DEX_POOLS: Record<string, DexPool> = {};
 function gtPools(j: any): DexPool[] {
@@ -388,6 +390,8 @@ function gtPools(j: any): DexPool[] {
       name: String(bt.name ?? ''), img: /^https:\/\//.test(img) ? img : '', dex: String(dx.name ?? r.dex?.data?.id ?? ''), token: String(bt.address ?? ''),
       price, chg: +(a.price_change_percentage?.h24 ?? 0) || 0, vol: +(a.volume_usd?.h24 ?? 0) || 0, liq: +a.reserve_in_usd || 0, mcap: +a.market_cap_usd || +a.fdv_usd || 0,
     };
+    const W: Win[] = ['m5', 'h1', 'h6', 'h24'], per = (o: any, f: (x: any) => number) => Object.fromEntries(W.map(w => [w, f(o?.[w]) || 0])) as Record<Win, number>;
+    p.st = { chg: per(a.price_change_percentage, x => +x), vol: per(a.volume_usd, x => +x), buys: per(a.transactions, x => +x?.buys), sells: per(a.transactions, x => +x?.sells), created: Date.parse(a.pool_created_at ?? '') || 0, fdv: +a.fdv_usd || 0 };
     if (net && addr) DEX_POOLS[p.key] = p;
     return p;
   }).filter((p: DexPool) => p.net && p.addr);
@@ -400,6 +404,27 @@ export async function gtPool(sym: string): Promise<DexPool> {
 }
 export const dexTicker = (p: DexPool): Tick => ({ c: p.price, o: p.price / (1 + p.chg / 100), v: p.vol });
 export async function dexTrending(): Promise<DexPool[]> { return gtPools(await getJson(`${GKT}/networks/trending_pools?${GT_INC}&page=1`)); }
+// ---------- Discover: trending, new, gainers, losers, top volume (cached a minute — the free API allows ~30 calls a minute) ----------
+export type DiscKind = 'trending' | 'new' | 'gainers' | 'losers' | 'volume';
+const discCache = new Map<string, { t: number; v: DexPool[] }>();
+async function gtList(path: string): Promise<DexPool[]> {
+  const hit = discCache.get(path); if (hit && Date.now() - hit.t < 60000) return hit.v;
+  const v = gtPools(await getJson(`${GKT}${path}${path.includes('?') ? '&' : '?'}${GT_INC}`)); discCache.set(path, { t: Date.now(), v }); return v;
+}
+const uniq = (a: DexPool[]) => { const s = new Set<string>(); return a.filter(p => !s.has(p.key) && (s.add(p.key), true)); };
+export async function dexDiscover(kind: DiscKind, net: string, win: Win): Promise<DexPool[]> {
+  const base = net === 'all' ? '/networks' : `/networks/${net}`, dur = win === 'm5' ? '5m' : win === 'h1' ? '1h' : win === 'h6' ? '6h' : '24h';
+  if (kind === 'new') return gtList(`${base}/new_pools?page=1`);
+  if (kind === 'trending') { const [a, b] = await Promise.all([gtList(`${base}/trending_pools?duration=${dur}&page=1`), gtList(`${base}/trending_pools?duration=${dur}&page=2`).catch(() => [])]); return uniq([...a, ...b]); }
+  // the rest are built from the busiest pools we can see, keeping only pools with real liquidity (filters out most scams)
+  const pools = net === 'all'
+    ? uniq((await Promise.all([1, 2, 3].map(pg => gtList(`/networks/trending_pools?duration=${dur}&page=${pg}`).catch(() => [])))).flat())
+    : uniq((await Promise.all([gtList(`${base}/pools?sort=h24_volume_usd_desc&page=1`), gtList(`${base}/trending_pools?duration=${dur}&page=1`).catch(() => [])])).flat());
+  const ok = pools.filter(p => p.liq >= 10000), c = (p: DexPool) => p.st?.chg[win] ?? p.chg, v = (p: DexPool) => p.st?.vol[win] ?? p.vol;
+  if (kind === 'gainers') return ok.filter(p => c(p) > 0).sort((a, z) => c(z) - c(a));
+  if (kind === 'losers') return ok.filter(p => c(p) < 0).sort((a, z) => c(a) - c(z));
+  return ok.sort((a, z) => v(z) - v(a));
+}
 export async function dexSearch(q: string): Promise<DexPool[]> { return gtPools(await getJson(`${GKT}/search/pools?query=${encodeURIComponent(q)}&${GT_INC}&page=1`)); }
 async function gkBars(sym: string, tf: string, end?: number, limit = 1000): Promise<Bar[]> {
   const { net, addr } = gtSym(sym), [unit, agg] = GT_TF[tf];

@@ -3,7 +3,7 @@ import { mountDrawingUI } from './drawui';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
 import { Indicators, DEFS, DEF, type Inst } from './indicators';
 import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone } from './layout';
-import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, type DexPool } from './sources';
+import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, dexDiscover, type DexPool, type DiscKind, type Win } from './sources';
 
 let lastErr = '';
 const $ = (id: string) => document.getElementById(id)!;
@@ -375,7 +375,7 @@ function renderRes() {
   $('res').innerHTML = list.length ? list.map(rowHtml).join('') : `<div class="empty">${all.length ? 'No results' : 'Loading markets…'}</div>`;
 }
 function openSheet(id: string) { const adding = wlAdding; closeSheets(); wlAdding = adding && id === 'srch'; $('srchTitle').textContent = wlAdding ? 'Add to ' + wlCur().name : 'Symbol search'; $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; dexQ = '\u0000'; setMkt(mkt); liveList(true); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
-function closeSheets() { for (const id of ['srch', 'tfS', 'setS', 'wlS', 'eyeS', 'indS', 'indE', 'veil']) $(id).classList.remove('open'); liveList(false); wlLive(false); }
+function closeSheets() { for (const id of ['srch', 'tfS', 'setS', 'wlS', 'eyeS', 'indS', 'indE', 'discS', 'veil']) $(id).classList.remove('open'); liveList(false); wlLive(false); clearInterval(discTimer); }
 
 // ---------- live prices in the search list ----------
 // Binance: one stream with every pair's price each second; other exchanges: refreshed every few seconds while listed
@@ -599,6 +599,45 @@ function wlFormOk() {
   wlSave(); $('wlForm').classList.remove('show'); renderWl(); wlStar();
 }
 $('wlBtn').addEventListener('click', openWl);
+
+// ================= Discover (on-chain): trending, new pairs, gainers, losers, top volume =================
+const DISC_NETS: [string, string][] = [['all', 'All chains'], ['solana', 'Solana'], ['eth', 'Ethereum'], ['bsc', 'BNB Chain'], ['base', 'Base'], ['arbitrum', 'Arbitrum'], ['ton', 'TON'], ['tron', 'Tron'], ['sui-network', 'Sui'], ['polygon_pos', 'Polygon'], ['avax', 'Avalanche'], ['hyperevm', 'HyperEVM']];
+const disc = store.get<{ k: DiscKind; net: string; w: Win }>('disc', { k: 'trending', net: 'all', w: 'h24' });
+var discTimer = 0; let discReq = 0;
+$('discNets').innerHTML = DISC_NETS.map(([id, n]) => `<button data-n="${id}">${n}</button>`).join('');
+const ageOf = (t: number) => { if (!t) return ''; const m = (Date.now() - t) / 6e4; return m < 60 ? Math.max(1, Math.round(m)) + 'm' : m < 1440 ? Math.round(m / 60) + 'h' : m < 43200 ? Math.round(m / 1440) + 'd' : m < 525600 ? Math.round(m / 43200) + 'mo' : Math.round(m / 525600) + 'y'; };
+const pctTxt = (v: number) => (v >= 0 ? '+' : '') + (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString('en-US') : v.toFixed(2)) + '%';
+function discRow(p: DexPool, i: number) {
+  tickers[p.key] = dexTicker(p); pairOf[p.key] = { base: p.base, quote: 'USD' };
+  const w = disc.w, st = p.st, c = st ? st.chg[w] : p.chg, v = st ? st.vol[w] : p.vol, age = st ? ageOf(st.created) : '';
+  const tx = st ? `<span class="by">${st.buys[w].toLocaleString('en-US')}</span>/<span class="sl">${st.sells[w].toLocaleString('en-US')}</span>` : '';
+  return `<button class="drow" data-s="${esc(p.key)}"><span class="rk">${i + 1}</span><span class="mid"><span class="t1">${logo(p.base, 'ic', p.img)}<span>${esc(p.base)}<span class="q">/${esc(p.quote || 'USD')}</span></span><span class="ch">${esc(chainName(p.net))}</span>${age ? `<span class="age">${age}</span>` : ''}</span>`
+    + `<span class="t2">Vol <b>${money(v)}</b> · Liq <b>${money(p.liq)}</b> · MC <b>${p.mcap ? money(p.mcap) : '—'}</b>${tx ? ' · Txns ' + tx : ''}</span></span>`
+    + `<span class="rt"><span class="pr">${p.price ? '$' + fmtW(p.price) : '—'}</span><span class="pc ${c >= 0 ? 'up' : 'dn'}">${pctTxt(c)}</span></span></button>`;
+}
+function discMarks() {
+  for (const b of document.querySelectorAll<HTMLElement>('#discTabs [data-k]')) b.classList.toggle('on', b.dataset.k === disc.k);
+  for (const b of document.querySelectorAll<HTMLElement>('#discNets [data-n]')) b.classList.toggle('on', b.dataset.n === disc.net);
+  for (const b of document.querySelectorAll<HTMLElement>('#discWin [data-w]')) b.classList.toggle('on', b.dataset.w === disc.w);
+  store.set('disc', disc);
+}
+async function renderDisc(quiet = false) {
+  discMarks(); const my = ++discReq, box = $('discRes');
+  if (!quiet) box.innerHTML = '<div class="empty">Loading…</div>';
+  try {
+    const list = (await dexDiscover(disc.k, disc.net, disc.w)).slice(0, 60);
+    if (my !== discReq) return; const y = box.scrollTop;
+    box.innerHTML = list.length ? list.map(discRow).join('') : '<div class="empty">Nothing here right now</div>';
+    if (quiet) box.scrollTop = y;
+  } catch { if (my === discReq && !quiet) box.innerHTML = '<div class="empty">Could not reach the DEX data service — try again</div>'; }
+}
+function openDisc() { openSheet('discS'); renderDisc(); clearInterval(discTimer); discTimer = window.setInterval(() => renderDisc(true), 60000); }
+$('discBtn').addEventListener('click', e => { e.stopPropagation(); openDisc(); });
+$('discClose').addEventListener('click', () => closeSheets());
+$('discTabs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-k]'); if (b && b.dataset.k !== disc.k) { disc.k = b.dataset.k as DiscKind; $('discRes').scrollTop = 0; renderDisc(); } });
+$('discNets').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-n]'); if (b && b.dataset.n !== disc.net) { disc.net = b.dataset.n!; $('discRes').scrollTop = 0; renderDisc(); } });
+$('discWin').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-w]'); if (b && b.dataset.w !== disc.w) { disc.w = b.dataset.w as Win; renderDisc(); } });
+$('discRes').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (!r) return; pick(r.dataset.s!); closeSheets(); });
 $('wlClose').addEventListener('click', () => closeSheets());
 $('wlAdd').addEventListener('click', () => { wlAdding = true; openSheet('srch'); });
 $('wlEdit').addEventListener('click', () => { wlEdit = !wlEdit; renderWl(); });
