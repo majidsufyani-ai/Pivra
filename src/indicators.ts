@@ -307,13 +307,13 @@ export class Indicators {
     const at = this.valuesAt(x, pv.ci);
     ctx.font = '11px Inter, system-ui, sans-serif'; ctx.textBaseline = 'top'; ctx.textAlign = 'left';
     let tx = 8; const ty = pv.top + 5;
-    ctx.fillStyle = '#9598a1'; const name = this.label(x); ctx.fillText(name, tx, ty); tx += ctx.measureText(name).width + 6;
-    // ✕ to remove the indicator
-    const S = 15, bx = tx, by = ty - 2;
-    ctx.fillStyle = 'rgba(120,123,134,.18)'; ctx.beginPath(); ctx.roundRect(bx, by, S, S, 3); ctx.fill();
-    ctx.strokeStyle = '#b2b5be'; ctx.lineWidth = 1.3; ctx.lineCap = 'round'; ctx.beginPath();
-    ctx.moveTo(bx + 4, by + 4); ctx.lineTo(bx + S - 4, by + S - 4); ctx.moveTo(bx + S - 4, by + 4); ctx.lineTo(bx + 4, by + S - 4); ctx.stroke(); ctx.lineCap = 'butt';
-    this.xBtn.set(x.u, { x: bx, y: by, s: S }); tx += S + 8;
+    ctx.fillStyle = '#9598a1'; const name = this.label(x); ctx.fillText(name, tx, ty); tx += ctx.measureText(name).width + 8;
+    // small round ✕ in the window's top-right corner to remove the indicator
+    const S = 14, bx = pv.w - S - 6, by = pv.top + 4, cx = bx + S / 2, cy = by + S / 2, a = 2.6;
+    ctx.fillStyle = 'rgba(120,123,134,.22)'; ctx.beginPath(); ctx.arc(cx, cy, S / 2, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#b2b5be'; ctx.lineWidth = 1.2; ctx.lineCap = 'round'; ctx.beginPath();
+    ctx.moveTo(cx - a, cy - a); ctx.lineTo(cx + a, cy + a); ctx.moveTo(cx + a, cy - a); ctx.lineTo(cx - a, cy + a); ctx.stroke(); ctx.lineCap = 'butt';
+    this.xBtn.set(x.u, { x: bx, y: by, s: S });
     at.forEach(a => { ctx.fillStyle = a.c; ctx.fillText(a.t, tx, ty); tx += ctx.measureText(a.t).width + 7; });
   }
 }
