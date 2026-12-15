@@ -1,6 +1,6 @@
 import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
-import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, type DexPool } from './sources';
+import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, type DexPool } from './sources';
 
 let lastErr = '';
 const $ = (id: string) => document.getElementById(id)!;
@@ -362,8 +362,8 @@ function renderRes() {
     .sort((a, b) => score(a) - score(b) || (nameOf(a) + quoteOf(a)).localeCompare(nameOf(b) + quoteOf(b)) || exRank(a) - exRank(b)).slice(0, 80);
   $('res').innerHTML = list.length ? list.map(rowHtml).join('') : `<div class="empty">${all.length ? 'No results' : 'Loading markets…'}</div>`;
 }
-function openSheet(id: string) { closeSheets(); $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; dexQ = '\u0000'; setMkt(mkt); liveList(true); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
-function closeSheets() { for (const id of ['srch', 'tfS', 'setS', 'veil']) $(id).classList.remove('open'); liveList(false); }
+function openSheet(id: string) { const adding = wlAdding; closeSheets(); wlAdding = adding && id === 'srch'; $('srchTitle').textContent = wlAdding ? 'Add to ' + wlCur().name : 'Symbol search'; $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; dexQ = '\u0000'; setMkt(mkt); liveList(true); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
+function closeSheets() { for (const id of ['srch', 'tfS', 'setS', 'wlS', 'veil']) $(id).classList.remove('open'); liveList(false); wlLive(false); }
 
 // ---------- live prices in the search list ----------
 // Binance: one stream with every pair's price each second; other exchanges: refreshed every few seconds while listed
@@ -381,8 +381,8 @@ function liveList(on: boolean) {
   open();
   listWs = () => { stop = true; if (ws) { ws.onclose = null; ws.close(); } };
   listPoll = window.setInterval(async () => {
-    if (mkt === 'dex') { if (++dexTick % 8 === 0) renderDex(true); return; }
-    const shown = new Set([...document.querySelectorAll<HTMLElement>('#res [data-s]')].map(e => exOf(e.dataset.s!)).filter(src => src.id !== 'binance'));
+    if (mkt === 'dex' && $('srch').classList.contains('open')) { if (++dexTick % 8 === 0) renderDex(true); return; }
+    const shown = new Set([...document.querySelectorAll<HTMLElement>('#res [data-s], #wlRes [data-s]')].map(e => exOf(e.dataset.s!)).filter(src => src.id !== 'binance' && src.id !== 'dex'));
     await Promise.allSettled([...shown].map(async src => { const list = await src.tickers(); for (const [sym, t] of Object.entries(list)) tickers[keyOf(src, sym)] = { c: t.c, o: t.o, v: t.v }; }));
     queueRows();
   }, 4000);
@@ -390,7 +390,7 @@ function liveList(on: boolean) {
 function queueRows() { if (!listPaint) listPaint = requestAnimationFrame(() => { listPaint = 0; updateRows(); }); }
 /** update prices in place (no re-render, scroll stays put); flash green/red when a price moves */
 function updateRows() {
-  for (const row of document.querySelectorAll<HTMLElement>('#res [data-s]')) {
+  for (const row of document.querySelectorAll<HTMLElement>('#res [data-s], #wlRes [data-s]')) {
     const t = tickers[row.dataset.s!]; if (!t) continue;
     const pe = row.querySelector<HTMLElement>('.p')!, ce = row.querySelector<HTMLElement>('.c')!;
     const txt = fmtW(t.c); if (pe.textContent === txt) continue;
@@ -404,11 +404,11 @@ $('symBtn').addEventListener('click', () => openSheet('srch'));
 $('mkt').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-m]'); if (b) setMkt(b.dataset.m as 'ex' | 'dex'); });
 $('srchClose').addEventListener('click', () => closeSheets());
 $('q').addEventListener('input', renderRes);
-$('q').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Enter') { const f = $('res').querySelector<HTMLElement>('[data-s]'); if (f) { pick(f.dataset.s!); closeSheets(); } } });
-$('res').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (r) { pick(r.dataset.s!); closeSheets(); } });
+$('q').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Enter') { const f = $('res').querySelector<HTMLElement>('[data-s]'); if (f) f.click(); } });
+$('res').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (!r) return; if (wlAdding) { wlAdd(r.dataset.s!); wlAdding = false; openWl(); return; } pick(r.dataset.s!); closeSheets(); });
 $('veil').addEventListener('click', () => { if (document.querySelector('#dText.open,#dPick.open')) return; closeSheets(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); else if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); openSheet('srch'); } });
-function pick(s: string) { if (s === state.symbol) return; saveTf(); state.symbol = s; store.set('symbol', s); if (tfBy[s] && parseTf(tfBy[s])) { state.tf = tfBy[s]; store.set('tf', state.tf); } drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
+function pick(s: string) { if (s === state.symbol) return; saveTf(); setTimeout(wlStar, 0); state.symbol = s; store.set('symbol', s); if (tfBy[s] && parseTf(tfBy[s])) { state.tf = tfBy[s]; store.set('tf', state.tf); } drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
 function subTicker() {
   if (stopTick) stopTick();
   const key = state.symbol, { src, sym } = cur();
@@ -518,3 +518,123 @@ async function loadDominance() {
 }
 paintDominance();
 loadDominance(); setInterval(loadDominance, 180000);
+
+
+// ================= watchlists =================
+// Unlimited lists, CEX and DEX together (each row shows its exchange or chain), live prices, drag to reorder.
+interface WList { id: string; name: string; items: string[] }
+const wl = store.get<{ lists: WList[]; cur: string }>('wl', { lists: [{ id: 'w1', name: 'Watchlist', items: [] }], cur: 'w1' });
+if (!wl.lists.length) wl.lists.push({ id: 'w1', name: 'Watchlist', items: [] });
+// DEX pools in watchlists are kept so their names and logos show before any network call
+const dexSaved = store.get<Record<string, DexPool>>('dexsaved', {});
+for (const [k, p] of Object.entries(dexSaved)) if (!DEX_POOLS[k]) { DEX_POOLS[k] = p; pairOf[k] = { base: p.base, quote: 'USD' }; }
+let wlAdding = false, wlEdit = false;
+const wlCur = () => wl.lists.find(l => l.id === wl.cur) ?? wl.lists[0];
+const wlSave = () => {
+  store.set('wl', wl);
+  const keep: Record<string, DexPool> = {};
+  for (const l of wl.lists) for (const k of l.items) if (isDex(k) && DEX_POOLS[k]) keep[k] = DEX_POOLS[k];
+  store.set('dexsaved', keep);
+};
+function wlAdd(k: string) {
+  const l = wlCur(); if (l.items.includes(k)) { toast(`Already in ${l.name}`); return; }
+  l.items.push(k); wlSave(); toast(`Added to ${l.name}`); wlStar(); if ($('wlS').classList.contains('open')) renderWl();
+}
+function wlRemove(k: string) { const l = wlCur(); l.items = l.items.filter(x => x !== k); wlSave(); wlStar(); }
+function wlStar() {
+  const on = wlCur().items.includes(state.symbol), b = $('lgStar');
+  b.classList.toggle('on', on); b.setAttribute('aria-label', on ? 'Remove from watchlist' : 'Add to watchlist');
+}
+function wlRow(k: string) {
+  const t = tickers[k], p = t && t.o ? (t.c - t.o) / t.o * 100 : 0, dp = DEX_POOLS[k];
+  const badge = isDex(k) ? `<b class="ch">${esc(chainName(parseSym(k).sym.split(':')[0]))}</b>` : `<span class="ex ex-${exOf(k).id}">${exOf(k).name}</span>`;
+  const sub = isDex(k) && dp ? `<small>${esc(dp.dex)} · ${esc(short(dp.addr))}</small>` : '';
+  const right = wlEdit ? `<span class="wdel" data-del="${esc(k)}" aria-label="Remove">${svgX}</span><span class="wgrip" aria-label="Drag to reorder">${gripSvg}</span>`
+    : `<span class="p">${t ? fmtW(t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span>`;
+  return `<button class="row wrow${isDex(k) ? ' dexrow' : ''}${k === state.symbol ? ' cur' : ''}" data-s="${esc(k)}"><span class="n">${logo(nameOf(k), 'ic', imgOf(k))}<span class="dn2"><span>${esc(nameOf(k))}<span class="q">/${esc(quoteOf(k))}</span> ${badge}</span>${sub}</span></span>${right}</button>`;
+}
+const svgX = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 9l10 10M19 9 9 19"/></svg>';
+const gripSvg = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M7 10h14M7 14h14M7 18h14"/></svg>';
+function renderWl() {
+  const l = wlCur();
+  $('wlName').textContent = l.name; $('wlEdit').textContent = wlEdit ? 'Done' : 'Edit';
+  $('wlRes').innerHTML = l.items.length ? l.items.map(wlRow).join('')
+    : `<div class="empty wempty">This list is empty.<br>Tap <b>+</b> to add symbols, or the ☆ next to the coin's name on the chart.</div>`;
+  $('wlMenu').innerHTML = wl.lists.map(x => `<button data-l="${x.id}" class="${x.id === wl.cur ? 'on' : ''}"><span>${esc(x.name)}</span><i>${x.items.length}</i></button>`).join('')
+    + `<div class="wsep"></div><button data-act="new">+ New list</button><button data-act="ren">Rename “${esc(l.name)}”</button>${wl.lists.length > 1 ? `<button data-act="del" class="dn">Delete “${esc(l.name)}”</button>` : ''}`;
+}
+function openWl() { wlEdit = false; openSheet('wlS'); $('wlMenu').classList.remove('show'); $('wlForm').classList.remove('show'); renderWl(); wlLive(true); liveList(true); }
+// prices: CEX from the same live feed as the search list; DEX pools refreshed a few at a time (free API: ~30 calls a minute)
+let wlTimer = 0, wlTurn = 0;
+function wlLive(on: boolean) {
+  clearInterval(wlTimer); wlTimer = 0; if (!on) return;
+  const tick = async () => {
+    const dexKeys = wlCur().items.filter(isDex); if (!dexKeys.length) return;
+    const batch = Array.from({ length: Math.min(3, dexKeys.length) }, (_, i) => dexKeys[(wlTurn + i) % dexKeys.length]); wlTurn += batch.length;
+    await Promise.allSettled(batch.map(async k => { const p = await gtPool(parseSym(k).sym); tickers[k] = dexTicker(p); }));
+    queueRows();
+  };
+  tick(); wlTimer = window.setInterval(tick, 10000);
+}
+let wlFormMode: 'new' | 'ren' = 'new';
+function wlForm(mode: 'new' | 'ren') {
+  wlFormMode = mode; $('wlMenu').classList.remove('show'); $('wlForm').classList.add('show');
+  const i = $('wlInput') as HTMLInputElement; i.value = mode === 'ren' ? wlCur().name : ''; i.placeholder = mode === 'ren' ? 'List name' : 'New list name'; setTimeout(() => i.focus(), 50);
+}
+function wlFormOk() {
+  const name = ($('wlInput') as HTMLInputElement).value.trim().slice(0, 40); if (!name) return;
+  if (wlFormMode === 'new') { const id = 'w' + Date.now().toString(36); wl.lists.push({ id, name, items: [] }); wl.cur = id; } else wlCur().name = name;
+  wlSave(); $('wlForm').classList.remove('show'); renderWl(); wlStar();
+}
+$('wlBtn').addEventListener('click', openWl);
+$('wlClose').addEventListener('click', () => closeSheets());
+$('wlAdd').addEventListener('click', () => { wlAdding = true; openSheet('srch'); });
+$('wlEdit').addEventListener('click', () => { wlEdit = !wlEdit; renderWl(); });
+$('wlTitle').addEventListener('click', () => { $('wlForm').classList.remove('show'); $('wlMenu').classList.toggle('show'); });
+$('wlMenu').addEventListener('click', e => {
+  const el = e.target as HTMLElement, b = el.closest<HTMLElement>('[data-l]'), a = el.closest<HTMLElement>('[data-act]');
+  if (b) { wl.cur = b.dataset.l!; wlSave(); $('wlMenu').classList.remove('show'); renderWl(); wlStar(); wlLive(true); return; }
+  if (!a) return; const act = a.dataset.act;
+  if (act === 'new' || act === 'ren') wlForm(act);
+  else if (act === 'del') {
+    if (a.dataset.sure !== '1') { a.dataset.sure = '1'; a.textContent = `Tap again to delete “${wlCur().name}”`; return; }
+    wl.lists = wl.lists.filter(x => x.id !== wl.cur); wl.cur = wl.lists[0].id; wlSave(); $('wlMenu').classList.remove('show'); renderWl(); wlStar();
+  }
+});
+$('wlOk').addEventListener('click', wlFormOk);
+$('wlCancel').addEventListener('click', () => $('wlForm').classList.remove('show'));
+$('wlInput').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Enter') wlFormOk(); if ((e as KeyboardEvent).key === 'Escape') $('wlForm').classList.remove('show'); });
+$('wlRes').addEventListener('click', e => {
+  const el = e.target as HTMLElement;
+  const d = el.closest<HTMLElement>('[data-del]'); if (d) { wlRemove(d.dataset.del!); renderWl(); return; }
+  if (wlEdit) return;
+  const r = el.closest<HTMLElement>('[data-s]'); if (r) { pick(r.dataset.s!); closeSheets(); }
+});
+// drag to reorder (edit mode): hold the ≡ handle and move
+{
+  let drag: HTMLElement | null = null, startY = 0, ph: HTMLElement | null = null;
+  $('wlRes').addEventListener('pointerdown', e => {
+    const g = (e.target as HTMLElement).closest('.wgrip'); if (!g) return;
+    drag = g.closest<HTMLElement>('[data-s]'); if (!drag) return;
+    e.preventDefault(); startY = e.clientY; (g as HTMLElement).setPointerCapture(e.pointerId);
+    ph = document.createElement('div'); ph.className = 'wph'; ph.style.height = drag.offsetHeight + 'px';
+    drag.classList.add('drag'); drag.after(ph);
+  });
+  $('wlRes').addEventListener('pointermove', e => {
+    if (!drag || !ph) return;
+    drag.style.transform = `translateY(${e.clientY - startY}px)`;
+    const rows = [...$('wlRes').querySelectorAll<HTMLElement>('[data-s]')].filter(r => r !== drag);
+    const before = rows.find(r => { const b = r.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
+    if (before) before.before(ph); else $('wlRes').append(ph);
+  });
+  const end = () => {
+    if (!drag || !ph) return;
+    ph.replaceWith(drag); drag.style.transform = ''; drag.classList.remove('drag');
+    wlCur().items = [...$('wlRes').querySelectorAll<HTMLElement>('[data-s]')].map(r => r.dataset.s!); wlSave();
+    drag = null; ph = null;
+  };
+  $('wlRes').addEventListener('pointerup', end); $('wlRes').addEventListener('pointercancel', end);
+}
+$('lgStar').addEventListener('click', e => { e.stopPropagation(); if (wlCur().items.includes(state.symbol)) { wlRemove(state.symbol); toast(`Removed from ${wlCur().name}`); } else wlAdd(state.symbol); });
+// a DEX pool opened from anywhere is remembered for the watchlist
+setTimeout(wlStar, 0);

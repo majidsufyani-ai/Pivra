@@ -380,7 +380,7 @@ function gtPools(j: any): DexPool[] {
   }).filter((p: DexPool) => p.net && p.addr);
 }
 const gtSym = (sym: string) => { const i = sym.indexOf(':'); return { net: sym.slice(0, i), addr: sym.slice(i + 1) }; };
-async function gtPool(sym: string): Promise<DexPool> {
+export async function gtPool(sym: string): Promise<DexPool> {
   const { net, addr } = gtSym(sym);
   const p = gtPools(await getJson(`${GKT}/networks/${net}/pools/${addr}?${GT_INC}`))[0];
   if (!p) throw new Error('pool not found'); return p;
