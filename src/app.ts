@@ -118,11 +118,11 @@ async function load() {
   $('load').style.display = 'grid'; $('load').textContent = 'Loading…';
   const key = state.symbol, { src, sym } = cur();
   if (!canTf(src, state.tf)) { toast(`${tfLabel(state.tf)} is not available on ${src.name} — showing 1H`); state.tf = '1h'; store.set('tf', '1h'); saveTf(); renderTfs(); }
-  const dp = DEX_POOLS[key]; $('lgEx').textContent = isDex(key) ? `· ${dp?.dex || 'DEX'} · ${chainName(parseSym(key).sym.split(':')[0])}` : '· ' + src.name;
+  const dp = DEX_POOLS[key]; $('lgEx').textContent = isDex(key) ? `· ${dp?.dex || 'DEX'} · ${chainName(parseSym(key).sym.split(':')[0])} · GeckoTerminal` : '· ' + src.name;
   try {
     if (!meta[key]) meta[key] = await src.info(sym);
     const m = meta[key];
-    if (isDex(key)) $('lgEx').textContent = `· ${DEX_POOLS[key]?.dex || 'DEX'} · ${chainName(sym.split(':')[0])}`;
+    if (isDex(key)) $('lgEx').textContent = `· ${DEX_POOLS[key]?.dex || 'DEX'} · ${chainName(sym.split(':')[0])} · GeckoTerminal`;
     $('symTxt').textContent = m.base + m.quote; $('symLogo').innerHTML = logo(m.base, 'ic sm', imgOf(key)); document.title = `${m.base} · Pivra`;
     const j = await loadBars(src, sym, state.tf); if (my !== req) return;
     if (!j.length) throw new Error('no candles from ' + src.name);
@@ -333,7 +333,7 @@ function renderDex(force = false) {
       const list = raw ? await dexSearch(raw) : await dexTrending();
       if (my !== dexReq || mkt !== 'dex') return;
       const y = $('res').scrollTop;
-      $('res').innerHTML = list.length ? (raw ? '' : '<div class="sh">Trending pools</div>') + list.map(dexRow).join('') : '<div class="empty">No pools found</div>';
+      $('res').innerHTML = (list.length ? (raw ? '' : '<div class="sh">Trending pools</div>') + list.map(dexRow).join('') : '<div class="empty">No pools found</div>') + '<div class="attr">Data: <a href="https://www.geckoterminal.com" target="_blank" rel="noopener">GeckoTerminal</a></div>';
       if (force) $('res').scrollTop = y;
     } catch { if (my === dexReq && !force) $('res').innerHTML = '<div class="empty">Could not reach the DEX data service — try again</div>'; }
   }, raw && !force ? 400 : 0);
