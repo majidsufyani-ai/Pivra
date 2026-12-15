@@ -133,7 +133,17 @@ async function load() {
     const m = meta[key];
     if (isDex(key)) $('lgEx').textContent = `· ${DEX_POOLS[key]?.dex || 'DEX'} · ${chainName(sym.split(':')[0])}`;
     $('symTxt').textContent = m.base + m.quote; $('symLogo').innerHTML = logo(m.base, 'ic sm', imgOf(key)); document.title = `${m.base} · Pivra`;
-    const j = await loadBars(src, sym, state.tf); if (my !== req) return;
+    let j = await loadBars(src, sym, state.tf); if (my !== req) return;
+    if (isDex(key) && j.length < 3 && state.tf !== '1m') {
+      // a brand-new pair has almost no history on big timeframes: drop to 1-minute candles
+      const m1 = await loadBars(src, sym, '1m').catch(() => []); if (my !== req) return;
+      if (m1.length > j.length) { j = m1; state.tf = '1m'; store.set('tf', '1m'); saveTf(); renderTfs(); toast('New pair — showing 1m candles'); }
+    }
+    if (!j.length && isDex(key)) {
+      // no trade recorded yet: start the chart from the pool's current price; live polling fills it in
+      const p = DEX_POOLS[key]?.price || (await gtPool(sym).catch(() => null))?.price || 0;
+      if (p > 0) { const ms = tfMs(state.tf); j = [{ t: Math.floor(Date.now() / ms) * ms, o: p, h: p, l: p, c: p, v: 0 }]; toast('No trades recorded yet — the chart fills in as trades come'); }
+    }
     if (!j.length) throw new Error('no candles from ' + src.name);
     chart.pricePrecision = m.pp;
     chart.setData(j, tfMs(state.tf));
@@ -147,7 +157,9 @@ async function load() {
     openWs(my); paintLegend(null); paintPrice(); applyAxis();
   } catch (e: any) {
     lastErr = (e && e.message) || String(e);
-    if (my !== req) return; $('load').innerHTML = 'Could not load data.<br><small style="opacity:.7">' + esc(lastErr || 'network error') + '</small>'; setStatus('err'); setTimeout(() => { if (my === req) load(); }, 5000);
+    if (my !== req) return;
+    const why = /HTTP 429/.test(lastErr) ? 'The on-chain data service is busy — retrying in a few seconds' : /HTTP 404/.test(lastErr) && isDex(key) ? 'This pool is not indexed yet — it usually appears within a few minutes' : lastErr || 'network error';
+    $('load').innerHTML = 'Could not load data.<br><small style="opacity:.7">' + esc(why) + '</small>'; setStatus('err'); setTimeout(() => { if (my === req) load(); }, 5000);
   }
 }
 function closeWs() { if (stopKl) { stopKl(); stopKl = null; } if (stopTr) { stopTr(); stopTr = null; } }
