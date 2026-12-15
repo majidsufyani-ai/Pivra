@@ -149,7 +149,7 @@ export class Chart {
     this.intervalMs = intervalMs;
     this.rightOffset = 6;
     // after zooming far out on a small timeframe, don't leave the new timeframe's candles squeezed on one side
-    if (bars.length && this.spacing * (bars.length + 6) < this.plotW) this.spacing = clamp(this.plotW / Math.min(bars.length + 6, 200), MIN_SPACING, MAX_SPACING);
+    if (bars.length && this.spacing * (bars.length + 6) < this.plotW) this.spacing = clamp(this.plotW / Math.min(bars.length + 6, 200), MIN_SPACING, 12); // few candles (a new pair): normal width, not giant
     this.priceAuto = true; this.lastAuto = null;
     this.historyAsked = 0;
     this.cross = null; this.crossSticky = false;

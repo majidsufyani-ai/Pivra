@@ -595,7 +595,7 @@ function wlLive(on: boolean) {
   const tick = async () => {
     const dexKeys = wlCur().items.filter(isDex); if (!dexKeys.length) return;
     const batch = [dexKeys[wlTurn % dexKeys.length]]; wlTurn++;
-    await Promise.allSettled(batch.map(async k => { const p = await gtPool(parseSym(k).sym); tickers[k] = dexTicker(p); }));
+    await Promise.allSettled(batch.map(async k => { const p = await gtPool(parseSym(k).sym, 15000, true); tickers[k] = dexTicker(p); }));
     queueRows();
   };
   tick(); wlTimer = window.setInterval(tick, 20000);
@@ -637,7 +637,7 @@ async function renderDisc(quiet = false) {
   discMarks(); const my = ++discReq, box = $('discRes');
   if (!quiet) box.innerHTML = '<div class="empty">Loading…</div>';
   try {
-    const list = (await dexDiscover(disc.k, disc.net, disc.w)).slice(0, 60);
+    const list = (await dexDiscover(disc.k, disc.net, disc.w, quiet)).slice(0, 60);
     if (my !== discReq) return; const y = box.scrollTop;
     box.innerHTML = list.length ? list.map(discRow).join('') : '<div class="empty">Nothing here right now</div>';
     if (quiet) box.scrollTop = y;
