@@ -1,6 +1,7 @@
 import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
+import { Indicators, DEFS, DEF, type Inst } from './indicators';
 import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, type DexPool } from './sources';
 
 let lastErr = '';
@@ -111,7 +112,7 @@ chart.events.onNeedHistory = async (oldest) => {
   } catch { if (my === req) chart.retryHistory(); }
   finally { if (historyReq === my) historyReq = -1; }
 };
-chart.events.onCrosshair = (b) => paintLegend(b);
+chart.events.onCrosshair = (b, i) => { paintLegend(b); indLegend(b ? i : -1); };
 chart.events.onViewChange = () => { $('latest').classList.toggle('show', !chart.isAtLatest()); };
 
 async function load() {
@@ -190,7 +191,9 @@ function setStatus(c: string) { $('dot').className = 'dot ' + c; }
 let crossOn = false;
 const fmtP = (v: number) => { const pp = meta[state.symbol]?.pp ?? 2; return v.toLocaleString('en-US', { minimumFractionDigits: pp, maximumFractionDigits: pp }); };
 const fmtV = (v: number) => v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(2) + 'K' : v.toFixed(2);
+let indTick = () => {};
 function paintLegend(b: Bar | null) {
+  indTick();
   crossOn = !!b; const d = b ?? chart.bars[chart.bars.length - 1]; if (!d) return;
   const m = meta[state.symbol];
   const lgKey = state.symbol + (imgOf(state.symbol) ?? '');
@@ -364,7 +367,7 @@ function renderRes() {
   $('res').innerHTML = list.length ? list.map(rowHtml).join('') : `<div class="empty">${all.length ? 'No results' : 'Loading markets…'}</div>`;
 }
 function openSheet(id: string) { const adding = wlAdding; closeSheets(); wlAdding = adding && id === 'srch'; $('srchTitle').textContent = wlAdding ? 'Add to ' + wlCur().name : 'Symbol search'; $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; dexQ = '\u0000'; setMkt(mkt); liveList(true); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
-function closeSheets() { for (const id of ['srch', 'tfS', 'setS', 'wlS', 'eyeS', 'veil']) $(id).classList.remove('open'); liveList(false); wlLive(false); }
+function closeSheets() { for (const id of ['srch', 'tfS', 'setS', 'wlS', 'eyeS', 'indS', 'indE', 'veil']) $(id).classList.remove('open'); liveList(false); wlLive(false); }
 
 // ---------- live prices in the search list ----------
 // Binance: one stream with every pair's price each second; other exchanges: refreshed every few seconds while listed
@@ -729,3 +732,61 @@ $('eyeWh').addEventListener('change', e => eyeSet({ whales: (e.target as HTMLInp
 $('eyeLead').addEventListener('change', e => eyeSet({ lead: (e.target as HTMLInputElement).checked }));
 $('eyeOp').addEventListener('input', e => eyeSet({ op: +(e.target as HTMLInputElement).value }));
 eyeUi(); eyePeers(true);
+
+
+// ================= indicators =================
+const inds = new Indicators(chart, store.get<Inst[]>('inds', []));
+(window as any).__inds = inds;
+const IND_COLS = ['#2962ff', '#ff9800', '#f23645', '#089981', '#7e57c2', '#00bcd4', '#e91e63', '#ffeb3b', '#9598a1', '#ffffff'];
+const eyeSvg = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14s4-7.5 11-7.5S25 14 25 14s-4 7.5-11 7.5S3 14 3 14z"/><circle cx="14" cy="14" r="3.6"/></svg>';
+const eyeOffSvg = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14s4-7.5 11-7.5S25 14 25 14s-4 7.5-11 7.5S3 14 3 14z"/><path d="M5 23 23 5"/></svg>';
+const gearSvg = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="14" cy="14" r="3.5"/><path d="M14 4v3M14 21v3M4 14h3M21 14h3M6.9 6.9l2.1 2.1M19 19l2.1 2.1M6.9 21.1 9 19M19 9l2.1-2.1"/></svg>';
+let indCi = -1;
+function indLegend(i = indCi) {
+  indCi = i;
+  const rows = inds.list.filter(x => !DEF[x.id].pane);
+  $('lgInd').innerHTML = rows.map(x => `<button class="lgi${x.hide ? ' off' : ''}" data-u="${x.u}"><span>${esc(inds.label(x))}</span>${x.hide ? '' : inds.valuesAt(x, i < 0 ? chart.bars.length - 1 : i).map(a => `<b style="color:${a.c}">${a.t}</b>`).join('')}</button>`).join('');
+}
+inds.onChange = () => { store.set('inds', inds.list); indLegend(); if ($('indS').classList.contains('open')) renderInds(); };
+function renderInds() {
+  const q = ($('indQ') as HTMLInputElement).value.trim().toLowerCase();
+  const on = inds.list.length && !q ? `<div class="ish">On chart</div>` + inds.list.map(x => `<div class="ion${x.hide ? ' off' : ''}"><span><i class="dotc" style="background:${x.col[DEF[x.id].hist === 0 ? 1 : 0]}"></i>${esc(inds.label(x))}</span><button data-hide="${x.u}" aria-label="Show or hide">${x.hide ? eyeOffSvg : eyeSvg}</button><button data-edit="${x.u}" aria-label="Settings">${gearSvg}</button><button data-rm="${x.u}" aria-label="Remove">${svgX}</button></div>`).join('') : '';
+  const defs = DEFS.filter(d => !q || (d.name + ' ' + d.short + ' ' + d.desc).toLowerCase().includes(q));
+  $('indRes').innerHTML = on + `<div class="ish">${q ? 'Results' : 'Add indicator'}</div>` + (defs.length ? defs.map(d => `<button class="irow" data-add="${d.id}"><span><b>${esc(d.name)}</b><small>${esc(d.desc)}</small></span><i class="tag">${d.pane ? 'Window' : 'On price'}</i></button>`).join('') : '<div class="empty">Nothing found</div>');
+}
+let editU = '';
+function openIndEdit(u: string) {
+  const x = inds.list.find(i => i.u === u); if (!x) return; editU = u;
+  const d = DEF[x.id]; $('indETitle').textContent = d.name;
+  const fields = d.inputs.map((inp, k) => `<div class="ifield"><span>${esc(inp.label)}</span><div class="istep"><button data-st="${k}" data-d="-1">−</button><input inputmode="decimal" data-in="${k}" value="${x.inp[k]}"><button data-st="${k}" data-d="1">+</button></div></div>`).join('');
+  const cols = d.lines.map((ln, k) => `<div class="ifield"><span>${esc(ln)}</span><div class="icols">${IND_COLS.map(c => `<button data-cl="${k}" data-c="${c}" class="${x.col[k].toLowerCase() === c ? 'on' : ''}" style="background:${c}"></button>`).join('')}</div></div>`).join('');
+  $('indEBody').innerHTML = fields + cols + `<div class="iacts"><button id="indReset">Defaults</button><button id="indRm" class="dn">Remove</button></div>`;
+  openSheet('indE');
+}
+function setInput(k: number, raw: number) {
+  const x = inds.list.find(i => i.u === editU); if (!x) return; const inp = DEF[x.id].inputs[k];
+  const v = Math.min(inp.max, Math.max(inp.min, Math.round(raw / inp.step) * inp.step)); const inpArr = [...x.inp]; inpArr[k] = +v.toFixed(4);
+  inds.update(editU, { inp: inpArr }); const el = $('indEBody').querySelector<HTMLInputElement>(`[data-in="${k}"]`); if (el && document.activeElement !== el) el.value = String(inpArr[k]);
+}
+$('indBtn').addEventListener('click', e => { e.stopPropagation(); ($('indQ') as HTMLInputElement).value = ''; renderInds(); openSheet('indS'); });
+$('indClose').addEventListener('click', () => closeSheets());
+$('indEClose').addEventListener('click', () => closeSheets());
+$('indQ').addEventListener('input', renderInds);
+$('indRes').addEventListener('click', e => {
+  const el = e.target as HTMLElement;
+  const a = el.closest<HTMLElement>('[data-add]'); if (a) { const d = DEF[a.dataset.add!]; inds.add(d.id); closeSheets(); toast(`${d.short} added`); return; }
+  const h = el.closest<HTMLElement>('[data-hide]'); if (h) { const x = inds.list.find(i => i.u === h.dataset.hide); if (x) inds.update(x.u, { hide: !x.hide }); return; }
+  const ed = el.closest<HTMLElement>('[data-edit]'); if (ed) { openIndEdit(ed.dataset.edit!); return; }
+  const rm = el.closest<HTMLElement>('[data-rm]'); if (rm) inds.remove(rm.dataset.rm!);
+});
+$('lgInd').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-u]'); if (b) { e.stopPropagation(); openIndEdit(b.dataset.u!); } });
+$('indEBody').addEventListener('click', e => {
+  const el = e.target as HTMLElement, x = inds.list.find(i => i.u === editU); if (!x) return;
+  const st = el.closest<HTMLElement>('[data-st]'); if (st) { const k = +st.dataset.st!; setInput(k, x.inp[k] + +st.dataset.d! * DEF[x.id].inputs[k].step); return; }
+  const cl = el.closest<HTMLElement>('[data-cl]'); if (cl) { const col = [...x.col]; col[+cl.dataset.cl!] = cl.dataset.c!; inds.update(x.u, { col }); openIndEdit(x.u); return; }
+  if (el.id === 'indReset') { const d = DEF[x.id]; inds.update(x.u, { inp: d.inputs.map(i => i.def), col: [...d.colors] }); openIndEdit(x.u); return; }
+  if (el.id === 'indRm') { inds.remove(x.u); closeSheets(); }
+});
+$('indEBody').addEventListener('change', e => { const el = e.target as HTMLInputElement; if (el.dataset.in != null && el.value.trim() !== '' && isFinite(+el.value)) setInput(+el.dataset.in, +el.value); });
+indLegend();
+let indLast = 0; indTick = () => { if (chart.getCross() || !inds.list.length) return; const n = performance.now(); if (n - indLast > 250) { indLast = n; indLegend(-1); } };

@@ -24,6 +24,16 @@ const TAP_SLOP = 8;
 type DragMode = 'none' | 'pan' | 'priceAxis' | 'timeAxis' | 'cross' | 'pinch' | 'overlay';
 
 /** A layer drawn above the candles that can take pointer input first (drawing tools). */
+/** an indicator window under the price chart (RSI, MACD…), sharing the time axis */
+export interface PaneView { x(i: number): number; y(v: number): number; from: number; to: number; w: number; h: number; top: number; ci: number }
+export interface Pane {
+  id: string;
+  /** value range of the visible bars (null = nothing to show) */
+  range(from: number, to: number): { min: number; max: number } | null;
+  draw(ctx: CanvasRenderingContext2D, v: PaneView): void;
+  fmt?(v: number): string;
+}
+
 export interface Overlay {
   draw(ctx: CanvasRenderingContext2D): void;
   /** return true to take this gesture */
@@ -88,6 +98,16 @@ export class Chart {
   underlays: ((ctx: CanvasRenderingContext2D) => void)[] = [];
   /** drawn above the candles, below drawings and the crosshair */
   layers: ((ctx: CanvasRenderingContext2D) => void)[] = [];
+  /** drawn on the price chart above the candles (moving averages, bands…) */
+  mains: ((ctx: CanvasRenderingContext2D, ci: number) => void)[] = [];
+  /** indicator windows under the chart */
+  panes: Pane[] = [];
+  setPanes(p: Pane[]) { this.panes = p; this.invalidate(); }
+  /** height of each indicator window */
+  private get paneEach() { const n = this.panes.length; if (!n) return 0; const avail = this.h - TIME_AXIS_H; return Math.floor(Math.min(Math.max(70, avail * 0.2), avail * 0.55 / n)); }
+  private get paneTotal() { return this.paneEach * this.panes.length; }
+  /** top of the time axis */
+  private get axisY() { return this.plotH + this.paneTotal; }
   /** crosshair colour while a drawing tool is active (null = theme) */
   crossColor: string | null = null;
   private clockTimer = 0;
@@ -209,7 +229,7 @@ export class Chart {
 
   // ---------- geometry ----------
   private get plotW() { return this.w - PRICE_AXIS_W; }
-  private get plotH() { return this.h - TIME_AXIS_H - this.padBottom; }
+  private get plotH() { return this.h - TIME_AXIS_H - this.padBottom - this.paneTotal; }
   /** space under the time axis covered by a translucent toolbar (the chart shows through it) */
   padBottom = 0;
   setPadBottom(px: number) { px = Math.max(0, Math.round(px)); if (px !== this.padBottom) { this.padBottom = px; this.invalidate(); } }
@@ -348,6 +368,10 @@ export class Chart {
     if (hiI >= 0) this.markText(ctx, hiI, this.bars[hiI].h, r, true);
     if (loI >= 0) this.markText(ctx, loI, this.bars[loI].l, r, false);
 
+    // indicators on the price chart
+    const ci = this.cross ? Math.round(this.xToIndex(this.cross.x)) : this.bars.length - 1;
+    for (const m of this.mains) { ctx.save(); m(ctx, ci); ctx.restore(); }
+
     // last price line
     const last = this.bars[this.bars.length - 1];
     const lc = last.c >= last.o ? th.up : th.down;
@@ -356,8 +380,10 @@ export class Chart {
     ctx.restore();
 
     // axes background + lines
-    ctx.fillStyle = th.bg; ctx.fillRect(pw, 0, PRICE_AXIS_W, this.h); ctx.fillRect(0, ph, this.w, TIME_AXIS_H + this.padBottom);
-    ctx.strokeStyle = th.axisLine; ctx.beginPath(); ctx.moveTo(pw + 0.5, 0); ctx.lineTo(pw + 0.5, ph); ctx.moveTo(0, ph + 0.5); ctx.lineTo(this.w, ph + 0.5); ctx.stroke();
+    const ay = this.axisY;
+    ctx.fillStyle = th.bg; ctx.fillRect(pw, 0, PRICE_AXIS_W, this.h); ctx.fillRect(0, ph, this.w, this.h - ph);
+    this.drawPanes(ctx, from, to, tticks, ci);
+    ctx.strokeStyle = th.axisLine; ctx.beginPath(); ctx.moveTo(pw + 0.5, 0); ctx.lineTo(pw + 0.5, ay); ctx.moveTo(0, ph + 0.5); ctx.lineTo(this.w, ph + 0.5); ctx.moveTo(0, ay + 0.5); ctx.lineTo(this.w, ay + 0.5); ctx.stroke();
 
     // price labels
     ctx.fillStyle = th.text; ctx.font = '11px Inter, system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
@@ -365,7 +391,33 @@ export class Chart {
     // time labels
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     let lastRight = -Infinity;
-    for (const tk of tticks) { const x = this.indexToX(tk.i); const tw = ctx.measureText(tk.label).width; if (x - tw / 2 < lastRight + 8 || x + tw / 2 > pw) continue; ctx.fillStyle = tk.major ? th.crossLabelText : th.text; ctx.fillText(tk.label, x, ph + TIME_AXIS_H / 2); lastRight = x + tw / 2; }
+    for (const tk of tticks) { const x = this.indexToX(tk.i); const tw = ctx.measureText(tk.label).width; if (x - tw / 2 < lastRight + 8 || x + tw / 2 > pw) continue; ctx.fillStyle = tk.major ? th.crossLabelText : th.text; ctx.fillText(tk.label, x, ay + TIME_AXIS_H / 2); lastRight = x + tw / 2; }
+  }
+
+  /** value range of each window for the visible bars (kept for the crosshair label) */
+  private paneRanges: { min: number; max: number }[] = [];
+  private drawPanes(ctx: CanvasRenderingContext2D, from: number, to: number, tticks: { i: number }[], ci: number) {
+    const th = this.theme, pw = this.plotW, H = this.paneEach; this.paneRanges = [];
+    this.panes.forEach((pane, k) => {
+      const top = this.plotH + k * H, ih = H - 8;
+      let r = pane.range(from, to) ?? { min: 0, max: 1 };
+      if (!(r.max > r.min)) r = { min: r.min - 1, max: r.max + 1 };
+      const pad = (r.max - r.min) * 0.08; r = { min: r.min - pad, max: r.max + pad }; this.paneRanges.push(r);
+      const y = (v: number) => top + 6 + ih * (1 - (v - r.min) / (r.max - r.min));
+      // separator + grid
+      ctx.strokeStyle = th.axisLine; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, Math.round(top) + 0.5); ctx.lineTo(this.w, Math.round(top) + 0.5); ctx.stroke();
+      const ticks = niceTicks(r.min, r.max, Math.max(2, Math.floor(ih / 34)));
+      ctx.strokeStyle = th.grid; ctx.beginPath();
+      for (const t of tticks) { const x = Math.round(this.indexToX(t.i)) + 0.5; ctx.moveTo(x, top + 1); ctx.lineTo(x, top + H); }
+      for (const v of ticks) { const yy = Math.round(y(v)) + 0.5; if (yy < top + 4 || yy > top + H - 2) continue; ctx.moveTo(0, yy); ctx.lineTo(pw, yy); }
+      ctx.stroke();
+      ctx.save(); ctx.beginPath(); ctx.rect(0, top + 1, pw, H - 1); ctx.clip();
+      pane.draw(ctx, { x: i => this.indexToX(i), y, from, to, w: pw, h: H, top, ci });
+      ctx.restore();
+      ctx.fillStyle = th.text; ctx.font = '11px Inter, system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      const f = pane.fmt ?? fmtInd;
+      for (const v of ticks) { const yy = y(v); if (yy < top + 9 || yy > top + H - 7) continue; ctx.fillText(f(v), pw + 7, yy); }
+    });
   }
 
   /** zoomed far out (less than 1px per candle): merge candles per device-pixel column, like TradingView */
@@ -479,20 +531,28 @@ export class Chart {
       const idx = Math.round(this.xToIndex(x));
       const sx = Math.round(this.indexToX(idx)) + 0.5;
       const cc = this.crossColor; ctx.strokeStyle = cc ?? th.cross; ctx.setLineDash(cc ? [6, 5] : [4, 4]); ctx.lineWidth = 1; ctx.beginPath();
-      if (sx >= 0 && sx <= pw) { ctx.moveTo(sx, 0); ctx.lineTo(sx, ph); }
-      if (y >= 0 && y <= ph) { ctx.moveTo(0, Math.round(y) + 0.5); ctx.lineTo(pw, Math.round(y) + 0.5); }
+      const ay = this.axisY;
+      if (sx >= 0 && sx <= pw) { ctx.moveTo(sx, 0); ctx.lineTo(sx, ay); }
+      if (y >= 0 && y <= ay) { ctx.moveTo(0, Math.round(y) + 0.5); ctx.lineTo(pw, Math.round(y) + 0.5); }
       ctx.stroke(); ctx.setLineDash([]);
       if (y >= 0 && y <= ph) {
         ctx.fillStyle = cc ?? th.crossLabel; roundRect(ctx, pw + 1, y - 10, PRICE_AXIS_W - 2, 20, 3); ctx.fill();
         ctx.fillStyle = cc ? '#fff' : th.crossLabelText; ctx.textAlign = 'left'; ctx.fillText(this.fmtPrice(this.yToPrice(y, r)), pw + 6, y);
+      } else if (y > ph && y <= ay && this.panes.length) {
+        const k = Math.min(this.panes.length - 1, Math.floor((y - ph) / this.paneEach)), pr = this.paneRanges[k];
+        if (pr) {
+          const top = ph + k * this.paneEach, v = pr.min + (1 - (y - top - 6) / (this.paneEach - 8)) * (pr.max - pr.min);
+          ctx.fillStyle = cc ?? th.crossLabel; roundRect(ctx, pw + 1, y - 10, PRICE_AXIS_W - 2, 20, 3); ctx.fill();
+          ctx.fillStyle = cc ? '#fff' : th.crossLabelText; ctx.textAlign = 'left'; ctx.fillText((this.panes[k].fmt ?? fmtInd)(v), pw + 6, y);
+        }
       }
       const t = this.indexTime(idx);
       if (t != null && sx >= 0 && sx <= pw) {
         const label = fmtFull(t, this.intervalMs);
         const tw = ctx.measureText(label).width + 14;
         const lx = Math.min(Math.max(sx - tw / 2, 0), pw - tw);
-        ctx.fillStyle = cc ?? th.crossLabel; roundRect(ctx, lx, ph + 3, tw, TIME_AXIS_H - 6, 3); ctx.fill();
-        ctx.fillStyle = cc ? '#fff' : th.crossLabelText; ctx.textAlign = 'center'; ctx.fillText(label, lx + tw / 2, ph + TIME_AXIS_H / 2);
+        ctx.fillStyle = cc ?? th.crossLabel; roundRect(ctx, lx, this.axisY + 3, tw, TIME_AXIS_H - 6, 3); ctx.fill();
+        ctx.fillStyle = cc ? '#fff' : th.crossLabelText; ctx.textAlign = 'center'; ctx.fillText(label, lx + tw / 2, this.axisY + TIME_AXIS_H / 2);
       }
     }
   }
@@ -554,7 +614,7 @@ export class Chart {
   // ---------- interaction ----------
   private zone(x: number, y: number): 'plot' | 'price' | 'time' {
     if (x > this.plotW) return 'price';
-    if (y > this.plotH) return 'time';
+    if (y > this.axisY) return 'time';
     return 'plot';
   }
 
@@ -665,7 +725,7 @@ export class Chart {
       case 'cross': {
         this.loupeTrack(p, e.pointerType !== 'mouse');
         const a = this.crossAnchor;
-        this.cross = { x: clamp(a.cx + p.x - a.fx, 0, this.plotW - 1), y: clamp(a.cy + p.y - a.fy, 0, this.plotH - 1) };
+        this.cross = { x: clamp(a.cx + p.x - a.fx, 0, this.plotW - 1), y: clamp(a.cy + p.y - a.fy, 0, this.axisY - 1) };
         this.emitCross(); this.dirtyTop = true; this.schedule();
         break;
       }
@@ -768,6 +828,8 @@ export class Chart {
   }
 
   private emitCross() {
+    // indicator values follow the crosshair (they are painted with the candles)
+    if (this.panes.length || this.mains.length > 0) this.dirtyBase = true;
     if (!this.events.onCrosshair) return;
     if (!this.cross) { this.events.onCrosshair(null, -1); return; }
     const i = Math.round(this.xToIndex(this.cross.x));
@@ -813,4 +875,12 @@ function fmtFull(t: number, interval: number) {
   const M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const date = `${p2(d.getDate())} ${M[d.getMonth()]} '${String(d.getFullYear()).slice(2)}`;
   return interval >= 86400e3 ? date : `${date}  ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+}
+
+/** short numbers for indicator axes: 1.2K, 3.4M, 0.0012 */
+export function fmtInd(v: number) {
+  const a = Math.abs(v);
+  if (a >= 1e9) return (v / 1e9).toFixed(2) + 'B'; if (a >= 1e6) return (v / 1e6).toFixed(2) + 'M'; if (a >= 1e4) return (v / 1e3).toFixed(1) + 'K';
+  if (a >= 100) return v.toFixed(0); if (a >= 1) return v.toFixed(2); if (a === 0) return '0';
+  return v.toPrecision(3);
 }
