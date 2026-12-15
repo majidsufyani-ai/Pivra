@@ -120,7 +120,7 @@ async function load() {
     if (!meta[key]) meta[key] = await src.info(sym);
     const m = meta[key];
     if (isDex(key)) $('lgEx').textContent = `· ${DEX_POOLS[key]?.dex || 'DEX'} · ${chainName(sym.split(':')[0])}`;
-    $('symTxt').textContent = m.base + (isDex(key) ? '' : m.quote); $('symLogo').innerHTML = logo(m.base, 'ic sm', imgOf(key)); document.title = `${m.base} · Pivra`;
+    $('symTxt').textContent = m.base + m.quote; $('symLogo').innerHTML = logo(m.base, 'ic sm', imgOf(key)); document.title = `${m.base} · Pivra`;
     const j = await loadBars(src, sym, state.tf); if (my !== req) return;
     if (!j.length) throw new Error('no candles from ' + src.name);
     chart.pricePrecision = m.pp;
@@ -314,9 +314,9 @@ function setMkt(m: 'ex' | 'dex') {
 const short = (a: string) => a.length > 12 ? a.slice(0, 6) + '…' + a.slice(-4) : a;
 const money = (v: number) => '$' + (v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'K' : v.toFixed(0));
 function dexRow(p: DexPool) {
-  tickers[p.key] = dexTicker(p); pairOf[p.key] = { base: p.base, quote: p.quote };
+  tickers[p.key] = dexTicker(p); pairOf[p.key] = { base: p.base, quote: 'USD' };
   const t = tickers[p.key], c = p.chg;
-  return `<button class="row dexrow" data-s="${esc(p.key)}"><span class="n">${logo(p.base, 'ic', p.img)}<span class="dn2"><span>${esc(p.base)}<span class="q">/${esc(p.quote)}</span></span><small><b class="ch">${esc(chainName(p.net))}</b>${esc(p.dex)} · Liq ${money(p.liq)} · ${esc(short(p.addr))}</small></span></span><span class="p">${p.price ? fmtW(t.c) : '—'}</span><span class="c ${c >= 0 ? 'up' : 'dn'}">${(c >= 0 ? '+' : '') + c.toFixed(2)}%</span></button>`;
+  return `<button class="row dexrow" data-s="${esc(p.key)}"><span class="n">${logo(p.base, 'ic', p.img)}<span class="dn2"><span>${esc(p.base)}<span class="q">/USD</span></span><small><b class="ch">${esc(chainName(p.net))}</b>${esc(p.dex)} · ${esc(p.quote)} pool · Liq ${money(p.liq)} · ${esc(short(p.addr))}</small></span></span><span class="p">${p.price ? fmtW(t.c) : '—'}</span><span class="c ${c >= 0 ? 'up' : 'dn'}">${(c >= 0 ? '+' : '') + c.toFixed(2)}%</span></button>`;
 }
 let dexQ = '', dexT = 0, dexReq = 0;
 function renderDex(force = false) {

@@ -397,7 +397,7 @@ async function gkBars(sym: string, tf: string, end?: number, limit = 1000): Prom
 const ppOf = (v: number) => v >= 1000 ? 2 : v >= 1 ? 4 : v > 0 ? Math.min(12, Math.ceil(-Math.log10(v)) + 4) : 2;
 export const dex: Source = {
   id: 'dex', name: 'DEX', tfs: new Set(Object.keys(GT_TF)),
-  async info(sym) { const p = await gtPool(sym); return { base: p.base, quote: p.quote, pp: ppOf(p.price) }; },
+  async info(sym) { const p = await gtPool(sym); return { base: p.base, quote: 'USD', pp: ppOf(p.price) }; },
   klines: (sym, tf, end) => gkBars(sym, tf, end),
   async tickers() { return {}; },
   // no public live stream for pools: poll gently (the free API allows ~30 calls a minute)
