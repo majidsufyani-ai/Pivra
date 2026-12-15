@@ -403,7 +403,7 @@ const gtTimes: number[] = [], gtLive = new Map<string, Promise<any>>();
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 // background refreshes (live candles, prices, lists) may use only 5 of the 9, so what the user just tapped never waits behind them
 async function gtSlot(bg: boolean) {
-  const cap = bg ? 5 : 9;
+  const cap = bg ? 3 : 9;
   for (;;) {
     const now = Date.now(); while (gtTimes.length && now - gtTimes[0] > 60000) gtTimes.shift();
     if (gtTimes.length < cap) { gtTimes.push(now); return; }
@@ -432,6 +432,24 @@ export async function gtPool(sym: string, maxAge = 15000, bg = false): Promise<D
   const p = gtPools(await gtGet(`${GKT}/networks/${net}/pools/${addr}?${GT_INC}`, bg))[0];
   if (!p) throw new Error('pool not found'); poolCache.set(sym, { t: Date.now(), p }); return p;
 }
+// ---------- live prices of pools from DexScreener's public API (300 calls a minute, many pools per call) ----------
+// so GeckoTerminal's small allowance is kept for candles and lists
+const DS_CHAIN: Record<string, string> = { eth: 'ethereum', bsc: 'bsc', solana: 'solana', base: 'base', arbitrum: 'arbitrum', polygon_pos: 'polygon', avax: 'avalanche', optimism: 'optimism', ton: 'ton', tron: 'tron', 'sui-network': 'sui', blast: 'blast', linea: 'linea', zksync: 'zksync', sonic: 'sonic', hyperevm: 'hyperevm', abstract: 'abstract', unichain: 'unichain' };
+/** prices of pools ("net:addr"), by symbol; pools DexScreener does not know are left out */
+export async function dexPrices(syms: string[]): Promise<Record<string, Tick>> {
+  const out: Record<string, Tick> = {}, byNet: Record<string, string[]> = {};
+  for (const s of syms) { const { net, addr } = gtSym(s); if (DS_CHAIN[net]) (byNet[net] ??= []).push(addr); }
+  await Promise.all(Object.entries(byNet).map(async ([net, addrs]) => {
+    for (let i = 0; i < addrs.length; i += 30) {
+      const j = await getJson(`https://api.dexscreener.com/latest/dex/pairs/${DS_CHAIN[net]}/${addrs.slice(i, i + 30).join(',')}`);
+      for (const p of j?.pairs ?? []) {
+        const c = +p.priceUsd; if (!(c > 0)) continue; const ch = +(p.priceChange?.h24 ?? 0) || 0;
+        const a = addrs.find(x => x.toLowerCase() === String(p.pairAddress).toLowerCase()); if (a) out[`${net}:${a}`] = { c, o: c / (1 + ch / 100), v: +(p.volume?.h24 ?? 0) || 0 };
+      }
+    }
+  }));
+  return out;
+}
 export const dexTicker = (p: DexPool): Tick => ({ c: p.price, o: p.price / (1 + p.chg / 100), v: p.vol });
 export async function dexTrending(): Promise<DexPool[]> { return gtPools(await gtGet(`${GKT}/networks/trending_pools?${GT_INC}&page=1`)); }
 // ---------- Discover: trending, new, gainers, losers, top volume (cached a minute — the free API allows ~30 calls a minute) ----------
@@ -439,20 +457,22 @@ export type DiscKind = 'trending' | 'new' | 'gainers' | 'losers' | 'volume';
 const discCache = new Map<string, { t: number; v: DexPool[] }>();
 let discBg = false;
 async function gtList(path: string): Promise<DexPool[]> {
-  const hit = discCache.get(path); if (hit && Date.now() - hit.t < 120000) return hit.v;
-  const v = gtPools(await gtGet(`${GKT}${path}${path.includes('?') ? '&' : '?'}${GT_INC}`, discBg)); discCache.set(path, { t: Date.now(), v }); return v;
+  const hit = discCache.get(path);
+  if (hit) { if (Date.now() - hit.t > 300000 && !discLoading.has(path)) { discLoading.add(path); gtFetchList(path, true).catch(() => {}).finally(() => discLoading.delete(path)); } return hit.v; }
+  return gtFetchList(path, discBg);
+}
+const discLoading = new Set<string>();
+async function gtFetchList(path: string, bg: boolean): Promise<DexPool[]> {
+  const v = gtPools(await gtGet(`${GKT}${path}${path.includes('?') ? '&' : '?'}${GT_INC}`, bg)); discCache.set(path, { t: Date.now(), v }); return v;
 }
 const uniq = (a: DexPool[]) => { const s = new Set<string>(); return a.filter(p => !s.has(p.key) && (s.add(p.key), true)); };
 export async function dexDiscover(kind: DiscKind, net: string, win: Win, bg = false): Promise<DexPool[]> {
   discBg = bg;
-  const base = net === 'all' ? '/networks' : `/networks/${net}`, dur = win === 'm5' ? '5m' : win === 'h1' ? '1h' : win === 'h6' ? '6h' : '24h';
+  const base = net === 'all' ? '/networks' : `/networks/${net}`;
   if (kind === 'new') return gtList(`${base}/new_pools?page=1`);
-  if (kind === 'trending') return gtList(`${base}/trending_pools?duration=${dur}&page=1`);
-  // the rest are built from the busiest pools we can see, keeping only pools with real liquidity (filters out most scams)
-  // one call: the trending list (shared with the Trending tab through the cache), plus the top-volume list for a single chain
-  const pools = net === 'all'
-    ? await gtList(`/networks/trending_pools?duration=${dur}&page=1`)
-    : uniq((await Promise.all([gtList(`${base}/trending_pools?duration=${dur}&page=1`), kind === 'volume' ? gtList(`${base}/pools?sort=h24_volume_usd_desc&page=1`).catch(() => []) : Promise.resolve([])])).flat());
+  const pools = await gtList(`${base}/trending_pools?page=1`);
+  if (kind === 'trending') return pools;
+  // gainers, losers and volume come from the same list, keeping only pools with real liquidity (filters out most scams)
   const ok = pools.filter(p => p.liq >= 10000), c = (p: DexPool) => p.st?.chg[win] ?? p.chg, v = (p: DexPool) => p.st?.vol[win] ?? p.vol;
   if (kind === 'gainers') return ok.filter(p => c(p) > 0).sort((a, z) => c(z) - c(a));
   if (kind === 'losers') return ok.filter(p => c(p) < 0).sort((a, z) => c(a) - c(z));
@@ -474,8 +494,9 @@ export const dex: Source = {
   klines: (sym, tf, end) => gkBars(sym, tf, end),
   async tickers() { return {}; },
   // no public live stream for pools: poll gently (the free API allows ~30 calls a minute)
-  streamKlines: (sym, tf, onBar, onStatus) => pollKlines(() => gkBars(sym, tf, undefined, 3, true), onBar, onStatus, 30000),
-  streamTicker: (sym, onTick) => pollTicker(async () => dexTicker(await gtPool(sym, 90000, true)), onTick, 90000),
+  streamKlines: (sym, tf, onBar, onStatus) => pollKlines(() => gkBars(sym, tf, undefined, 3, true), onBar, onStatus, 60000),
+  // price every 10 s from DexScreener; GeckoTerminal only if DexScreener does not have the pool
+  streamTicker: (sym, onTick) => pollTicker(async () => (await dexPrices([sym]).catch(() => ({} as Record<string, Tick>)))[sym] ?? dexTicker(await gtPool(sym, 90000, true)), onTick, 10000),
 };
 
 export const SOURCES: Source[] = [binance, bybit, okx, coinbase, bitget, kucoin, gate, mexc];

@@ -3,7 +3,7 @@ import { mountDrawingUI } from './drawui';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
 import { Indicators, DEFS, DEF, type Inst } from './indicators';
 import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone } from './layout';
-import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, dexDiscover, type DexPool, type DiscKind, type Win } from './sources';
+import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, dexDiscover, dexPrices, type DexPool, type DiscKind, type Win } from './sources';
 
 let lastErr = '';
 const $ = (id: string) => document.getElementById(id)!;
@@ -122,6 +122,7 @@ chart.events.onCrosshair = (b, i) => { paintLegend(b); indLegend(b ? i : -1); if
 let remoteCross = false;
 chart.events.onViewChange = () => { $('latest').classList.toggle('show', !chart.isAtLatest()); };
 
+const barCache = new Map<string, { t: number; b: any[] }>();
 async function load() {
   const my = ++req; closeWs();
   $('load').style.display = 'grid'; $('load').textContent = 'Loading…';
@@ -133,7 +134,8 @@ async function load() {
     const m = meta[key];
     if (isDex(key)) $('lgEx').textContent = `· ${DEX_POOLS[key]?.dex || 'DEX'} · ${chainName(sym.split(':')[0])}`;
     $('symTxt').textContent = m.base + m.quote; $('symLogo').innerHTML = logo(m.base, 'ic sm', imgOf(key)); document.title = `${m.base} · Pivra`;
-    let j = await loadBars(src, sym, state.tf); if (my !== req) return;
+    const ck = key + '|' + state.tf, cached = isDex(key) ? barCache.get(ck) : undefined;
+    let j = cached && Date.now() - cached.t < 600000 ? cached.b : await loadBars(src, sym, state.tf); if (my !== req) return;
     if (isDex(key) && j.length < 3 && state.tf !== '1m') {
       // a brand-new pair has almost no history on big timeframes: drop to 1-minute candles
       const m1 = await loadBars(src, sym, '1m').catch(() => []); if (my !== req) return;
@@ -145,6 +147,7 @@ async function load() {
       if (p > 0) { const ms = tfMs(state.tf); j = [{ t: Math.floor(Date.now() / ms) * ms, o: p, h: p, l: p, c: p, v: 0 }]; toast('No trades recorded yet — the chart fills in as trades come'); }
     }
     if (!j.length) throw new Error('no candles from ' + src.name);
+    if (isDex(key) && !cached) barCache.set(key + '|' + state.tf, { t: Date.now(), b: j });
     chart.pricePrecision = m.pp;
     chart.setData(j, tfMs(state.tf));
     try { indLegend(-1); } catch { /* legend not ready yet */ }
@@ -436,7 +439,13 @@ function pick(s: string, remote = false) { if (s === state.symbol) return; if (C
 function subTicker() {
   if (stopTick) stopTick();
   const key = state.symbol, { src, sym } = cur();
-  stopTick = src.streamTicker(sym, t => { tickers[key] = { c: Date.now() - lastTrade.t < 3000 && lastTrade.p ? lastTrade.p : t.c, o: t.o, v: t.v }; if (key === state.symbol) paintPrice(); });
+  stopTick = src.streamTicker(sym, t => {
+    tickers[key] = { c: Date.now() - lastTrade.t < 3000 && lastTrade.p ? lastTrade.p : t.c, o: t.o, v: t.v }; if (key !== state.symbol) return;
+    // on-chain pools: the fast price feed also moves the last candle (full candles still come every minute)
+    const last = chart.bars[chart.bars.length - 1], p = t.c, ms = tfMs(state.tf);
+    if (isDex(key) && last && p > 0) { const now = Math.floor(Date.now() / ms) * ms; chart.update(now > last.t ? { t: now, o: last.c, h: Math.max(last.c, p), l: Math.min(last.c, p), c: p, v: 0 } : { ...last, h: Math.max(last.h, p), l: Math.min(last.l, p), c: p }); }
+    paintPrice();
+  });
 }
 
 renderTfs(); load(); loadAll(); subTicker(); setInterval(loadAll, 60000);
@@ -594,11 +603,14 @@ function wlLive(on: boolean) {
   clearInterval(wlTimer); wlTimer = 0; if (!on) return;
   const tick = async () => {
     const dexKeys = wlCur().items.filter(isDex); if (!dexKeys.length) return;
-    const batch = [dexKeys[wlTurn % dexKeys.length]]; wlTurn++;
-    await Promise.allSettled(batch.map(async k => { const p = await gtPool(parseSym(k).sym, 15000, true); tickers[k] = dexTicker(p); }));
+    // every pool in one DexScreener call; GeckoTerminal (slowly, one at a time) only for pools DexScreener does not know
+    const got = await dexPrices(dexKeys.map(k => parseSym(k).sym)).catch(() => ({} as Record<string, { c: number; o: number; v: number }>));
+    for (const k of dexKeys) { const t = got[parseSym(k).sym]; if (t) tickers[k] = t; }
+    const miss = dexKeys.filter(k => !got[parseSym(k).sym]);
+    if (miss.length) { const k = miss[wlTurn++ % miss.length]; await gtPool(parseSym(k).sym, 60000, true).then(p => { tickers[k] = dexTicker(p); }).catch(() => {}); }
     queueRows();
   };
-  tick(); wlTimer = window.setInterval(tick, 20000);
+  tick(); wlTimer = window.setInterval(tick, 8000);
 }
 let wlFormMode: 'new' | 'ren' = 'new';
 function wlForm(mode: 'new' | 'ren') {
@@ -648,7 +660,7 @@ $('discBtn').addEventListener('click', e => { e.stopPropagation(); openDisc(); }
 $('discClose').addEventListener('click', () => closeSheets());
 $('discTabs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-k]'); if (b && b.dataset.k !== disc.k) { disc.k = b.dataset.k as DiscKind; $('discRes').scrollTop = 0; renderDisc(); } });
 $('discNets').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-n]'); if (b && b.dataset.n !== disc.net) { disc.net = b.dataset.n!; $('discRes').scrollTop = 0; renderDisc(); } });
-$('discWin').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-w]'); if (b && b.dataset.w !== disc.w) { disc.w = b.dataset.w as Win; renderDisc(); } });
+$('discWin').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-w]'); if (b && b.dataset.w !== disc.w) { disc.w = b.dataset.w as Win; renderDisc(true); } });
 $('discRes').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (!r) return; pick(r.dataset.s!); closeSheets(); });
 $('wlClose').addEventListener('click', () => closeSheets());
 $('wlAdd').addEventListener('click', () => { wlAdding = true; openSheet('srch'); });
