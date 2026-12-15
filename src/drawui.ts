@@ -46,19 +46,24 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
     <label class="dfoot"><span>${svg(UTIL.pencil)}Show favorites on chart</span><input type="checkbox" id="dFavBar"><i class="sw"></i></label>
   </div>
   <div class="dfavs" id="dFavs"></div>
-  <div class="dpill" id="dPill"><span id="dPillTxt"></span><button id="dPillX" aria-label="Cancel">${svg(UTIL.close)}</button></div>
+  <div class="dpill" id="dPill"><span id="dPillTxt"></span><button class="ddone" id="dDone">Done</button><button id="dPillX" aria-label="Cancel">${svg(UTIL.close)}</button></div>
   <div class="dbar" id="dBar">
     <button id="dbColor" aria-label="Colour"><i class="sw2" id="dbSw"></i></button>
     <button id="dbWidth" aria-label="Line width"><i class="lw" id="dbLw"></i></button>
     <button id="dbDash" aria-label="Line style">${svg('<path d="M4 14h20"/>')}</button>
     <button id="dbLock" aria-label="Lock"></button>
+    <button id="dbText" aria-label="Edit text">${svg('<path d="M7 7h14M14 7v15M11 22h6"/>')}</button>
     <button id="dbClone" aria-label="Clone">${svg(UTIL.clone)}</button>
     <button id="dbDel" aria-label="Delete">${svg(UTIL.trash)}</button>
   </div>
   <div class="dsnack" id="dSnack"><span id="dSnackTxt"></span><button id="dSnackUndo">Undo</button></div>
+  <div class="dsheet dsmall" id="dText"><div class="dgrab"></div><div class="dhead"><b id="dTextH">Text</b><button class="dx" id="dTextX" aria-label="Close">${svg(UTIL.close)}</button></div>
+    <div class="dtxt"><textarea id="dTextIn" rows="4" spellcheck="false"></textarea><p class="dhint" id="dTextHint"></p><button class="dok" id="dTextOk">Save</button></div></div>
+  <div class="dsheet dsmall" id="dPick"><div class="dgrab"></div><div class="dhead"><b id="dPickH">Emojis</b><button class="dx" id="dPickX" aria-label="Close">${svg(UTIL.close)}</button></div><div class="dpick" id="dPickG"></div></div>
+  <input type="file" id="dImg" accept="image/*" style="display:none">
   <div class="dpal" id="dPal">${PALETTE.map(c => `<button data-c="${c}" style="background:${c}"></button>`).join('')}</div>`;
   const main = document.querySelector('.main')!;
-  for (const el of Array.from(host.children)) (el.classList.contains('dsheet') ? document.body : main).appendChild(el);
+  for (const el of Array.from(host.children)) (el.classList.contains('dsheet') || el.tagName === 'INPUT' ? document.body : main).appendChild(el);
 
   // ---------- sheet ----------
   const card = (tl: Tool) => {
@@ -102,7 +107,9 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
   }
   const open = () => { query = ''; ($('dQ') as HTMLInputElement).value = ''; renderBody(); $('dsheet').classList.add('open'); $('veil').classList.add('open'); requestAnimationFrame(() => $('dTabs').querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' })); };
   const close = () => { $('dsheet').classList.remove('open'); $('veil').classList.remove('open'); };
-  $('veil').addEventListener('click', close);
+  // the tap that opened a sheet also sends a click to the backdrop right after: ignore it
+  let sheetAt = 0;
+  $('veil').addEventListener('click', () => { if (Date.now() - sheetAt < 500) return; close(); for (const id of ['dText', 'dPick']) document.getElementById(id)?.classList.remove('open'); });
   $('dClose').addEventListener('click', close);
   $('dQ').addEventListener('input', e => { query = (e.target as HTMLInputElement).value.trim(); renderBody(); });
   $('dTabs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]'); if (!b) return; tab = b.dataset.tab!; store.set('dtab', tab); query = ''; ($('dQ') as HTMLInputElement).value = ''; renderBody(); });
@@ -119,9 +126,52 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
     if (c) {
       const tl = TOOL[c.dataset.tool!];
       if (!tl.ready) { toast(`${tl.name} — coming in the next update`); return; }
-      dw.startTool(tl.id); close();
+      close(); begin(tl);
     }
   });
+  /** start a tool; emoji, sticker, icon and image tools ask for their choice first */
+  function begin(tl: Tool) {
+    if (tl.pick === 'image') { ($('dImg') as HTMLInputElement).value = ''; $('dImg').click(); return; }
+    if (tl.pick) { openPick(tl); return; }
+    dw.startTool(tl.id);
+  }
+  const PICKS: Record<string, string[]> = {
+    emoji: ['🚀', '🔥', '💎', '🌙', '📈', '📉', '💰', '🐂', '🐻', '🐋', '⚡', '✅', '❌', '⚠️', '🎯', '👀', '😀', '😂', '😎', '🤔', '😱', '😭', '🥳', '🙏', '👍', '👎', '💪', '🤝', '🎉', '⭐', '❤️', '💔', '🧠', '🦄', '🏆', '⏰', '📌', '📊', '💡', '🔔', '💸', '🪙', '🤑', '😴', '🤯', '🫡', '🙈', '🛑'],
+    sticker: ['🚀', '🐂', '🐻', '🐋', '💎', '🔥', '🌙', '📈', '📉', '🎯', '🏆', '💰', '🦄', '⚡', '🤑', '😱'],
+    icon: ['★', '☆', '♥', '✓', '✕', '✚', '⚑', '▲', '▼', '◆', '●', '■', '⚠', '⚡', '☀', '☾', '♛', '⊕', '⊗', '↑', '↓', '→', '←', '$'],
+  };
+  let pickTool: Tool | null = null;
+  function openPick(tl: Tool) {
+    pickTool = tl; $('dPickH').textContent = tl.name;
+    $('dPickG').innerHTML = PICKS[tl.pick!].map(g => `<button data-g="${esc(g)}" class="${tl.pick === 'icon' ? 'mono' : ''}">${esc(g)}</button>`).join('');
+    $('dPick').classList.add('open'); $('veil').classList.add('open'); sheetAt = Date.now();
+  }
+  const closePick = () => { $('dPick').classList.remove('open'); $('veil').classList.remove('open'); };
+  $('dPickX').addEventListener('click', closePick);
+  $('dPickG').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-g]'); if (!b || !pickTool) return; dw.glyph = b.dataset.g!; closePick(); dw.startTool(pickTool.id); });
+  // image: shrink it (max 480px) so it fits in the browser's storage, then place it
+  $('dImg').addEventListener('change', () => {
+    const f = ($('dImg') as HTMLInputElement).files?.[0]; if (!f) return;
+    const r = new FileReader();
+    r.onload = () => { const im = new Image(); im.onload = () => { const k = Math.min(1, 480 / Math.max(im.width, im.height)); const c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext('2d')!.drawImage(im, 0, 0, c.width, c.height); dw.glyph = c.toDataURL('image/jpeg', 0.82); dw.startTool('image'); toast('Tap where the image should go'); }; im.src = String(r.result); };
+    r.readAsDataURL(f);
+  });
+
+  // ---------- text editor ----------
+  let textId = '';
+  dw.onNeedText = (d, fresh) => {
+    textId = d.id; const tl = TOOL[d.type];
+    $('dTextH').textContent = tl.name; ($('dTextIn') as HTMLTextAreaElement).value = fresh && d.text === tl.text && d.type !== 'table' ? '' : d.text ?? '';
+    ($('dTextIn') as HTMLTextAreaElement).placeholder = tl.text || 'Text';
+    $('dTextHint').textContent = d.type === 'table' ? 'One row per line · separate cells with |' : '';
+    $('dText').classList.add('open'); $('veil').classList.add('open'); sheetAt = Date.now();
+    setTimeout(() => $('dTextIn').focus(), 260);
+  };
+  const closeText = () => { $('dText').classList.remove('open'); $('veil').classList.remove('open'); (document.activeElement as HTMLElement)?.blur?.(); };
+  $('dTextX').addEventListener('click', closeText);
+  $('dTextOk').addEventListener('click', () => { const v = ($('dTextIn') as HTMLTextAreaElement).value; const d = dw.list.find(x => x.id === textId); if (d) dw.setText(d.id, v.trim() ? v : (TOOL[d.type].text ?? '')); closeText(); });
+  $('dbText').addEventListener('click', () => { const d = dw.selected(); if (d) dw.onNeedText(d, false); });
+  $('dDone').addEventListener('click', () => dw.finishOpen());
   function utilAction(id: string) {
     switch (id) {
       case 'measure': dw.startTool('measure'); close(); return;
@@ -153,7 +203,7 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tool]'); if (!b) return;
     const tl = TOOL[b.dataset.tool!];
     if (!tl.ready) { toast(`${tl.name} — coming in the next update`); return; }
-    dw.startTool(dw.tool === tl.id ? null : tl.id);
+    if (dw.tool === tl.id) dw.startTool(null); else begin(tl);
   });
 
   // ---------- hint pill + selection toolbar ----------
@@ -170,6 +220,7 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
   function sync() {
     const hint = dw.hintText();
     $('dPill').classList.toggle('show', !!hint);
+    $('dDone').style.display = dw.canFinish() ? '' : 'none';
     $('dPillTxt').textContent = hint;
     const d = dw.selected();
     bar.classList.toggle('show', !!d);
@@ -179,6 +230,7 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
       $('dbLw').style.height = d.s.w + 'px';
       $('dbDash').innerHTML = svg(`<path d="M4 14h20" stroke-width="2" ${d.s.d === 1 ? 'stroke-dasharray="5 3"' : d.s.d === 2 ? 'stroke-dasharray="1.5 3"' : ''}/>`);
       $('dbLock').innerHTML = svg(d.lock ? UTIL.lock : UTIL.unlock); $('dbLock').classList.toggle('on', !!d.lock);
+      $('dbText').style.display = TOOL[d.type]?.text != null ? '' : 'none';
     }
     renderFavs();
   }
@@ -195,6 +247,7 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
     if (document.activeElement?.tagName === 'INPUT') return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? dw.redo() : dw.undo(); }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && dw.selected()) dw.remove(dw.selected()!.id);
+    else if (e.key === 'Enter' && dw.canFinish()) dw.finishOpen();
     else if (e.key === 'Escape') { if (dw.tool || dw.eraser) { dw.startTool(null); dw.setEraser(false); } close(); }
   });
   sync();

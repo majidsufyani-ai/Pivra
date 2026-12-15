@@ -332,7 +332,7 @@ $('srchClose').addEventListener('click', () => closeSheets());
 $('q').addEventListener('input', renderRes);
 $('q').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Enter') { const f = $('res').querySelector<HTMLElement>('[data-s]'); if (f) { pick(f.dataset.s!); closeSheets(); } } });
 $('res').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (r) { pick(r.dataset.s!); closeSheets(); } });
-$('veil').addEventListener('click', closeSheets);
+$('veil').addEventListener('click', () => { if (document.querySelector('#dText.open,#dPick.open')) return; closeSheets(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); else if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); openSheet('srch'); } });
 function pick(s: string) { if (s === state.symbol) return; state.symbol = s; store.set('symbol', s); drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
 function subTicker() {

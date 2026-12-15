@@ -3,7 +3,7 @@ import type { Chart, Overlay } from './engine';
 // ---------- model ----------
 export interface Pt { t: number; p: number }
 export interface Style { c: string; w: number; d: 0 | 1 | 2 }
-export interface Dwg { id: string; type: string; pts: Pt[]; s: Style; lock?: boolean }
+export interface Dwg { id: string; type: string; pts: Pt[]; s: Style; lock?: boolean; text?: string; x?: any }
 type XY = [number, number];
 
 type Prim =
@@ -11,7 +11,11 @@ type Prim =
   | { k: 'poly'; pts: XY[]; close?: boolean; fill?: string; stroke?: boolean; dash?: number[]; c?: string; w?: number; hitFill?: boolean; nohit?: boolean }
   | { k: 'ell'; cx: number; cy: number; rx: number; ry: number; fill?: string; a0?: number; a1?: number; stroke?: boolean; hitFill?: boolean; nohit?: boolean; c?: string; dash?: number[] }
   | { k: 'text'; x: number; y: number; s: string; al?: CanvasTextAlign; bl?: CanvasTextBaseline; c?: string; bg?: string; font?: string }
-  | { k: 'box'; x: number; y: number; lines: string[]; bg: string; lh: number };
+  | { k: 'box'; x: number; y: number; lines: string[]; bg: string; lh: number }
+  /** text block: anchored by (x,y) with al (l|c|r) and va (t|m|b); optional background, border and tail to a point */
+  | { k: 'label'; x: number; y: number; lines: string[]; fg: string; bg?: string; border?: string; font?: string; al?: 'l' | 'c' | 'r'; va?: 't' | 'm' | 'b'; pad?: number; radius?: number; tail?: XY; grid?: boolean }
+  | { k: 'img'; x: number; y: number; w: number; h: number; src: string }
+  | { k: 'glyph'; x: number; y: number; s: string; size: number; c?: string; ring?: boolean };
 
 export interface View {
   ch: Chart; w: number; h: number;
@@ -25,6 +29,14 @@ export interface Tool {
   geom?(P: XY[], d: Dwg, v: View): Prim[];
   /** tools placed with one tap that create more points (positions) */
   init?(pt: Pt, v: View): Pt[];
+  /** called once when the drawing is finished (e.g. copy bars) */
+  finish?(d: Dwg, v: View): void;
+  /** drawn with the finger directly (brush, highlighter) */
+  free?: boolean;
+  /** has editable text; default text */
+  text?: string;
+  /** needs a choice before placing (emoji, icon, sticker, image) */
+  pick?: 'emoji' | 'sticker' | 'icon' | 'image';
   handles?(P: XY[], d: Dwg, v: View): XY[];
   setHandle?(d: Dwg, i: number, pt: Pt, v: View): void;
 }
@@ -439,7 +451,8 @@ type Gesture =
   | { k: 'place'; a: { cx: number; cy: number; fx: number; fy: number }; moved: boolean }
   | { k: 'placeMouse'; sx: number; sy: number; moved: boolean }
   | { k: 'handle'; i: number; ox: number; oy: number; fx: number; fy: number; touch: boolean; moved: boolean }
-  | { k: 'body'; orig: Pt[]; fx: number; fy: number; moved: boolean };
+  | { k: 'body'; orig: Pt[]; fx: number; fy: number; moved: boolean }
+  | { k: 'free' };
 
 export interface Store { get<T>(k: string, d: T): T; set(k: string, v: unknown): void }
 
@@ -460,6 +473,7 @@ export class Drawings implements Overlay {
   styles: Record<string, Style>;
 
   constructor(private ch: Chart, private store: Store) {
+    imgRedraw = () => ch.redraw();
     this.magnet = store.get<0 | 1 | 2>('magnet', 0);
     this.keep = store.get('keepDraw', false);
     this.styles = store.get<Record<string, Style>>('dstyles', {});
@@ -496,9 +510,16 @@ export class Drawings implements Overlay {
   startTool(id: string | null) {
     this.cancelDraft();
     this.tool = id; this.eraser = false; this.sel = null; this.hidden = false;
-    if (id && this.touchUI) { const c = this.ch.getCross(); this.ch.setCross(c ?? { x: this.ch.plotWidth * 0.55, y: this.ch.plotHeight * 0.5 }); }
+    if (id && this.touchUI && !(TOOL[id]?.free)) { const c = this.ch.getCross(); this.ch.setCross(c ?? { x: this.ch.plotWidth * 0.55, y: this.ch.plotHeight * 0.5 }); }
     this.syncCross(); this.ch.redraw(); this.onChange();
   }
+  /** chosen emoji / icon / image for the next placement */
+  glyph = '';
+  /** finish an open-ended drawing (Path, Polyline, Ghost feed) */
+  canFinish() { const d = this.draft; return !!d && this.toolOf(d).n === 0 && this.placed >= 2; }
+  finishOpen() { if (this.canFinish()) this.finalize(this.draft!, this.placed); this.ch.redraw(); }
+  setText(id: string, text: string) { const d = this.list.find(x => x.id === id); if (!d) return; this.snapshot(); d.text = text; this.after(); }
+  onNeedText: (d: Dwg, fresh: boolean) => void = () => {};
   cancelDraft() { this.draft = null; this.placed = 0; this.g = { k: 'none' }; if (this.touchUI) this.ch.setCross(null); }
   private syncCross() { const tl = this.tool ? (this.tool === 'measure' ? MEASURE : TOOL[this.tool]) : null; this.ch.crossColor = tl ? (this.styles[tl.id]?.c ?? tl.c ?? BLUE) : null; }
   setEraser(on: boolean) { this.cancelDraft(); this.tool = null; this.ch.crossColor = null; this.eraser = on; this.sel = null; this.ch.redraw(); this.onChange(); }
@@ -522,8 +543,9 @@ export class Drawings implements Overlay {
   hintText() {
     if (this.eraser) return 'Eraser: tap a drawing to remove it';
     if (!this.tool) return '';
-    if (this.touchUI) { const tl0 = this.tool === 'measure' ? MEASURE : TOOL[this.tool]; const n0 = Math.max(1, tl0.n); return `${tl0.name} · point ${Math.min(this.placed + 1, n0)} of ${n0}`; }
     const tl = this.tool === 'measure' ? MEASURE : TOOL[this.tool];
+    if (tl.free) return `${tl.name} · draw with your finger`;
+    if (tl.n === 0) return `${tl.name} · point ${this.placed + 1}` + (this.placed >= 2 ? ' · tap Done to finish' : '');
     const n = Math.max(1, tl.n);
     return `${tl.name} · point ${Math.min(this.placed + 1, n)} of ${n}`;
   }
@@ -586,8 +608,7 @@ export class Drawings implements Overlay {
     const ps = this.prims(d, v);
     const dash = d.s.d === 1 ? [7, 5] : d.s.d === 2 ? [2, 4] : [];
     for (const p of ps) {
-      if (p.k === 'box') { /* drawn below */ }
-      ctx.strokeStyle = p.k !== 'text' && p.k !== 'box' && p.c ? p.c : d.s.c; ctx.lineWidth = (p.k === 'line' || p.k === 'poly') && p.w ? p.w : d.s.w;
+      ctx.strokeStyle = (p.k === 'line' || p.k === 'poly' || p.k === 'ell') && p.c ? p.c : d.s.c; ctx.lineWidth = (p.k === 'line' || p.k === 'poly') && p.w ? p.w : d.s.w;
       ctx.globalAlpha = p.k === 'line' && p.alpha != null ? p.alpha : 1;
       if (p.k === 'line') { ctx.setLineDash(p.dash ?? dash); ctx.beginPath(); ctx.moveTo(p.a[0], p.a[1]); ctx.lineTo(p.b[0], p.b[1]); ctx.stroke(); }
       else if (p.k === 'poly') {
@@ -597,6 +618,13 @@ export class Drawings implements Overlay {
       } else if (p.k === 'ell') {
         ctx.setLineDash(p.dash ?? dash); ctx.beginPath(); ctx.ellipse(p.cx, p.cy, Math.max(0.5, p.rx), Math.max(0.5, p.ry), 0, p.a0 ?? 0, p.a1 ?? Math.PI * 2);
         if (p.fill) { ctx.fillStyle = p.fill; ctx.fill(); } if (p.stroke !== false) ctx.stroke();
+      } else if (p.k === 'label') { this.paintLabel(ctx, p);
+      } else if (p.k === 'img') {
+        const im = imgCache(p.src); if (im.complete && im.naturalWidth) ctx.drawImage(im, p.x, p.y, p.w, p.h); else { ctx.strokeStyle = '#787b86'; ctx.strokeRect(p.x, p.y, p.w, p.h); }
+      } else if (p.k === 'glyph') {
+        ctx.setLineDash([]); ctx.font = `${p.size}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",Inter,system-ui,sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        if (p.ring) { ctx.beginPath(); ctx.arc(p.x, p.y, p.size * 0.72, 0, Math.PI * 2); ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(0,0,0,.25)'; ctx.stroke(); }
+        ctx.fillStyle = p.c ?? '#fff'; ctx.fillText(p.s, p.x, p.y + p.size * 0.05);
       } else if (p.k === 'box') {
         ctx.setLineDash([]); ctx.font = '12px Inter, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         const w = Math.max(...p.lines.map(l => ctx.measureText(l).width)) + 20, h = p.lines.length * p.lh + 8;
@@ -618,6 +646,35 @@ export class Drawings implements Overlay {
     }
   }
 
+  private paintLabel(ctx: CanvasRenderingContext2D, p: Extract<Prim, { k: 'label' }>) {
+    const b = labelBox(p), pad = p.pad ?? 8, r = p.radius ?? 4;
+    ctx.setLineDash([]); ctx.font = p.font ?? '13px Inter, system-ui, sans-serif'; ctx.textBaseline = 'middle';
+    if (p.bg || p.border) {
+      if (p.tail) {
+        // speech-bubble tail toward the anchor point
+        const cx = clamp(p.tail[0], b.x + 10, b.x + b.w - 10), below = p.tail[1] > b.y + b.h, above = p.tail[1] < b.y;
+        if (below || above) { const by = below ? b.y + b.h : b.y; ctx.beginPath(); ctx.moveTo(cx - 6, by); ctx.lineTo(p.tail[0], p.tail[1]); ctx.lineTo(cx + 6, by); ctx.closePath(); ctx.fillStyle = p.bg ?? '#000'; ctx.fill(); if (p.border) { ctx.strokeStyle = p.border; ctx.lineWidth = 1; ctx.stroke(); } }
+      }
+      rr(ctx, b.x, b.y, b.w, b.h, r);
+      if (p.bg) { ctx.fillStyle = p.bg; ctx.fill(); }
+      if (p.border) { ctx.strokeStyle = p.border; ctx.lineWidth = 1; ctx.stroke(); }
+    }
+    ctx.fillStyle = p.fg;
+    if (p.grid) {
+      // table: rows split by new lines, cells by |
+      const rows = p.lines.map(l => l.split('|')), cols = Math.max(...rows.map(r2 => r2.length)), cw = b.w / cols, rh = b.h / rows.length;
+      ctx.strokeStyle = p.border ?? '#787b86'; ctx.lineWidth = 1; ctx.beginPath();
+      for (let i = 1; i < cols; i++) { ctx.moveTo(b.x + i * cw, b.y); ctx.lineTo(b.x + i * cw, b.y + b.h); }
+      for (let j = 1; j < rows.length; j++) { ctx.moveTo(b.x, b.y + j * rh); ctx.lineTo(b.x + b.w, b.y + j * rh); }
+      ctx.stroke(); ctx.textAlign = 'center';
+      rows.forEach((r2, j) => r2.forEach((c, i) => ctx.fillText(c.trim(), b.x + (i + 0.5) * cw, b.y + (j + 0.5) * rh)));
+      return;
+    }
+    ctx.textAlign = p.al === 'c' ? 'center' : p.al === 'r' ? 'right' : 'left';
+    const tx = p.al === 'c' ? b.x + b.w / 2 : p.al === 'r' ? b.x + b.w - pad : b.x + pad;
+    p.lines.forEach((l, i) => ctx.fillText(l, tx, b.y + pad + LH * (i + 0.5)));
+  }
+
   // ----- hit testing -----
   private hit(x: number, y: number, tol: number): Dwg | null {
     if (this.hidden) return null;
@@ -637,6 +694,9 @@ export class Drawings implements Overlay {
         }
         if (p.k === 'text' && Math.abs(y - p.y) < 10 && Math.abs(x - p.x) < 60) return d;
         if (p.k === 'box' && y >= p.y && y <= p.y + p.lines.length * p.lh + 8 && Math.abs(x - p.x) < 80) return d;
+        if (p.k === 'label') { const b = labelBox(p); if (x >= b.x - 4 && x <= b.x + b.w + 4 && y >= b.y - 4 && y <= b.y + b.h + 4) return d; }
+        if (p.k === 'img' && x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h) return d;
+        if (p.k === 'glyph' && Math.hypot(x - p.x, y - p.y) <= p.size * 0.7 + tol) return d;
       }
     }
     return null;
@@ -668,6 +728,7 @@ export class Drawings implements Overlay {
     }
     if (this.tool) {
       const tl = this.tool === 'measure' ? MEASURE : TOOL[this.tool];
+      if (tl.free) { this.draft = null; this.ensureDraft(tl, this.raw(pt.x, pt.y)); this.g = { k: 'free' }; this.ch.redraw(); return true; }
       if (touch) {
         const c = this.ch.getCross() ?? { x: pt.x, y: pt.y };
         this.g = { k: 'place', a: { cx: c.x, cy: c.y, fx: pt.x, fy: pt.y }, moved: false };
@@ -706,7 +767,10 @@ export class Drawings implements Overlay {
 
   move(pt: { x: number; y: number }, e: PointerEvent) {
     const g = this.g; const ch = this.ch;
-    if (g.k === 'place') {
+    if (g.k === 'free') {
+      const d = this.draft; if (!d) return; const lp = d.pts[d.pts.length - 1];
+      if (Math.hypot(ch.timeToX(lp.t) - pt.x, ch.py(lp.p) - pt.y) > 2) d.pts.push(this.raw(pt.x, pt.y));
+    } else if (g.k === 'place') {
       const c = { x: clamp(g.a.cx + pt.x - g.a.fx, 0, ch.plotWidth - 1), y: clamp(g.a.cy + pt.y - g.a.fy, 0, ch.plotHeight - 1) };
       if (Math.hypot(pt.x - g.a.fx, pt.y - g.a.fy) > 4) g.moved = true;
       ch.setCross(c);
@@ -731,7 +795,8 @@ export class Drawings implements Overlay {
 
   up(pt: { x: number; y: number }, e: PointerEvent) {
     const g = this.g; this.g = { k: 'none' };
-    if (g.k === 'place') {
+    if (g.k === 'free') { const d = this.draft; if (d && d.pts.length >= 2) this.finalize(d, d.pts.length); else this.draft = null; }
+    else if (g.k === 'place') {
       // a tap places a point at the crosshair (never under the finger);
       // dragging between taps only moves the cursor, so the drawing follows until the last tap
       if (!g.moved) {
@@ -756,27 +821,59 @@ export class Drawings implements Overlay {
     if (this.draft) return;
     const s = this.styles[tl.id] ?? { c: tl.c ?? BLUE, w: 1, d: 0 as const };
     this.draft = { id: uid(), type: tl.id, pts: [live], s: { ...s } }; this.placed = 0;
+    if (tl.pick) this.draft.text = this.glyph; else if (tl.text != null) this.draft.text = tl.text;
   }
+  /** an exact point under the finger (freehand: no snapping to candles) */
+  private raw(x: number, y: number): Pt { return { t: this.ch.indexToTime(this.ch.xToIndex(x)), p: this.ch.yp(y) }; }
   private commitPoint() {
     const d = this.draft; if (!d) return;
     const tl = this.toolOf(d);
-    // ignore a point dropped exactly on the previous one (would make an empty drawing)
-    if (this.placed > 0) { const p0 = d.pts[this.placed - 1], p1 = d.pts[this.placed]; if (p0 && p1 && p0.t === p1.t && Math.abs(this.ch.py(p0.p) - this.ch.py(p1.p)) < 3) return; }
+    // a point dropped exactly on the previous one: ignored — or, for open-ended tools, it finishes the drawing
+    if (this.placed > 0) {
+      const p0 = d.pts[this.placed - 1], p1 = d.pts[this.placed];
+      if (p0 && p1 && p0.t === p1.t && Math.abs(this.ch.py(p0.p) - this.ch.py(p1.p)) < 3) { if (tl.n === 0 && this.placed >= 2) this.finalize(d, this.placed); return; }
+    }
     this.placed++;
-    if (this.placed >= Math.max(1, tl.n)) {
-      d.pts = d.pts.slice(0, Math.max(1, tl.n));
-      if (tl.init) d.pts = tl.init(d.pts[0], this.view());
-      this.draft = null; this.placed = 0;
-      if (d.type === 'measure') this.measure = d;
-      else { this.snapshot(); this.list.push(d); this.sel = d.id; this.save(); }
-      if (!this.keep || d.type === 'measure') { this.tool = null; this.syncCross(); if (this.touchUI) this.ch.setCross(null); }
-      else this.sel = null;
-    } else d.pts.push({ ...d.pts[this.placed - 1] });
+    if (tl.n > 0 && this.placed >= tl.n) this.finalize(d, tl.n);
+    else { d.pts.push({ ...d.pts[this.placed - 1] }); this.onChange(); }
+  }
+  private finalize(d: Dwg, count: number) {
+    const tl = this.toolOf(d);
+    d.pts = d.pts.slice(0, Math.max(1, count));
+    if (tl.init) d.pts = tl.init(d.pts[0], this.view());
+    if (tl.finish) tl.finish(d, this.view());
+    this.draft = null; this.placed = 0; this.g = { k: 'none' };
+    if (d.type === 'measure') this.measure = d;
+    else { this.snapshot(); this.list.push(d); this.sel = d.id; this.save(); }
+    if (!this.keep || d.type === 'measure' || tl.pick) { this.tool = null; this.syncCross(); if (this.touchUI) this.ch.setCross(null); }
+    else this.sel = null;
     this.onChange();
+    if (tl.text != null && d.type !== 'measure') this.onNeedText(d, true);
   }
 }
 
 function clamp(v: number, a: number, b: number) { return Math.max(a, Math.min(b, v)); }
+const LH = 18;
+let MC: CanvasRenderingContext2D | null = null;
+function measure(s: string, font: string) { MC ??= document.createElement('canvas').getContext('2d')!; MC.font = font; return MC.measureText(s).width; }
+/** box of a label in screen pixels */
+function labelBox(p: Extract<Prim, { k: 'label' }>) {
+  const pad = p.pad ?? 8, font = p.font ?? '13px Inter, system-ui, sans-serif';
+  let w: number;
+  if (p.grid) { const rows = p.lines.map(l => l.split('|')); const cols = Math.max(...rows.map(r => r.length)); let cw = 0; for (const r of rows) for (const c of r) cw = Math.max(cw, measure(c.trim(), font)); w = cols * (cw + 2 * pad); }
+  else w = Math.max(...p.lines.map(l => measure(l, font)), 4) + 2 * pad;
+  const h = p.lines.length * LH + 2 * pad - (p.grid ? 0 : 0);
+  const x = p.al === 'c' ? p.x - w / 2 : p.al === 'r' ? p.x - w : p.x;
+  const y = p.va === 'b' ? p.y - h : p.va === 'm' ? p.y - h / 2 : p.y;
+  return { x, y, w, h };
+}
+const IMGS = new Map<string, HTMLImageElement>();
+let imgRedraw: (() => void) | null = null;
+function imgCache(src: string) {
+  let im = IMGS.get(src);
+  if (!im) { im = new Image(); im.onload = () => imgRedraw?.(); im.src = src; IMGS.set(src, im); }
+  return im;
+}
 function uid() { return Math.random().toString(36).slice(2, 10); }
 function rr(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
@@ -1056,3 +1153,255 @@ patch('sine', {
     return [{ k: 'poly', pts }];
   },
 });
+
+// =====================================================================
+// Forecasting & measurement, Geometric shapes, Annotation, Visuals
+// =====================================================================
+const UPC = '#089981', DNC = '#f23645';
+const bez2 = (a: XY, c: XY, b: XY, n = 40): XY[] => Array.from({ length: n + 1 }, (_, i) => { const t = i / n, u = 1 - t; return [u * u * a[0] + 2 * u * t * c[0] + t * t * b[0], u * u * a[1] + 2 * u * t * c[1] + t * t * b[1]] as XY; });
+const bez3 = (a: XY, c1: XY, c2: XY, b: XY, n = 60): XY[] => Array.from({ length: n + 1 }, (_, i) => { const t = i / n, u = 1 - t; return [u * u * u * a[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * b[0], u * u * u * a[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t * t * t * b[1]] as XY; });
+const lines = (d: Dwg, def = 'Text') => (d.text ?? def).split('\n');
+
+// ---------- forecasting & measurement ----------
+patch('posforecast', {
+  c: '#2962ff',
+  geom(P, d, v) {
+    const [a, b] = P; if (!b) return [];
+    const dp = d.pts[1].p - d.pts[0].p, c = dp >= 0 ? UPC : DNC, bars = Math.round(v.I(d.pts[1].t) - v.I(d.pts[0].t));
+    return [
+      { k: 'line', a, b, c, dash: [5, 4] }, { k: 'poly', pts: arrowHead(a, b, 9), c },
+      { k: 'ell', cx: a[0], cy: a[1], rx: 3, ry: 3, fill: c, c, nohit: true },
+      { k: 'label', x: b[0], y: b[1] + (dp >= 0 ? -10 : 10), va: dp >= 0 ? 'b' : 't', al: 'c', fg: '#fff', bg: c, lines: [`${sgn(dp, v.ch.fmtP(dp))} (${sgn(dp, pctTxt(d.pts[0].p, d.pts[1].p))})`, `${bars} bars, ${fmtDur(d.pts[1].t - d.pts[0].t)}`] },
+    ];
+  },
+});
+patch('barspattern', {
+  c: '#2962ff',
+  // copy the candles between the two points; the copy can then be dragged anywhere
+  finish(d, v) {
+    const i0 = Math.round(Math.min(v.I(d.pts[0].t), v.I(d.pts[1].t))), i1 = Math.round(Math.max(v.I(d.pts[0].t), v.I(d.pts[1].t)));
+    const src = v.ch.bars.slice(Math.max(0, i0), Math.min(v.ch.bars.length, i1 + 1)); if (!src.length) return;
+    const base = src[0].o; d.x = { bars: src.map(b => [b.o - base, b.h - base, b.l - base, b.c - base]) };
+    d.pts = [{ t: v.ch.indexToTime(i0), p: base }, { t: v.ch.indexToTime(i0 + src.length - 1), p: base }];
+  },
+  geom(P, d, v) {
+    if (!d.x?.bars) { const [a, b] = P; return b ? [{ k: 'poly', pts: [a, [b[0], a[1]], b, [a[0], b[1]]], close: true, fill: alpha(d.s.c, 0.12), hitFill: true }] : []; }
+    const i0 = v.I(d.pts[0].t), base = d.pts[0].p, out: Prim[] = [], bw = Math.max(1, v.ch.spacing * 0.6);
+    (d.x.bars as number[][]).forEach(([o, h, l, c], k) => {
+      const x = v.XI(i0 + k), yo = v.Y(base + o), yc = v.Y(base + c), yh = v.Y(base + h), yl = v.Y(base + l);
+      out.push({ k: 'line', a: [x, yh], b: [x, yl], alpha: 0.7 }, { k: 'poly', pts: [[x - bw / 2, yo], [x + bw / 2, yo], [x + bw / 2, yc], [x - bw / 2, yc]], close: true, fill: alpha(d.s.c, c >= o ? 0.15 : 0.6), hitFill: true });
+    });
+    return out;
+  },
+  handles(P) { return [P[0]]; },
+  setHandle(d, i, pt, v) { void i; const dt = Math.round(v.I(pt.t) - v.I(d.pts[0].t)), dp = pt.p - d.pts[0].p; d.pts = d.pts.map(q => ({ t: v.ch.indexToTime(Math.round(v.I(q.t)) + dt), p: q.p + dp })); },
+});
+patch('ghost', {
+  n: 0, c: '#2962ff',
+  // imagined candles along the path you draw
+  geom(P, d, v) {
+    if (P.length < 2) return [];
+    const out: Prim[] = [{ k: 'poly', pts: P, c: '#787b86', dash: [3, 4], nohit: true }];
+    const bw = Math.max(1, v.ch.spacing * 0.6);
+    let prev = d.pts[0].p;
+    for (let s = 0; s < d.pts.length - 1; s++) {
+      const a = d.pts[s], b = d.pts[s + 1], ia = Math.round(v.I(a.t)), ib = Math.round(v.I(b.t)); if (ib <= ia) continue;
+      for (let i = ia + 1; i <= ib; i++) {
+        const c = a.p + (b.p - a.p) * (i - ia) / (ib - ia), o = prev, wig = Math.abs(c - o) * 0.6 + Math.abs(c) * 0.0015 * (1 + ((i * 7919) % 5) / 5);
+        const h = Math.max(o, c) + wig * 0.5, l = Math.min(o, c) - wig * 0.5, x = v.XI(i), col = c >= o ? UPC : DNC;
+        out.push({ k: 'line', a: [x, v.Y(h)], b: [x, v.Y(l)], c: col, alpha: 0.6, nohit: true }, { k: 'poly', pts: [[x - bw / 2, v.Y(o)], [x + bw / 2, v.Y(o)], [x + bw / 2, v.Y(c)], [x - bw / 2, v.Y(c)]], close: true, fill: alpha(col, 0.55), stroke: false, hitFill: true });
+        prev = c;
+      }
+    }
+    return out;
+  },
+});
+patch('sector', {
+  c: '#2962ff',
+  geom(P, d) {
+    const [a, b, c3] = P; if (!b) return [];
+    const r = Math.hypot(b[0] - a[0], b[1] - a[1]); const out: Prim[] = [{ k: 'line', a, b }];
+    if (!c3) return out;
+    const a1 = Math.atan2(b[1] - a[1], b[0] - a[0]); let a2 = Math.atan2(c3[1] - a[1], c3[0] - a[0]);
+    let dd = a2 - a1; while (dd > Math.PI) dd -= 2 * Math.PI; while (dd < -Math.PI) dd += 2 * Math.PI; a2 = a1 + dd;
+    const pts: XY[] = [a]; for (let k = 0; k <= 40; k++) { const t = a1 + (a2 - a1) * k / 40; pts.push([a[0] + r * Math.cos(t), a[1] + r * Math.sin(t)]); }
+    out.push({ k: 'poly', pts, close: true, fill: alpha(d.s.c, 0.15), hitFill: true });
+    return out;
+  },
+});
+patch('avwap', {
+  c: '#2962ff',
+  geom(P, d, v) {
+    const bars = v.ch.bars, i0 = Math.max(0, Math.round(v.I(d.pts[0].t))); if (i0 >= bars.length) return [];
+    let pv = 0, vv = 0; const pts: XY[] = [];
+    const from = Math.max(i0, Math.floor(v.ch.xToIndex(0)) - 1), to = Math.min(bars.length - 1, Math.ceil(v.ch.xToIndex(v.w)) + 1);
+    for (let i = i0; i <= to; i++) { const b = bars[i], tp = (b.h + b.l + b.c) / 3; pv += tp * b.v; vv += b.v; if (i >= from && vv > 0) pts.push([v.XI(i), v.Y(pv / vv)]); }
+    const out: Prim[] = [{ k: 'line', a: [P[0][0], P[0][1] - 10], b: [P[0][0], P[0][1] + 10], c: d.s.c, nohit: true }];
+    if (pts.length > 1) out.push({ k: 'poly', pts, w: 2 });
+    return out;
+  },
+});
+/** volume profile of the candles between two bar indexes, drawn from x0 to the right */
+function profile(d: Dwg, v: View, i0: number, i1: number, x0: number, width: number): Prim[] {
+  const bars = v.ch.bars; i0 = Math.max(0, i0); i1 = Math.min(bars.length - 1, i1); if (i1 < i0) return [];
+  let lo = Infinity, hi = -Infinity; for (let i = i0; i <= i1; i++) { lo = Math.min(lo, bars[i].l); hi = Math.max(hi, bars[i].h); }
+  if (!(hi > lo)) return [];
+  const N = 24, step = (hi - lo) / N, up = new Array(N).fill(0), dn = new Array(N).fill(0);
+  for (let i = i0; i <= i1; i++) {
+    const b = bars[i], a = Math.max(0, Math.floor((b.l - lo) / step)), z = Math.min(N - 1, Math.floor((b.h - lo) / step)), share = b.v / (z - a + 1);
+    for (let k = a; k <= z; k++) (b.c >= b.o ? up : dn)[k] += share;
+  }
+  const tot = up.map((u, k) => u + dn[k]), max = Math.max(...tot), poc = tot.indexOf(max);
+  // value area: 70% of the volume around the point of control
+  const all = tot.reduce((x, y) => x + y, 0); let va = tot[poc], lo2 = poc, hi2 = poc;
+  while (va < all * 0.7 && (lo2 > 0 || hi2 < N - 1)) { const dnv = lo2 > 0 ? tot[lo2 - 1] : -1, upv = hi2 < N - 1 ? tot[hi2 + 1] : -1; if (upv >= dnv) va += tot[++hi2]; else va += tot[--lo2]; }
+  const out: Prim[] = [];
+  for (let k = 0; k < N; k++) {
+    const y0 = v.Y(lo + k * step), y1 = v.Y(lo + (k + 1) * step), h = Math.max(1, Math.abs(y0 - y1) - 1), yt = Math.min(y0, y1) + 0.5, inVA = k >= lo2 && k <= hi2;
+    const wu = up[k] / max * width, wd = dn[k] / max * width;
+    out.push({ k: 'poly', pts: [[x0, yt], [x0 + wu, yt], [x0 + wu, yt + h], [x0, yt + h]], close: true, fill: alpha('#2196f3', inVA ? 0.7 : 0.3), stroke: false, hitFill: true });
+    out.push({ k: 'poly', pts: [[x0 + wu, yt], [x0 + wu + wd, yt], [x0 + wu + wd, yt + h], [x0 + wu, yt + h]], close: true, fill: alpha('#fbc02d', inVA ? 0.7 : 0.3), stroke: false, hitFill: true });
+  }
+  const yp = v.Y(lo + (poc + 0.5) * step);
+  out.push({ k: 'line', a: [x0, yp], b: [v.XI(i1), yp], c: '#f23645', w: 1.5, nohit: true });
+  void d; return out;
+}
+patch('frvp', {
+  c: '#2962ff',
+  geom(P, d, v) {
+    if (!P[1]) return [];
+    const i0 = Math.round(Math.min(v.I(d.pts[0].t), v.I(d.pts[1].t))), i1 = Math.round(Math.max(v.I(d.pts[0].t), v.I(d.pts[1].t)));
+    const x0 = Math.min(P[0][0], P[1][0]), x1 = Math.max(P[0][0], P[1][0]);
+    return [{ k: 'poly', pts: [[x0, 0], [x1, 0], [x1, v.h], [x0, v.h]], close: true, fill: alpha('#2962ff', 0.05), stroke: false, nohit: true }, ...profile(d, v, i0, i1, x0, Math.max(30, (x1 - x0) * 0.35))];
+  },
+});
+patch('avp', {
+  c: '#2962ff',
+  geom(P, d, v) {
+    const i0 = Math.round(v.I(d.pts[0].t)), i1 = v.ch.bars.length - 1, x1 = v.XI(i1);
+    return [{ k: 'line', a: [P[0][0], 0], b: [P[0][0], v.h], dash: [4, 4], nohit: true }, ...profile(d, v, i0, i1, P[0][0], Math.max(30, (x1 - P[0][0]) * 0.35))];
+  },
+});
+
+// ---------- geometric shapes ----------
+patch('brush', { n: 0, free: true, c: '#2962ff', geom: (P) => P.length > 1 ? [{ k: 'poly', pts: P }] : [] });
+patch('highlighter', { n: 0, free: true, c: '#ffeb3b', geom: (P, d) => P.length > 1 ? [{ k: 'poly', pts: P, w: 14, c: alpha(d.s.c, 0.35) }] : [] });
+patch('rotrect', {
+  c: '#2962ff',
+  geom(P, d) {
+    const [a, b, c3] = P; if (!b) return [];
+    if (!c3) return [{ k: 'line', a, b }];
+    const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
+    const w = (c3[0] - a[0]) * nx + (c3[1] - a[1]) * ny;
+    return [{ k: 'poly', pts: [a, b, [b[0] + nx * w, b[1] + ny * w], [a[0] + nx * w, a[1] + ny * w]], close: true, fill: alpha(d.s.c, 0.15), hitFill: true }];
+  },
+});
+patch('path', { n: 0, c: '#2962ff', geom: (P) => P.length > 1 ? [{ k: 'poly', pts: P }, { k: 'poly', pts: arrowHead(P[P.length - 2], P[P.length - 1], 11) }] : [] });
+patch('polyline', {
+  n: 0, c: '#2962ff',
+  geom(P, d) {
+    if (P.length < 2) return [];
+    const closed = P.length > 2 && Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]) < 10;
+    return [{ k: 'poly', pts: P, close: closed, fill: closed ? alpha(d.s.c, 0.15) : undefined, hitFill: closed }];
+  },
+});
+patch('arc', {
+  c: '#2962ff',
+  // circular arc from the first point to the second, bulging through the third
+  geom(P, d) {
+    const [a, b, c3] = P; if (!b) return [];
+    if (!c3) return [{ k: 'line', a, b }];
+    const ax = a[0], ay = a[1], bx = b[0], by = b[1], cx = c3[0], cy = c3[1];
+    const D = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+    if (Math.abs(D) < 1e-6) return [{ k: 'line', a, b }];
+    const ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / D;
+    const uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / D;
+    const r = Math.hypot(ax - ux, ay - uy), t1 = Math.atan2(ay - uy, ax - ux), t3 = Math.atan2(cy - uy, cx - ux);
+    let t2 = Math.atan2(by - uy, bx - ux);
+    // go from a to b the way that passes through c
+    const norm = (t: number) => { while (t < t1) t += 2 * Math.PI; while (t >= t1 + 2 * Math.PI) t -= 2 * Math.PI; return t; };
+    let e = norm(t2); if (norm(t3) > e) e -= 2 * Math.PI; t2 = e;
+    const pts: XY[] = []; for (let k = 0; k <= 60; k++) { const t = t1 + (t2 - t1) * k / 60; pts.push([ux + r * Math.cos(t), uy + r * Math.sin(t)]); }
+    return [{ k: 'poly', pts, close: true, fill: alpha(d.s.c, 0.12), stroke: false, hitFill: true, nohit: false }, { k: 'poly', pts }];
+  },
+});
+patch('curve', { c: '#2962ff', geom: (P) => !P[1] ? [] : !P[2] ? [{ k: 'line', a: P[0], b: P[1] }] : [{ k: 'poly', pts: bez2(P[0], P[2], P[1]) }] });
+patch('doublecurve', {
+  c: '#2962ff',
+  geom: (P) => !P[1] ? [] : !P[2] ? [{ k: 'line', a: P[0], b: P[1] }] : !P[3] ? [{ k: 'poly', pts: bez2(P[0], P[2], P[1]) }] : [{ k: 'poly', pts: bez3(P[0], P[2], P[3], P[1]) }],
+});
+
+// ---------- annotation ----------
+const NOTE_BG = '#1e2530', NOTE_FG = '#e8edf3';
+patch('text', { c: '#2962ff', text: 'Text', geom: (P, d) => [{ k: 'label', x: P[0][0], y: P[0][1], va: 'm', lines: lines(d), fg: d.s.c, font: '14px Inter, system-ui, sans-serif', pad: 2 }] });
+patch('note', {
+  c: '#2962ff', text: 'Note',
+  geom: (P, d) => [{ k: 'ell', cx: P[0][0], cy: P[0][1], rx: 3.5, ry: 3.5, fill: d.s.c, nohit: true }, { k: 'label', x: P[0][0], y: P[0][1] - 12, al: 'c', va: 'b', lines: lines(d, 'Note'), fg: NOTE_FG, bg: NOTE_BG, border: d.s.c, tail: P[0] }],
+});
+patch('pricenote', {
+  c: '#2962ff', text: '',
+  geom(P, d, v) {
+    const [a, b] = P; const pos = b ?? [a[0] + 40, a[1] - 40] as XY;
+    const t = [v.ch.fmtP(d.pts[0].p), ...(d.text ? d.text.split('\n') : [])];
+    return [{ k: 'line', a, b: pos, nohit: true }, { k: 'ell', cx: a[0], cy: a[1], rx: 3, ry: 3, fill: d.s.c, nohit: true }, { k: 'label', x: pos[0], y: pos[1], al: 'c', va: pos[1] < a[1] ? 'b' : 't', lines: t, fg: '#fff', bg: d.s.c }];
+  },
+});
+patch('pin', {
+  c: '#f23645', text: '',
+  geom(P, d) {
+    const [x, y] = P[0];
+    const head: XY[] = []; for (let k = 0; k <= 24; k++) { const t = Math.PI * 0.8 + k / 24 * Math.PI * 1.4; head.push([x + 9 * Math.cos(t), y - 22 + 9 * Math.sin(t)]); }
+    const out: Prim[] = [{ k: 'poly', pts: [[x, y], ...head], close: true, fill: d.s.c, hitFill: true, c: d.s.c }, { k: 'ell', cx: x, cy: y - 22, rx: 3.5, ry: 3.5, fill: '#fff', stroke: false, nohit: true }];
+    if (d.text) out.push({ k: 'label', x, y: y - 36, al: 'c', va: 'b', lines: d.text.split('\n'), fg: NOTE_FG, bg: NOTE_BG, border: d.s.c });
+    return out;
+  },
+});
+patch('table', { c: '#787b86', text: 'Header 1 | Header 2\nValue 1 | Value 2', geom: (P, d) => [{ k: 'label', x: P[0][0], y: P[0][1], lines: lines(d), fg: NOTE_FG, bg: alpha('#1e2530', 0.95), border: d.s.c, grid: true, radius: 2, pad: 7 }] });
+patch('callout', {
+  c: '#2962ff', text: 'Callout',
+  geom(P, d) { const [a, b] = P; const pos = b ?? [a[0] + 50, a[1] - 60] as XY; return [{ k: 'label', x: pos[0], y: pos[1], al: 'c', va: 'm', lines: lines(d, 'Callout'), fg: '#fff', bg: d.s.c, tail: a }]; },
+});
+patch('comment', {
+  c: '#2962ff', text: 'Comment',
+  geom: (P, d) => [{ k: 'label', x: P[0][0] - 10, y: P[0][1] - 10, al: 'l', va: 'b', lines: lines(d, 'Comment'), fg: '#fff', bg: d.s.c, tail: P[0], radius: 12 }],
+});
+patch('pricelabel', {
+  c: '#2962ff', text: '',
+  geom: (P, d, v) => [{ k: 'label', x: P[0][0], y: P[0][1] - 10, al: 'c', va: 'b', lines: [v.ch.fmtP(d.pts[0].p), ...(d.text ? d.text.split('\n') : [])], fg: '#fff', bg: d.s.c, tail: P[0] }],
+});
+patch('signpost', {
+  c: '#2962ff', text: 'Signpost',
+  geom(P, d) {
+    const [x, y] = P[0];
+    return [{ k: 'line', a: [x, y], b: [x, y - 34] }, { k: 'ell', cx: x, cy: y, rx: 3, ry: 3, fill: d.s.c, nohit: true },
+      { k: 'label', x, y: y - 34, al: 'c', va: 'b', lines: lines(d, 'Signpost'), fg: '#fff', bg: d.s.c, radius: 11 }];
+  },
+});
+patch('flag', {
+  c: '#f23645',
+  geom(P, d) { const [x, y] = P[0]; return [{ k: 'line', a: [x, y], b: [x, y - 30], w: 2 }, { k: 'poly', pts: [[x, y - 30], [x + 20, y - 30], [x + 14, y - 24], [x + 20, y - 18], [x, y - 18]], close: true, fill: d.s.c, hitFill: true }]; },
+});
+patch('image', {
+  c: '#787b86', pick: 'image',
+  geom(P, d) {
+    if (!d.text) return [];
+    const im = imgCache(d.text), w = 180, h = im.naturalWidth ? w * im.naturalHeight / im.naturalWidth : 120;
+    return [{ k: 'img', x: P[0][0], y: P[0][1], w, h, src: d.text }];
+  },
+});
+patch('post', {
+  c: '#000000', text: 'Paste a link or write your post',
+  geom(P, d) {
+    const t = lines(d, '');
+    return [{ k: 'label', x: P[0][0], y: P[0][1], lines: ['𝕏', ...t], fg: '#fff', bg: '#000', border: '#3a3d44', radius: 10, pad: 10, font: '13px Inter, system-ui, sans-serif' }];
+  },
+});
+patch('idea', {
+  c: '#ffeb3b', text: 'Idea',
+  geom: (P, d) => [{ k: 'glyph', x: P[0][0], y: P[0][1], s: '💡', size: 24 }, { k: 'label', x: P[0][0] + 16, y: P[0][1], va: 'm', lines: lines(d, 'Idea'), fg: '#111', bg: d.s.c, radius: 8 }],
+});
+
+// ---------- visuals ----------
+patch('emoji', { c: '#ffffff', pick: 'emoji', geom: (P, d) => [{ k: 'glyph', x: P[0][0], y: P[0][1], s: d.text || '🙂', size: 30 }] });
+patch('sticker', { c: '#ffffff', pick: 'sticker', geom: (P, d) => [{ k: 'glyph', x: P[0][0], y: P[0][1], s: d.text || '🚀', size: 44, ring: true }] });
+patch('icon', { c: '#2962ff', pick: 'icon', geom: (P, d) => [{ k: 'glyph', x: P[0][0], y: P[0][1], s: d.text || '★', size: 28, c: d.s.c }] });
