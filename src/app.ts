@@ -52,6 +52,29 @@ let stopKl: (() => void) | null = null, stopTick: (() => void) | null = null; le
 const pairOf: Record<string, { base: string; quote: string }> = {};
 
 const chart = new Chart($('chart'));
+
+// ---------- background shade: white → TradingView's dark (#161a25), chosen by the user ----------
+const hex = (c: string) => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+const toHex = (a: number[]) => '#' + a.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
+const mixC = (a: string, b: string, t: number) => { const x = hex(a), y = hex(b); return toHex(x.map((v, i) => v + (y[i] - v) * t)); };
+function applyShade(pct: number) {
+  const t = pct / 100, bg = mixC('#ffffff', '#161a25', t);
+  const [r, g, b] = hex(bg), lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255, light = lum > 0.5;
+  const toward = light ? '#000000' : '#ffffff';
+  chart.theme = {
+    ...chart.theme, bg,
+    grid: mixC(bg, toward, light ? 0.07 : 0.06), axisLine: mixC(bg, toward, light ? 0.16 : 0.12),
+    text: light ? '#434651' : '#b2b5be',
+    cross: light ? 'rgba(19,23,34,.45)' : 'rgba(178,181,190,.55)', crossLabel: light ? '#131722' : '#363a45', crossLabelText: light ? '#ffffff' : '#e8edf3',
+  };
+  const rs = document.documentElement.style;
+  rs.setProperty('--bg', bg); rs.setProperty('--panel', mixC(bg, toward, 0.03)); rs.setProperty('--panel2', mixC(bg, toward, 0.08));
+  rs.setProperty('--line', mixC(bg, toward, 0.14)); rs.setProperty('--ink', light ? '#131722' : '#e8edf3'); rs.setProperty('--mute', light ? '#6a6d78' : '#8a94a3');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg);
+  chart.invalidate();
+}
+let bgShade = store.get<number>('bgshade', 100);
+applyShade(bgShade);
 (window as any).__chart = chart;
 const drawings = mountDrawingUI(chart, store, m => toast(m));
 // mobile (TradingView look): the chart is a rounded card, the glass buttons sit on black below it
@@ -243,6 +266,9 @@ $('gotoDate').addEventListener('change', async e => {
 });
 $('tfBtn').addEventListener('click', () => openSheet('tfS'));
 $('tfClose').addEventListener('click', () => closeSheets());
+$('setBtn').addEventListener('click', () => { ($('bgShade') as HTMLInputElement).value = String(bgShade); $('bgVal').textContent = bgShade + '%'; openSheet('setS'); });
+$('setClose').addEventListener('click', () => closeSheets());
+$('bgShade').addEventListener('input', e => { bgShade = +(e.target as HTMLInputElement).value; $('bgVal').textContent = bgShade + '%'; applyShade(bgShade); store.set('bgshade', bgShade); });
 $('latest').addEventListener('click', () => chart.scrollToLatest());
 
 // search
@@ -293,7 +319,7 @@ function renderRes() {
   $('res').innerHTML = list.length ? list.map(rowHtml).join('') : `<div class="empty">${all.length ? 'No results' : 'Loading markets…'}</div>`;
 }
 function openSheet(id: string) { closeSheets(); $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; renderRes(); liveList(true); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
-function closeSheets() { for (const id of ['srch', 'tfS', 'veil']) $(id).classList.remove('open'); liveList(false); }
+function closeSheets() { for (const id of ['srch', 'tfS', 'setS', 'veil']) $(id).classList.remove('open'); liveList(false); }
 
 // ---------- live prices in the search list ----------
 // Binance: one stream with every pair's price each second; other exchanges: refreshed every few seconds while listed
