@@ -21,7 +21,7 @@ const MAX_SPACING = 60;
 const LONG_PRESS_MS = 380;
 const TAP_SLOP = 8;
 
-type DragMode = 'none' | 'pan' | 'priceAxis' | 'timeAxis' | 'cross' | 'pinch' | 'overlay';
+type DragMode = 'none' | 'pan' | 'priceAxis' | 'paneAxis' | 'timeAxis' | 'cross' | 'pinch' | 'overlay';
 
 /** A layer drawn above the candles that can take pointer input first (drawing tools). */
 /** an indicator window under the price chart (RSI, MACD…), sharing the time axis */
@@ -396,13 +396,26 @@ export class Chart {
 
   /** value range of each window for the visible bars (kept for the crosshair label) */
   private paneRanges: { min: number; max: number }[] = [];
+  /** indicator windows the user scaled by hand (by pane id); others scale automatically */
+  private paneManual = new Map<string, { min: number; max: number }>();
+  private dragPane = -1; private dragPaneR = { min: 0, max: 1 };
+  /** which indicator window a y position is in (-1 = price chart / time axis) */
+  private paneAt(y: number) {
+    const ph = this.plotH; if (!this.panes.length || y <= ph || y > this.axisY) return -1;
+    return Math.min(this.panes.length - 1, Math.floor((y - ph) / this.paneEach));
+  }
+  resetPaneScale(k: number) { const pn = this.panes[k]; if (pn && this.paneManual.delete(pn.id)) this.invalidate(); }
   private drawPanes(ctx: CanvasRenderingContext2D, from: number, to: number, tticks: { i: number }[], ci: number) {
     const th = this.theme, pw = this.plotW, H = this.paneEach; this.paneRanges = [];
     this.panes.forEach((pane, k) => {
       const top = this.plotH + k * H, ih = H - 8;
-      let r = pane.range(from, to) ?? { min: 0, max: 1 };
-      if (!(r.max > r.min)) r = { min: r.min - 1, max: r.max + 1 };
-      const pad = (r.max - r.min) * 0.08; r = { min: r.min - pad, max: r.max + pad }; this.paneRanges.push(r);
+      let r = this.paneManual.get(pane.id);
+      if (!r) {
+        r = pane.range(from, to) ?? { min: 0, max: 1 };
+        if (!(r.max > r.min)) r = { min: r.min - 1, max: r.max + 1 };
+        const pad = (r.max - r.min) * 0.08; r = { min: r.min - pad, max: r.max + pad };
+      }
+      this.paneRanges.push(r);
       const y = (v: number) => top + 6 + ih * (1 - (v - r.min) / (r.max - r.min));
       // separator + grid
       ctx.strokeStyle = th.axisLine; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, Math.round(top) + 0.5); ctx.lineTo(this.w, Math.round(top) + 0.5); ctx.stroke();
@@ -628,7 +641,7 @@ export class Chart {
     el.addEventListener('pointercancel', e => this.onUp(e));
     el.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !this.pointers.size) { this.cross = null; this.emitCross(); this.dirtyTop = true; this.schedule(); } });
     el.addEventListener('wheel', e => this.onWheel(e), { passive: false });
-    el.addEventListener('dblclick', e => { const p = this.local(e as any); if (this.zone(p.x, p.y) === 'price') this.resetPriceScale(); });
+    el.addEventListener('dblclick', e => { const p = this.local(e as any); if (this.zone(p.x, p.y) === 'price') { const k = this.paneAt(p.y); if (k >= 0) this.resetPaneScale(k); else this.resetPriceScale(); } });
     el.addEventListener('contextmenu', e => e.preventDefault());
   }
 
@@ -661,6 +674,9 @@ export class Chart {
     Object.assign(this.start, { x: p.x, y: p.y, offset: this.rightOffset, spacing: this.spacing });
     this.samples = [{ x: p.x, t: performance.now() }];
 
+    const pk = this.paneAt(p.y); this.dragPane = pk;
+    if (pk >= 0 && this.paneRanges[pk]) this.dragPaneR = { ...this.paneRanges[pk] };
+    if (z === 'price' && pk >= 0) { this.mode = 'paneAxis'; return; }
     if (z === 'price') { this.freezePrice(); this.start.pMin = this.pMin; this.start.pMax = this.pMax; this.mode = 'priceAxis'; return; }
     if (z === 'time') { this.mode = 'timeAxis'; return; }
     if (this.overlay && this.overlay.down(p, e)) { this.mode = 'overlay'; this.crossSticky = false; if (this.cross) this.loupeTrack(p, e.pointerType !== 'mouse'); return; }
@@ -704,7 +720,9 @@ export class Chart {
         clearTimeout(this.longTimer);
         this.rightOffset = this.start.offset - dx / this.spacing;
         this.clampOffset();
-        if (!this.priceAuto) { const span = this.start.pMax - this.start.pMin; const dp = dy / this.plotH * span; this.pMin = this.start.pMin + dp; this.pMax = this.start.pMax + dp; }
+        const pn = this.panes[this.dragPane];
+        if (pn) { if (this.paneManual.has(pn.id)) { const r0 = this.dragPaneR, dv = dy / (this.paneEach - 8) * (r0.max - r0.min); this.paneManual.set(pn.id, { min: r0.min + dv, max: r0.max + dv }); } }
+        else if (!this.priceAuto) { const span = this.start.pMax - this.start.pMin; const dp = dy / this.plotH * span; this.pMin = this.start.pMin + dp; this.pMax = this.start.pMax + dp; }
         this.samples.push({ x: p.x, t: performance.now() }); if (this.samples.length > 6) this.samples.shift();
         if (e.pointerType === 'mouse') this.cross = p;
         this.invalidate(); this.emitCross();
@@ -715,6 +733,12 @@ export class Chart {
         const mid = (this.start.pMin + this.start.pMax) / 2, half = (this.start.pMax - this.start.pMin) / 2 * f;
         this.priceAuto = false; this.pMin = mid - half; this.pMax = mid + half;
         this.invalidate();
+        break;
+      }
+      case 'paneAxis': {
+        const pn = this.panes[this.dragPane]; if (!pn) break;
+        const f = Math.exp(dy / 180), r0 = this.dragPaneR, mid = (r0.min + r0.max) / 2, half = (r0.max - r0.min) / 2 * f;
+        this.paneManual.set(pn.id, { min: mid - half, max: mid + half }); this.invalidate();
         break;
       }
       case 'timeAxis': {
@@ -764,7 +788,7 @@ export class Chart {
       const z = this.zone(p.x, p.y);
       const dbl = now - this.lastTap.t < 300 && Math.hypot(p.x - this.lastTap.x, p.y - this.lastTap.y) < 30;
       this.lastTap = { t: now, x: p.x, y: p.y };
-      if (dbl && z === 'price') this.resetPriceScale();
+      if (dbl && z === 'price') { const k = this.paneAt(p.y); if (k >= 0) this.resetPaneScale(k); else this.resetPriceScale(); }
       else if (this.mode === 'pan' && this.crossSticky) { this.crossSticky = false; this.cross = null; this.emitCross(); this.dirtyTop = true; this.schedule(); }
     }
     if (this.mode === 'cross' && e.pointerType !== 'mouse' && !this.moved && !this.justActivated) { this.crossSticky = false; this.cross = null; this.emitCross(); this.dirtyTop = true; this.schedule(); }
@@ -776,6 +800,12 @@ export class Chart {
     const p = this.local(e);
     this.stopInertia();
     const z = this.zone(p.x, p.y);
+    const wk = this.paneAt(p.y);
+    if (z === 'price' && wk >= 0) {
+      const pn = this.panes[wk], r0 = this.paneRanges[wk]; if (!pn || !r0) return;
+      const f = Math.exp(e.deltaY / 400), mid = (r0.min + r0.max) / 2, half = (r0.max - r0.min) / 2 * f;
+      this.paneManual.set(pn.id, { min: mid - half, max: mid + half }); this.invalidate(); return;
+    }
     if (z === 'price') {
       this.freezePrice(); const f = Math.exp(e.deltaY / 400); const mid = (this.pMin + this.pMax) / 2, half = (this.pMax - this.pMin) / 2 * f;
       this.priceAuto = false; this.pMin = mid - half; this.pMax = mid + half; this.invalidate(); return;
