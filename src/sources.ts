@@ -396,21 +396,42 @@ function gtPools(j: any): DexPool[] {
     return p;
   }).filter((p: DexPool) => p.net && p.addr);
 }
-/** GeckoTerminal call: on "too many requests" wait and try again (up to 3 times) */
-async function gtGet(url: string) {
-  for (let k = 0; ; k++) {
-    try { return await getJson(url); }
-    catch (e: any) { if (k >= 3 || !/HTTP 429/.test(String(e?.message))) throw e; await new Promise(r => setTimeout(r, 2500 * (k + 1))); }
+// GeckoTerminal's free API allows ~30 calls a minute per user. Every call goes through here:
+// at most 24 a minute (the rest wait their turn), identical calls in flight are shared,
+// and a refused call (429 — which the browser reports as "Failed to fetch") is retried after a pause.
+const gtTimes: number[] = [], gtLive = new Map<string, Promise<any>>();
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+async function gtSlot() {
+  for (;;) {
+    const now = Date.now(); while (gtTimes.length && now - gtTimes[0] > 60000) gtTimes.shift();
+    if (gtTimes.length < 24) { gtTimes.push(now); return; }
+    await sleep(60000 - (now - gtTimes[0]) + 50);
   }
 }
+function gtGet(url: string): Promise<any> {
+  const live = gtLive.get(url); if (live) return live;
+  const run = (async () => {
+    for (let k = 0; ; k++) {
+      await gtSlot();
+      try { return await getJson(url); }
+      catch (e: any) {
+        const m = String(e?.message ?? e), busy = /HTTP 429/.test(m) || /Failed to fetch|NetworkError|Load failed/i.test(m);
+        if (k >= 3 || !busy) throw e; await sleep(4000 * (k + 1));
+      }
+    }
+  })().finally(() => gtLive.delete(url));
+  gtLive.set(url, run); return run;
+}
 const gtSym = (sym: string) => { const i = sym.indexOf(':'); return { net: sym.slice(0, i), addr: sym.slice(i + 1) }; };
-export async function gtPool(sym: string): Promise<DexPool> {
+const poolCache = new Map<string, { t: number; p: DexPool }>();
+export async function gtPool(sym: string, maxAge = 15000): Promise<DexPool> {
+  const hit = poolCache.get(sym); if (hit && Date.now() - hit.t < maxAge) return hit.p;
   const { net, addr } = gtSym(sym);
   const p = gtPools(await gtGet(`${GKT}/networks/${net}/pools/${addr}?${GT_INC}`))[0];
-  if (!p) throw new Error('pool not found'); return p;
+  if (!p) throw new Error('pool not found'); poolCache.set(sym, { t: Date.now(), p }); return p;
 }
 export const dexTicker = (p: DexPool): Tick => ({ c: p.price, o: p.price / (1 + p.chg / 100), v: p.vol });
-export async function dexTrending(): Promise<DexPool[]> { return gtPools(await getJson(`${GKT}/networks/trending_pools?${GT_INC}&page=1`)); }
+export async function dexTrending(): Promise<DexPool[]> { return gtPools(await gtGet(`${GKT}/networks/trending_pools?${GT_INC}&page=1`)); }
 // ---------- Discover: trending, new, gainers, losers, top volume (cached a minute — the free API allows ~30 calls a minute) ----------
 export type DiscKind = 'trending' | 'new' | 'gainers' | 'losers' | 'volume';
 const discCache = new Map<string, { t: number; v: DexPool[] }>();
@@ -432,7 +453,7 @@ export async function dexDiscover(kind: DiscKind, net: string, win: Win): Promis
   if (kind === 'losers') return ok.filter(p => c(p) < 0).sort((a, z) => c(a) - c(z));
   return ok.sort((a, z) => v(z) - v(a));
 }
-export async function dexSearch(q: string): Promise<DexPool[]> { return gtPools(await getJson(`${GKT}/search/pools?query=${encodeURIComponent(q)}&${GT_INC}&page=1`)); }
+export async function dexSearch(q: string): Promise<DexPool[]> { return gtPools(await gtGet(`${GKT}/search/pools?query=${encodeURIComponent(q)}&${GT_INC}&page=1`)); }
 async function gkBars(sym: string, tf: string, end?: number, limit = 1000): Promise<Bar[]> {
   const { net, addr } = gtSym(sym), [unit, agg] = GT_TF[tf];
   let j: any;
@@ -444,12 +465,12 @@ async function gkBars(sym: string, tf: string, end?: number, limit = 1000): Prom
 const ppOf = (v: number) => v >= 1000 ? 2 : v >= 1 ? 4 : v > 0 ? Math.min(12, Math.ceil(-Math.log10(v)) + 4) : 2;
 export const dex: Source = {
   id: 'dex', name: 'DEX', tfs: new Set(Object.keys(GT_TF)),
-  async info(sym) { const p = await gtPool(sym); return { base: p.base, quote: 'USD', pp: ppOf(p.price) }; },
+  async info(sym) { const p = DEX_POOLS[`DEX:${sym}`] ?? await gtPool(sym); return { base: p.base, quote: 'USD', pp: ppOf(p.price) }; },
   klines: (sym, tf, end) => gkBars(sym, tf, end),
   async tickers() { return {}; },
   // no public live stream for pools: poll gently (the free API allows ~30 calls a minute)
   streamKlines: (sym, tf, onBar, onStatus) => pollKlines(() => gkBars(sym, tf, undefined, 3), onBar, onStatus, 15000),
-  streamTicker: (sym, onTick) => pollTicker(async () => dexTicker(await gtPool(sym)), onTick, 20000),
+  streamTicker: (sym, onTick) => pollTicker(async () => dexTicker(await gtPool(sym, 25000)), onTick, 30000),
 };
 
 export const SOURCES: Source[] = [binance, bybit, okx, coinbase, bitget, kucoin, gate, mexc];
