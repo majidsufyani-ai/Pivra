@@ -17,6 +17,8 @@ export interface Def {
   decimals?: number;
   /** series drawn as columns coloured by candle direction (volume) */
   bars?: number;
+  /** how the columns are coloured: candle direction (default), value sign, or rising/falling */
+  barsBy?: 'candle' | 'sign' | 'rise';
   /** series drawn as dots instead of a line (Parabolic SAR) */
   dots?: number[];
   /** cloud between two series, green when the first is above, red when below (Ichimoku) */
@@ -205,6 +207,20 @@ function mcginley(src: ArrayLike<number>, len: number) {
   return o;
 }
 const L = (def: number, label = 'Length') => ({ k: 'len', label, def, min: 1, max: 1000, step: 1 });
+const sum = (src: ArrayLike<number>, len: number) => sma(src, len).map(v => v * len);
+const diff = (src: ArrayLike<number>, k = 1) => { const n = src.length, o = nan(n); for (let i = k; i < n; i++) o[i] = src[i] - src[i - k]; return o; };
+const rocOf = (src: ArrayLike<number>, k: number) => { const n = src.length, o = nan(n); for (let i = k; i < n; i++) o[i] = 100 * (src[i] - src[i - k]) / src[i - k]; return o; };
+const hl2 = (b: Bar[]) => b.map(x => (x.h + x.l) / 2);
+const hlc3 = (b: Bar[]) => b.map(x => (x.h + x.l + x.c) / 3);
+/** money-flow volume of a candle (close position in its range × volume) */
+const mfv = (x: Bar) => x.h === x.l ? 0 : ((x.c - x.l) - (x.h - x.c)) / (x.h - x.l) * x.v;
+const cumul = (a: number[]) => { const o = new Float64Array(a.length); let t = 0; a.forEach((v, i) => { t += isNaN(v) ? 0 : v; o[i] = t; }); return o; };
+/** TradingView ta.tsi (ratio −1…1) */
+function tsiOf(src: ArrayLike<number>, short: number, long: number) {
+  const pc = diff(src), a = ema(ema(pc, long), short), b = ema(ema(pc.map(Math.abs), long), short);
+  return a.map((v, i) => b[i] ? v / b[i] : NaN);
+}
+const zero = [0];
 
 export const DEFS: Def[] = [
   { id: 'ma', name: 'Simple Moving Average', short: 'MA', desc: 'Simple average of the last N closes', pane: false,
@@ -318,6 +334,95 @@ export const DEFS: Def[] = [
   { id: 'willr', name: 'Williams Percent Range (%R)', short: '%R', desc: 'Close vs recent high: above −20 overbought, below −80 oversold', pane: true,
     inputs: [{ k: 'len', label: 'Length', def: 14, min: 1, max: 500, step: 1 }], lines: ['%R'], colors: ['#7e57c2'], levels: [-20, -50, -80], fixed: [-100, 0], decimals: 2,
     calc: (b, [len]) => { const hh = highest(b.map(x => x.h), len), ll = lowest(b.map(x => x.l), len); return [hh.map((h, i) => isNaN(h) ? NaN : h === ll[i] ? 0 : 100 * (b[i].c - h) / (h - ll[i]))]; } },
+  { id: 'cmf', name: 'Chaikin Money Flow', short: 'CMF', desc: 'Buying vs selling pressure over N candles (above 0 buyers lead)', pane: true,
+    inputs: [L(20)], lines: ['CMF'], colors: ['#43a047'], levels: zero, decimals: 3,
+    calc: (b, [len]) => { const a = sum(b.map(mfv), len), v = sum(b.map(x => x.v), len); return [a.map((x, i) => v[i] ? x / v[i] : isNaN(v[i]) ? NaN : 0)]; } },
+  { id: 'chaikinosc', name: 'Chaikin Oscillator', short: 'Chaikin Osc', desc: 'Momentum of the accumulation/distribution line', pane: true,
+    inputs: [{ ...L(3, 'Fast'), k: 'f' }, { ...L(10, 'Slow'), k: 's' }], lines: ['Chaikin Osc'], colors: ['#ec407a'], levels: zero,
+    calc: (b, [f, sl]) => { const ad = cumul(b.map(mfv)), a = ema(ad, f), z = ema(ad, sl); return [a.map((v, i) => v - z[i])]; } },
+  { id: 'accdist', name: 'Accumulation/Distribution', short: 'Accum/Dist', desc: 'Running total of volume weighted by where each candle closes', pane: true,
+    inputs: [], lines: ['Accum/Dist'], colors: ['#999915'], calc: b => [cumul(b.map(mfv))] },
+  { id: 'cvd', name: 'Cumulative Volume Delta', short: 'CVD', desc: 'Running buy-minus-sell volume, reset each day (estimated from each candle)', pane: true,
+    inputs: [], lines: ['CVD'], colors: ['#2962ff'],
+    calc: b => { const o = new Float64Array(b.length); const daily = b.length > 1 && b[1].t - b[0].t < 864e5; let day = -1, t = 0; b.forEach((x, i) => { const d = Math.floor(x.t / 864e5); if (daily && d !== day) { day = d; t = 0; } t += mfv(x); o[i] = t; }); return [o]; } },
+  { id: 'vdelta', name: 'Volume Delta', short: 'Vol Δ', desc: 'Buy minus sell volume of each candle (estimated from the candle)', pane: true,
+    inputs: [], lines: ['Delta'], colors: ['#26a69a'], bars: 0, barsBy: 'sign', levels: zero, calc: b => [Float64Array.from(b, mfv)] },
+  { id: 'pvt', name: 'Price Volume Trend', short: 'PVT', desc: 'Running volume scaled by each candle’s percent change', pane: true,
+    inputs: [], lines: ['PVT'], colors: ['#2962ff'], calc: b => [cumul(b.map((x, i) => i ? x.v * (x.c - b[i - 1].c) / b[i - 1].c : 0))] },
+  { id: 'klinger', name: 'Klinger Oscillator', short: 'KVO', desc: 'Long-term money flow with a signal line', pane: true,
+    inputs: [{ ...L(34, 'Fast'), k: 'f' }, { ...L(55, 'Slow'), k: 's' }, { ...L(13, 'Signal'), k: 'g' }], lines: ['KVO', 'Signal'], colors: ['#2962ff', '#43a047'], levels: zero,
+    calc: (b, [f, sl, g]) => { const t = hlc3(b), sv = b.map((x, i) => i && t[i] - t[i - 1] < 0 ? -x.v : x.v), es = ema(sv, sl), k = ema(sv, f).map((v, i) => v - es[i]); return [k, ema(k, g)]; } },
+  { id: 'eom', name: 'Ease of Movement', short: 'EOM', desc: 'How easily price moves per unit of volume', pane: true,
+    inputs: [L(14), { k: 'div', label: 'Divisor', def: 10000, min: 1, max: 1e9, step: 1 }], lines: ['EOM'], colors: ['#43a047'], levels: zero,
+    calc: (b, [len, dv]) => { const m = hl2(b); return [sma(b.map((x, i) => i && x.v ? dv * (m[i] - m[i - 1]) * (x.h - x.l) / x.v : NaN), len)]; } },
+  { id: 'efi', name: "Elder's Force Index", short: 'EFI', desc: 'Price change × volume, smoothed — the force behind a move', pane: true,
+    inputs: [L(13)], lines: ['EFI'], colors: ['#f44336'], levels: zero, calc: (b, [len]) => [ema(b.map((x, i) => i ? (x.c - b[i - 1].c) * x.v : NaN), len)] },
+  { id: 'mom', name: 'Momentum', short: 'Mom', desc: 'Close minus the close N candles ago', pane: true,
+    inputs: [L(10)], lines: ['Mom'], colors: ['#2962ff'], levels: zero, calc: (b, [len]) => [diff(close(b), len)] },
+  { id: 'roc', name: 'Rate Of Change', short: 'ROC', desc: 'Percent change versus N candles ago', pane: true,
+    inputs: [L(9)], lines: ['ROC'], colors: ['#2962ff'], levels: zero, decimals: 2, calc: (b, [len]) => [rocOf(close(b), len)] },
+  { id: 'trix', name: 'TRIX', short: 'TRIX', desc: 'Rate of change of a triple-smoothed EMA — filters out noise', pane: true,
+    inputs: [L(18)], lines: ['TRIX'], colors: ['#f44336'], levels: zero, decimals: 3,
+    calc: (b, [len]) => { const e = ema(ema(ema(b.map(x => Math.log(x.c)), len), len), len); return [diff(e).map(v => v * 10000)]; } },
+  { id: 'tsi', name: 'True Strength Index', short: 'TSI', desc: 'Double-smoothed momentum with a signal line', pane: true,
+    inputs: [{ ...L(25, 'Long'), k: 'l' }, { ...L(13, 'Short'), k: 's' }, { ...L(13, 'Signal'), k: 'g' }], lines: ['TSI', 'Signal'], colors: ['#2962ff', '#e91e63'], levels: zero, decimals: 2,
+    calc: (b, [l, sh, g]) => { const t = tsiOf(close(b), sh, l).map(v => v * 100); return [t, ema(t, g)]; } },
+  { id: 'ao', name: 'Awesome Oscillator', short: 'AO', desc: 'Fast minus slow average of the candle midpoints, as columns', pane: true,
+    inputs: [], lines: ['AO'], colors: ['#26a69a'], bars: 0, barsBy: 'rise', levels: zero,
+    calc: b => { const m = hl2(b), a = sma(m, 5), z = sma(m, 34); return [a.map((v, i) => v - z[i])]; } },
+  { id: 'uo', name: 'Ultimate Oscillator', short: 'UO', desc: 'Buying pressure averaged over three time spans', pane: true,
+    inputs: [{ ...L(7, 'Fast'), k: 'f' }, { ...L(14, 'Middle'), k: 'm' }, { ...L(28, 'Slow'), k: 's' }], lines: ['UO'], colors: ['#f44336'], decimals: 2,
+    calc: (b, [f, m, sl]) => {
+      const bp = b.map((x, i) => x.c - Math.min(x.l, i ? b[i - 1].c : x.l)), tr = b.map((x, i) => Math.max(x.h, i ? b[i - 1].c : x.h) - Math.min(x.l, i ? b[i - 1].c : x.l));
+      const av = (k: number) => { const a = sum(bp, k), t = sum(tr, k); return a.map((v, i) => t[i] ? v / t[i] : isNaN(t[i]) ? NaN : 0); };
+      const a1 = av(f), a2 = av(m), a3 = av(sl); return [a1.map((v, i) => 100 * (4 * v + 2 * a2[i] + a3[i]) / 7)];
+    } },
+  { id: 'aroon', name: 'Aroon', short: 'Aroon', desc: 'How long since the highest high and lowest low — trend age', pane: true,
+    inputs: [L(14)], lines: ['Up', 'Down'], colors: ['#fb8c00', '#2962ff'], fixed: [0, 100], decimals: 2,
+    calc: (b, [len]) => {
+      const n = b.length, up = nan(n), dn = nan(n);
+      for (let i = len; i < n; i++) { let hi = i - len, lo = i - len; for (let j = i - len; j <= i; j++) { if (b[j].h >= b[hi].h) hi = j; if (b[j].l <= b[lo].l) lo = j; } up[i] = 100 * (len - (i - hi)) / len; dn[i] = 100 * (len - (i - lo)) / len; }
+      return [up, dn];
+    } },
+  { id: 'vortex', name: 'Vortex Indicator', short: 'VI', desc: 'Upward vs downward price movement; crossings flag new trends', pane: true,
+    inputs: [L(14)], lines: ['VI +', 'VI −'], colors: ['#2962ff', '#e91e63'], decimals: 3,
+    calc: (b, [len]) => {
+      const vp = b.map((x, i) => i ? Math.abs(x.h - b[i - 1].l) : NaN), vm = b.map((x, i) => i ? Math.abs(x.l - b[i - 1].h) : NaN);
+      const tr = b.map((x, i) => i ? Math.max(x.h - x.l, Math.abs(x.h - b[i - 1].c), Math.abs(x.l - b[i - 1].c)) : NaN);
+      const sp = sum(vp, len), sm = sum(vm, len), st = sum(tr, len); return [sp.map((v, i) => v / st[i]), sm.map((v, i) => v / st[i])];
+    } },
+  { id: 'fisher', name: 'Fisher Transform', short: 'Fisher', desc: 'Turns price into sharp turning points', pane: true,
+    inputs: [L(9)], lines: ['Fisher', 'Trigger'], colors: ['#2962ff', '#ff6d00'], levels: [1.5, 0.75, 0, -0.75, -1.5], decimals: 2,
+    calc: (b, [len]) => {
+      const m = hl2(b), hh = highest(m, len), ll = lowest(m, len), n = b.length, f = nan(n), t = nan(n); let val = 0, fi = 0;
+      for (let i = len - 1; i < n; i++) {
+        const r = hh[i] === ll[i] ? 0 : (m[i] - ll[i]) / (hh[i] - ll[i]) - 0.5;
+        val = Math.max(-0.999, Math.min(0.999, 0.66 * r + 0.67 * val));
+        t[i] = fi; fi = 0.5 * Math.log((1 + val) / (1 - val)) + 0.5 * fi; f[i] = fi;
+      }
+      return [f, t];
+    } },
+  { id: 'coppock', name: 'Coppock Curve', short: 'Coppock', desc: 'Long-term momentum — turns up from below 0 mark big bottoms', pane: true,
+    inputs: [{ ...L(10, 'WMA length'), k: 'w' }, { ...L(14, 'Long ROC'), k: 'l' }, { ...L(11, 'Short ROC'), k: 's' }], lines: ['Coppock'], colors: ['#2962ff'], levels: zero, decimals: 2,
+    calc: (b, [w, l, sh]) => { const c = close(b), a = rocOf(c, l), z = rocOf(c, sh); return [wma(a.map((v, i) => v + z[i]), w)]; } },
+  { id: 'kst', name: 'Know Sure Thing', short: 'KST', desc: 'Four rates of change blended into one momentum line', pane: true,
+    inputs: [{ ...L(10, 'ROC 1'), k: 'r1' }, { ...L(15, 'ROC 2'), k: 'r2' }, { ...L(20, 'ROC 3'), k: 'r3' }, { ...L(30, 'ROC 4'), k: 'r4' }, { ...L(10, 'SMA 1'), k: 's1' }, { ...L(10, 'SMA 2'), k: 's2' }, { ...L(10, 'SMA 3'), k: 's3' }, { ...L(15, 'SMA 4'), k: 's4' }, { ...L(9, 'Signal'), k: 'g' }],
+    lines: ['KST', 'Signal'], colors: ['#009688', '#f44336'], levels: zero, decimals: 2,
+    calc: (b, [r1, r2, r3, r4, s1, s2, s3, s4, g]) => { const c = close(b), a = sma(rocOf(c, r1), s1), bb = sma(rocOf(c, r2), s2), cc = sma(rocOf(c, r3), s3), dd = sma(rocOf(c, r4), s4); const k = a.map((v, i) => v + 2 * bb[i] + 3 * cc[i] + 4 * dd[i]); return [k, sma(k, g)]; } },
+  { id: 'smiei', name: 'SMI Ergodic Indicator', short: 'SMII', desc: 'TSI-based momentum with a signal line', pane: true,
+    inputs: [{ ...L(5, 'Short'), k: 's' }, { ...L(20, 'Long'), k: 'l' }, { ...L(5, 'Signal'), k: 'g' }], lines: ['SMI', 'Signal'], colors: ['#2962ff', '#ff6d00'], levels: zero, decimals: 4,
+    calc: (b, [sh, l, g]) => { const e = tsiOf(close(b), sh, l); return [e, ema(e, g)]; } },
+  { id: 'smieo', name: 'SMI Ergodic Oscillator', short: 'SMIO', desc: 'SMI minus its signal line, as columns', pane: true,
+    inputs: [{ ...L(5, 'Short'), k: 's' }, { ...L(20, 'Long'), k: 'l' }, { ...L(5, 'Signal'), k: 'g' }], lines: ['SMIO'], colors: ['#26a69a'], bars: 0, barsBy: 'sign', levels: zero, decimals: 4,
+    calc: (b, [sh, l, g]) => { const e = tsiOf(close(b), sh, l), sg = ema(e, g); return [e.map((v, i) => v - sg[i])]; } },
+  { id: 'crsi', name: 'Connors RSI', short: 'CRSI', desc: 'Short RSI + streak RSI + percent rank — catches short-term extremes', pane: true,
+    inputs: [{ ...L(3, 'RSI length'), k: 'r' }, { ...L(2, 'Up/down length'), k: 'u' }, { ...L(100, 'ROC length'), k: 'p' }], lines: ['CRSI'], colors: ['#2962ff'], levels: [70, 30], fixed: [0, 100], decimals: 2,
+    calc: (b, [r, u, pl]) => {
+      const c = close(b), n = c.length, st = new Float64Array(n), pr = nan(n), ch = diff(c);
+      for (let i = 1; i < n; i++) st[i] = c[i] === c[i - 1] ? 0 : c[i] > c[i - 1] ? (st[i - 1] <= 0 ? 1 : st[i - 1] + 1) : (st[i - 1] >= 0 ? -1 : st[i - 1] - 1);
+      for (let i = pl + 1; i < n; i++) { let k = 0; for (let j = i - pl; j < i; j++) if (ch[j] <= ch[i]) k++; pr[i] = 100 * k / pl; }
+      const a = rsiOf(c, r), z = rsiOf(st, u); return [a.map((v, i) => (v + z[i] + pr[i]) / 3)];
+    } },
   { id: 'rsi', name: 'Relative Strength Index', short: 'RSI', desc: 'Momentum 0–100: above 70 overbought, below 30 oversold', pane: true,
     inputs: [{ k: 'len', label: 'Length', def: 14, min: 2, max: 200, step: 1 }], lines: ['RSI'], colors: ['#7e57c2'], levels: [70, 50, 30], fixed: [0, 100], decimals: 2,
     calc: (b, [len]) => [rsiOf(close(b), len)] },
@@ -436,7 +541,8 @@ export class Indicators {
         const sp = Math.max(1, (pv.x(1) - pv.x(0)) * 0.7), y0 = pv.y(0), bs = this.chart.bars;
         for (let i = from; i <= to; i++) {
           const val = s[i]; if (isNaN(val) || !bs[i]) continue;
-          ctx.fillStyle = hexA(bs[i].c >= bs[i].o ? '#26a69a' : '#ef5350', 0.55);
+          const pos = d.barsBy === 'sign' ? val >= 0 : d.barsBy === 'rise' ? !(val < s[i - 1]) : bs[i].c >= bs[i].o;
+          ctx.fillStyle = hexA(pos ? '#26a69a' : '#ef5350', d.barsBy === 'candle' || !d.barsBy ? 0.55 : 0.85);
           const y = pv.y(val); ctx.fillRect(pv.x(i) - sp / 2, Math.min(y, y0), sp, Math.max(1, Math.abs(y - y0)));
         }
       } else line(ctx, s, from, to, pv.x, pv.y, x.col[k], 1.3);
