@@ -68,13 +68,15 @@ const tfLabel = (tf: string) => parseTf(tf)?.label ?? tf;
 const cur = () => parseSym(state.symbol);
 const olderBars = (end: number) => { const { src, sym } = cur(); return loadBars(src, sym, state.tf, end); };
 
-let loadingHistory = false;
+// history pages belong to one chart load: an old, slow page (e.g. from a 1s chart) never blocks the new timeframe
+let historyReq = -1;
 chart.events.onNeedHistory = async (oldest) => {
-  if (loadingHistory) return; loadingHistory = true; const my = req;
+  const my = req; if (historyReq === my) { chart.retryHistory(); return; } historyReq = my;
   try {
     const j = await olderBars(oldest - 1);
     if (my === req) chart.prependHistory(j);
-  } catch { /* ignore */ } finally { loadingHistory = false; }
+  } catch { if (my === req) chart.retryHistory(); }
+  finally { if (historyReq === my) historyReq = -1; }
 };
 chart.events.onCrosshair = (b) => paintLegend(b);
 chart.events.onViewChange = () => { $('latest').classList.toggle('show', !chart.isAtLatest()); };

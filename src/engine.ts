@@ -110,10 +110,15 @@ export class Chart {
   }
 
   // ---------- public API ----------
+  /** ask again for older candles on the next frame that needs them (after a busy or failed request) */
+  retryHistory() { this.historyAsked = 0; }
+
   setData(bars: Bar[], intervalMs: number) {
     this.bars = bars;
     this.intervalMs = intervalMs;
     this.rightOffset = 6;
+    // after zooming far out on a small timeframe, don't leave the new timeframe's candles squeezed on one side
+    if (bars.length && this.spacing * (bars.length + 6) < this.plotW) this.spacing = clamp(this.plotW / Math.min(bars.length + 6, 200), MIN_SPACING, MAX_SPACING);
     this.priceAuto = true; this.lastAuto = null;
     this.historyAsked = 0;
     this.cross = null; this.crossSticky = false;

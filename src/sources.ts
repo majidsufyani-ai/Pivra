@@ -409,13 +409,15 @@ function aggregate(tf: Tf, base: Bar[]): Bar[] {
 export async function loadBars(src: Source, sym: string, id: string, end?: number): Promise<Bar[]> {
   const base = baseFor(src, id); if (!base) throw new Error(`${id} is not available on ${src.name}`);
   if (base === id) return src.klines(sym, id, end);
-  const tf = parseTf(id)!, factor = Math.max(1, Math.round(tf.ms / parseTf(base)!.ms));
-  let raw: Bar[] = [], e = end;
-  for (let k = 0; k < 5; k++) {
-    const b = await src.klines(sym, base, e); if (!b.length) break;
-    raw = b.concat(raw.filter(x => x.t > b[b.length - 1].t)); e = b[0].t - 1;
-    if (raw.length >= Math.min(1000 * factor, 5000)) break;
-  }
+  const tf = parseTf(id)!, bms = parseTf(base)!.ms, factor = Math.max(1, Math.round(tf.ms / bms));
+  // enough small candles for ~500 big ones, fetched in parallel (one page ≈ 1000 small candles), not one after another
+  const first = await src.klines(sym, base, end); if (!first.length) return [];
+  const pages = Math.min(4, Math.ceil(500 * factor / Math.max(1, first.length)) - 1);
+  const span = first[first.length - 1].t - first[0].t + bms;
+  const more = await Promise.all(Array.from({ length: Math.max(0, pages) }, (_, k) => src.klines(sym, base, first[0].t - 1 - k * span).catch(() => [] as Bar[])));
+  const byT = new Map<number, Bar>();
+  for (const b of [...more.flat(), ...first]) byT.set(b.t, b);
+  const raw = [...byT.values()].sort((a, b) => a.t - b.t);
   const out = aggregate(tf, raw);
   // the oldest candle may be missing its start: drop it (it is completed by the next history page)
   if (out.length > 1 && raw[0].t > out[0].t) out.shift();
