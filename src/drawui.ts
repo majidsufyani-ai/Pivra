@@ -4,7 +4,17 @@ import type { Chart } from './engine';
 const $ = (id: string) => document.getElementById(id)!;
 const svg = (inner: string, cls = 'tic') => `<svg class="${cls}" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
-const PALETTE = ['#ffffff', '#b2b5be', '#787b86', '#2962ff', '#19c3e6', '#089981', '#4caf50', '#ffeb3b', '#ff9800', '#f23645', '#e91e63', '#9c27b0', '#673ab7', '#00bcd4', '#8bc34a', '#795548'];
+/** TradingView's colour palette: greys, main colours, then six shades of each from light to dark */
+const PAL_ROWS = [
+  ['#ffffff', '#d1d4dc', '#b2b5be', '#9598a1', '#787b86', '#5d606b', '#434651', '#2a2e39', '#131722', '#000000'],
+  ['#f23645', '#ff9800', '#ffeb3b', '#4caf50', '#089981', '#00bcd4', '#2962ff', '#673ab7', '#9c27b0', '#e91e63'],
+  ['#fccbcd', '#ffe0b2', '#fff9c4', '#c8e6c9', '#ace5dc', '#b2ebf2', '#bbd9fb', '#d1c4e9', '#e1bee7', '#f8bbd0'],
+  ['#faa1a4', '#ffcc80', '#fff59d', '#a5d6a7', '#70ccbd', '#80deea', '#90bff9', '#b39ddb', '#ce93d8', '#f48fb1'],
+  ['#f77c80', '#ffb74d', '#fff176', '#81c784', '#42bda8', '#4dd0e1', '#5b9cf6', '#9575cd', '#ba68c8', '#f06292'],
+  ['#f7525f', '#ffa726', '#ffee58', '#66bb6a', '#22ab94', '#26c6da', '#3179f5', '#7e57c2', '#ab47bc', '#ec407a'],
+  ['#b22833', '#f57c00', '#fbc02d', '#388e3c', '#056656', '#0097a7', '#1848cc', '#512da8', '#7b1fa2', '#c2185b'],
+  ['#801922', '#e65100', '#f57f17', '#1b5e20', '#00332a', '#006064', '#0c3299', '#311b92', '#4a148c', '#880e4f'],
+];
 
 const UTIL: Record<string, string> = {
   measure: '<path d="M4 19 19 4l5 5L9 24zM8 15l2 2M11 12l2 2M14 9l2 2M17 6l2 2"/>',
@@ -74,7 +84,9 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
     <div class="dtxt"><textarea id="dTextIn" rows="4" spellcheck="false"></textarea><p class="dhint" id="dTextHint"></p><button class="dok" id="dTextOk">Save</button></div></div>
   <div class="dsheet dsmall" id="dPick"><div class="dgrab"></div><div class="dhead"><b id="dPickH">Emojis</b><button class="dx" id="dPickX" aria-label="Close">${svg(UTIL.close)}</button></div><div class="dpick" id="dPickG"></div></div>
   <input type="file" id="dImg" accept="image/*" style="display:none">
-  <div class="dpal" id="dPal">${PALETTE.map(c => `<button data-c="${c}" style="background:${c}"></button>`).join('')}</div>`;
+  <div class="dpal" id="dPal"><div class="pgrid" id="dPalG"></div><div class="psep"></div><div class="pcust" id="dPalC"></div>
+    <div class="pop"><span>Opacity</span><div class="prow"><input type="range" id="dOp" min="0" max="100" step="1"><b id="dOpV">100%</b></div></div>
+    <input type="color" id="dCol" class="pcolor"></div>`;
   const main = document.querySelector('.main')!;
   for (const el of Array.from(host.children)) (el.classList.contains('dsheet') || el.tagName === 'INPUT' ? document.body : main).appendChild(el);
 
@@ -222,7 +234,7 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
   // ---------- hint pill + selection toolbar ----------
   $('dPillX').addEventListener('click', () => { if (dw.eraser) dw.setEraser(false); else dw.startTool(null); });
   const bar = $('dBar'), pal = $('dPal');
-  onTap($('dbColor'), () => { $('dbMenu').classList.remove('show'); placePal(); pal.classList.toggle('show'); });
+  onTap($('dbColor'), () => { $('dbMenu').classList.remove('show'); renderPal(); placePal(); pal.classList.toggle('show'); });
   onTap($('dbMore'), () => { pal.classList.remove('show'); const m = $('dbMenu'); m.classList.toggle('below', bar.offsetTop < 130); m.classList.toggle('show'); });
   // ---- the toolbar can be dragged anywhere by its grip (TradingView-style); its place is remembered ----
   const placeBar = (x: number, y: number) => {
@@ -231,7 +243,7 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
     bar.style.left = x + 'px'; bar.style.top = y + 'px'; bar.style.transform = 'none';
     return { x, y };
   };
-  function placePal() { const r = bar.getBoundingClientRect(), host = bar.parentElement!.getBoundingClientRect(); const below = r.top - host.top < host.height / 2; pal.style.left = (r.left - host.left) + 'px'; pal.style.transform = 'none'; pal.style.top = below ? (r.bottom - host.top + 6) + 'px' : ''; pal.style.bottom = below ? '' : (host.bottom - r.top + 6) + 'px'; }
+  function placePal() { const r = bar.getBoundingClientRect(), host = bar.parentElement!.getBoundingClientRect(); const below = r.top - host.top < host.height / 2; pal.style.left = Math.max(8, Math.min(host.width - Math.min(340, host.width - 16) - 8, r.left - host.left)) + 'px'; pal.style.transform = 'none'; pal.style.top = below ? (r.bottom - host.top + 6) + 'px' : 'auto'; pal.style.bottom = below ? 'auto' : (host.bottom - r.top + 6) + 'px'; }
   let barPos: { x: number; y: number } | null = store.get('dbarpos', null);
   const grip = $('dbGrip');
   grip.addEventListener('pointerdown', e => {
@@ -244,7 +256,21 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
   });
   const positionBar = () => { if (barPos) placeBar(barPos.x, barPos.y); else { const host = bar.parentElement!.getBoundingClientRect(); placeBar((host.width - bar.offsetWidth) / 2, host.height * 0.74); } };
   addEventListener('resize', () => { if (bar.classList.contains('show')) positionBar(); });
-  onTap(pal, e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-c]'); if (b) { dw.styleSel({ c: b.dataset.c! }); pal.classList.remove('show'); } });
+  let custom: string[] = store.get<string[]>('dcustom', []);
+  function renderPal() {
+    const d = dw.selected(); const cur = d?.s.c?.toLowerCase();
+    $('dPalG').innerHTML = PAL_ROWS.map((row, i) => row.map(c => `<button data-c="${c}" class="${c === cur ? 'on' : ''}" style="background:${c}"></button>`).join('') + (i === 1 ? '<i class="gap"></i>' : '')).join('');
+    $('dPalC').innerHTML = custom.map(c => `<button data-c="${c}" class="${c === cur ? 'on' : ''}" style="background:${c}"></button>`).join('') + `<button class="padd" id="dAdd" aria-label="Add custom colour">${svg('<path d="M14 6v16M6 14h16"/>')}</button>`;
+    const o = Math.round((d?.s.o ?? 1) * 100); ($('dOp') as HTMLInputElement).value = String(o); $('dOpV').textContent = o + '%';
+    ($('dOp') as HTMLInputElement).style.setProperty('--c', d?.s.c ?? '#2962ff');
+  }
+  onTap(pal, e => {
+    const el = e.target as HTMLElement;
+    if (el.closest('#dAdd')) { const ci = $('dCol') as HTMLInputElement; ci.value = dw.selected()?.s.c ?? '#2962ff'; try { (ci as any).showPicker(); } catch { ci.click(); } return; }
+    const b = el.closest<HTMLElement>('[data-c]'); if (b) { dw.styleSel({ c: b.dataset.c! }); renderPal(); }
+  });
+  $('dCol').addEventListener('change', e => { const c = (e.target as HTMLInputElement).value.toLowerCase(); custom = [c, ...custom.filter(x => x !== c)].slice(0, 10); store.set('dcustom', custom); dw.styleSel({ c }); renderPal(); });
+  $('dOp').addEventListener('input', e => { const v = +(e.target as HTMLInputElement).value; $('dOpV').textContent = v + '%'; dw.styleSel({ o: v / 100 }); });
   onTap($('dbWidth'), () => { const d = dw.selected(); if (d) dw.styleSel({ w: d.s.w >= 4 ? 1 : d.s.w + 1 }); });
   onTap($('dbDash'), () => { const d = dw.selected(); if (d) dw.styleSel({ d: ((d.s.d + 1) % 3) as 0 | 1 | 2 }); });
   onTap($('dbLock'), () => { dw.toggleLockSel(); $('dbMenu').classList.remove('show'); });

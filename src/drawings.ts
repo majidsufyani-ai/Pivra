@@ -2,7 +2,7 @@ import type { Chart, Overlay } from './engine';
 
 // ---------- model ----------
 export interface Pt { t: number; p: number }
-export interface Style { c: string; w: number; d: 0 | 1 | 2 }
+export interface Style { c: string; w: number; d: 0 | 1 | 2; /** opacity 0–1 */ o?: number }
 export interface Dwg { id: string; type: string; pts: Pt[]; s: Style; lock?: boolean; text?: string; x?: any }
 type XY = [number, number];
 
@@ -607,9 +607,10 @@ export class Drawings implements Overlay {
   private paint(ctx: CanvasRenderingContext2D, d: Dwg, v: View, sel: boolean) {
     const ps = this.prims(d, v);
     const dash = d.s.d === 1 ? [7, 5] : d.s.d === 2 ? [2, 4] : [];
+    const op = d.s.o ?? 1; ctx.save(); ctx.globalAlpha = op;
     for (const p of ps) {
       ctx.strokeStyle = (p.k === 'line' || p.k === 'poly' || p.k === 'ell') && p.c ? p.c : d.s.c; ctx.lineWidth = (p.k === 'line' || p.k === 'poly') && p.w ? p.w : d.s.w;
-      ctx.globalAlpha = p.k === 'line' && p.alpha != null ? p.alpha : 1;
+      ctx.globalAlpha = op * (p.k === 'line' && p.alpha != null ? p.alpha : 1);
       if (p.k === 'line') { ctx.setLineDash(p.dash ?? dash); ctx.beginPath(); ctx.moveTo(p.a[0], p.a[1]); ctx.lineTo(p.b[0], p.b[1]); ctx.stroke(); }
       else if (p.k === 'poly') {
         ctx.setLineDash(p.dash ?? dash); ctx.beginPath(); p.pts.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); if (p.close) ctx.closePath();
@@ -639,7 +640,7 @@ export class Drawings implements Overlay {
         } else { ctx.fillStyle = p.c ?? d.s.c; ctx.fillText(p.s, p.x, p.y); }
       }
     }
-    ctx.setLineDash([]); ctx.globalAlpha = 1;
+    ctx.setLineDash([]); ctx.restore(); ctx.globalAlpha = 1;
     if (sel) {
       const r = this.touchUI ? 5 : 4;
       for (const [x, y] of this.handlesOf(d, v)) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = '#0b0f14'; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = d.s.c; ctx.stroke(); }
