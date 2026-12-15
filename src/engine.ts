@@ -315,7 +315,10 @@ export class Chart {
     }
 
     // candles: wicks then bodies, batched by color
-    const wick = Math.max(1, Math.round(D)) / D;
+    // wick thinner than the body at every zoom (in device pixels), so the tails stay visible when zoomed out, like TradingView
+    const bwD = Math.round(bw * D);
+    const wick = (bwD >= 3 * D ? Math.max(1, Math.round(D)) : Math.max(1, Math.min(Math.round(D), bwD - 2))) / D;
+    const bodies = bwD >= 3;
     for (const up of [true, false]) {
       ctx.fillStyle = up ? th.up : th.down; ctx.beginPath();
       for (let i = from; i <= to; i++) {
@@ -323,7 +326,7 @@ export class Chart {
         const cx = snap(this.indexToX(i));
         const yh = snap(this.priceToY(b.h, r)), yl = snap(this.priceToY(b.l, r));
         ctx.rect(snap(cx - wick / 2), yh, wick, Math.max(1 / D, yl - yh));
-        if (bw >= 3) {
+        if (bodies) {
           const yo = snap(this.priceToY(b.o, r)), yc = snap(this.priceToY(b.c, r));
           const top = Math.min(yo, yc), bh = Math.max(1 / D, Math.abs(yc - yo));
           ctx.rect(snap(cx - bw / 2), top, bw, bh);
