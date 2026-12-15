@@ -23,10 +23,16 @@ export interface Def {
   dots?: number[];
   /** cloud between two series, green when the first is above, red when below (Ichimoku) */
   cloud?: [number, number];
+  /** draw lines as flat steps per candle (pivot levels) */
+  step?: boolean;
 }
 /** a line drawn between two points of a pane series, with a tag (divergences) */
 export interface Seg { i1: number; v1: number; i2: number; v2: number; col: string; tag: string; up: boolean }
-type Out = Float64Array[] & { segs?: Seg[] };
+/** free line on the price chart (zigzag, fib levels); i2 may run past the last candle */
+export interface Ln { i1: number; v1: number; i2: number; v2: number; col: string; label?: string; w?: number }
+/** marker on a candle: triangle above/below, or a price label */
+export interface Mk { i: number; v: number; up: boolean; col: string; text?: string }
+type Out = Float64Array[] & { segs?: Seg[]; lns?: Ln[]; mks?: Mk[] };
 const nan = (n: number) => new Float64Array(n).fill(NaN);
 const close = (b: Bar[]) => b.map(x => x.c);
 function sma(src: ArrayLike<number>, len: number) {
@@ -221,6 +227,75 @@ function tsiOf(src: ArrayLike<number>, short: number, long: number) {
   return a.map((v, i) => b[i] ? v / b[i] : NaN);
 }
 const zero = [0];
+const stdevS = (src: ArrayLike<number>, len: number) => stdev(src, sma(src, len), len);
+const shift = (src: Float64Array, k: number) => { const o = nan(src.length + k); for (let i = 0; i < src.length; i++) o[i + k] = src[i]; return o; };
+/** TradingView ta.swma: weights 1,2,2,1 */
+const swma = (src: ArrayLike<number>) => { const n = src.length, o = nan(n); for (let i = 3; i < n; i++) o[i] = (src[i - 3] + 2 * src[i - 2] + 2 * src[i - 1] + src[i]) / 6; return o; };
+/** interval of the candles in ms */
+const step = (b: Bar[]) => b.length > 1 ? b[b.length - 1].t - b[b.length - 2].t : 864e5;
+/** period key for pivot points: day for intraday, week for daily, month for weekly, year above */
+function periodKey(t: number, iv: number) {
+  const d = new Date(t);
+  if (iv < 864e5) return Math.floor(t / 864e5);
+  if (iv < 7 * 864e5) return Math.floor((t / 864e5 + 3) / 7);
+  if (iv < 28 * 864e5) return d.getUTCFullYear() * 12 + d.getUTCMonth();
+  return d.getUTCFullYear();
+}
+/** zigzag pivots: a new leg needs a move of dev % and at least depth candles */
+function zigzag(b: Bar[], dev: number, depth: number) {
+  const pts: { i: number; v: number; hi: boolean }[] = []; const n = b.length; if (n < 2) return pts;
+  const gap = Math.max(1, Math.floor(depth / 2)); let dir = 0, hiI = 0, hiV = b[0].h, loI = 0, loV = b[0].l;
+  for (let i = 1; i < n; i++) {
+    const h = b[i].h, l = b[i].l;
+    if (dir === 0) {
+      if (h > hiV) { hiV = h; hiI = i; } if (l < loV) { loV = l; loI = i; }
+      if ((hiV - loV) / loV * 100 >= dev) { if (hiI > loI) { pts.push({ i: loI, v: loV, hi: false }); dir = 1; } else { pts.push({ i: hiI, v: hiV, hi: true }); dir = -1; } }
+    } else if (dir === 1) {
+      if (h > hiV) { hiV = h; hiI = i; }
+      if ((hiV - l) / hiV * 100 >= dev && hiI - pts[pts.length - 1].i >= gap) { pts.push({ i: hiI, v: hiV, hi: true }); dir = -1; loV = l; loI = i; }
+    } else {
+      if (l < loV) { loV = l; loI = i; }
+      if ((h - loV) / loV * 100 >= dev && loI - pts[pts.length - 1].i >= gap) { pts.push({ i: loI, v: loV, hi: false }); dir = 1; hiV = h; hiI = i; }
+    }
+  }
+  if (dir === 1) pts.push({ i: hiI, v: hiV, hi: true }); else if (dir === -1) pts.push({ i: loI, v: loV, hi: false });
+  return pts;
+}
+/** Spearman rank correlation of price with time ×100 (RCI) */
+function rci(src: ArrayLike<number>, len: number) {
+  const n = src.length, o = nan(n);
+  for (let i = len - 1; i < n; i++) {
+    const w = Array.from({ length: len }, (_, k) => src[i - k]); if (w.some(isNaN)) continue;
+    const order = w.map((v, k) => ({ v, k })).sort((a, z) => z.v - a.v); const rank = new Array(len);
+    for (let r = 0; r < len;) { let e = r; while (e + 1 < len && order[e + 1].v === order[r].v) e++; for (let q = r; q <= e; q++) rank[order[q].k] = (r + e) / 2 + 1; r = e + 1; }
+    let d = 0; for (let k = 0; k < len; k++) d += (k + 1 - rank[k]) ** 2;
+    o[i] = (1 - 6 * d / (len * (len * len - 1))) * 100;
+  }
+  return o;
+}
+function corrIdx(src: ArrayLike<number>, len: number) {
+  const n = src.length, o = nan(n);
+  for (let i = len - 1; i < n; i++) {
+    let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+    for (let k = 0; k < len; k++) { const x = i - len + 1 + k, y = src[x]; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y; }
+    const den = Math.sqrt((len * sxx - sx * sx) * (len * syy - sy * sy)); o[i] = den ? (len * sxy - sx * sy) / den : 0;
+  }
+  return o;
+}
+/** trailing stop that flips sides (Chandelier, Volatility stop) → [long line, short line] */
+function flipStops(b: Bar[], lo: ArrayLike<number>, hi: ArrayLike<number>) {
+  const n = b.length, L1 = nan(n), S1 = nan(n); let ls = NaN, ss = NaN, dir = 1;
+  for (let i = 0; i < n; i++) {
+    if (isNaN(lo[i]) || isNaN(hi[i])) continue;
+    const pls = isNaN(ls) ? lo[i] : ls, pss = isNaN(ss) ? hi[i] : ss, pc = i ? b[i - 1].c : b[i].c;
+    ls = pc > pls ? Math.max(lo[i], pls) : lo[i]; ss = pc < pss ? Math.min(hi[i], pss) : hi[i];
+    dir = b[i].c > pss ? 1 : b[i].c < pls ? -1 : dir;
+    if (dir === 1) L1[i] = ls; else S1[i] = ss;
+  }
+  return [L1, S1];
+}
+const fmtPx = (v: number) => v.toLocaleString('en-US', { maximumFractionDigits: Math.abs(v) >= 100 ? 2 : Math.abs(v) >= 1 ? 4 : 8 });
+const FIB = [[0, '#787b86'], [0.236, '#f44336'], [0.382, '#81c784'], [0.5, '#4caf50'], [0.618, '#009688'], [0.786, '#64b5f6'], [1, '#787b86']] as const;
 
 export const DEFS: Def[] = [
   { id: 'ma', name: 'Simple Moving Average', short: 'MA', desc: 'Simple average of the last N closes', pane: false,
@@ -294,6 +369,85 @@ export const DEFS: Def[] = [
     inputs: [{ k: 'len', label: 'Length', def: 20, min: 1, max: 500, step: 1 }, { k: 'mult', label: 'Multiplier', def: 2, min: 0.1, max: 10, step: 0.1 }, { k: 'atr', label: 'ATR length', def: 10, min: 1, max: 200, step: 1 }],
     lines: ['Basis', 'Upper', 'Lower'], colors: ['#2962ff', '#2962ff', '#2962ff'], fill: [1, 2],
     calc: (b, [len, mult, al]) => { const m = ema(close(b), len), r = atrOf(b, al); return [m, m.map((v, i) => v + mult * r[i]), m.map((v, i) => v - mult * r[i])]; } },
+  { id: 'pivots', name: 'Pivot Points Standard', short: 'Pivots', desc: 'Classic floor-trader pivot, support and resistance levels for each day / week / month', pane: false,
+    inputs: [], lines: ['P', 'R1', 'S1', 'R2', 'S2', 'R3', 'S3'], colors: ['#ff9800', '#f23645', '#089981', '#f23645', '#089981', '#f23645', '#089981'], step: true,
+    calc: b => {
+      const n = b.length, iv = step(b), out: Out = Array.from({ length: 7 }, () => nan(n)); out.mks = [];
+      let key = NaN, H = -Infinity, Lo = Infinity, C = NaN, lv: number[] | null = null;
+      for (let i = 0; i < n; i++) {
+        const k = periodKey(b[i].t, iv);
+        if (k !== key) {
+          if (!isNaN(key)) { const P = (H + Lo + C) / 3; lv = [P, 2 * P - Lo, 2 * P - H, P + (H - Lo), P - (H - Lo), H + 2 * (P - Lo), Lo - 2 * (H - P)]; }
+          key = k; H = -Infinity; Lo = Infinity;
+          if (lv) ['P', 'R1', 'S1', 'R2', 'S2', 'R3', 'S3'].forEach((t, j) => out.mks!.push({ i, v: lv![j], up: true, col: j === 0 ? '#ff9800' : j % 2 ? '#f23645' : '#089981', text: t }));
+        }
+        H = Math.max(H, b[i].h); Lo = Math.min(Lo, b[i].l); C = b[i].c;
+        if (lv) lv.forEach((v, j) => out[j][i] = v);
+      }
+      return out;
+    } },
+  { id: 'pivotshl', name: 'Pivot Points High Low', short: 'Pivots HL', desc: 'Labels swing highs and lows with their price', pane: false,
+    inputs: [{ ...L(10, 'Left bars'), k: 'l' }, { ...L(10, 'Right bars'), k: 'r' }], lines: [], colors: [],
+    calc: (b, [l, r]) => { const out: Out = []; out.mks = []; const H = b.map(x => x.h), Lw = b.map(x => x.l);
+      for (let i = 0; i < b.length; i++) { if (isPivot(H, i, l, r, false)) out.mks.push({ i, v: H[i], up: true, col: '#089981', text: fmtPx(H[i]) }); if (isPivot(Lw, i, l, r, true)) out.mks.push({ i, v: Lw[i], up: false, col: '#f23645', text: fmtPx(Lw[i]) }); }
+      return out; } },
+  { id: 'zigzag', name: 'Zig Zag', short: 'ZigZag', desc: 'Joins swing highs and lows, ignoring moves smaller than the deviation', pane: false,
+    inputs: [{ k: 'dev', label: 'Deviation %', def: 5, min: 0.1, max: 100, step: 0.1 }, { ...L(10, 'Depth'), k: 'dp' }], lines: [], colors: [],
+    calc: (b, [dev, dp]) => { const out: Out = [], z = zigzag(b, dev, dp); out.lns = []; out.mks = [];
+      for (let k = 1; k < z.length; k++) { const a = z[k - 1], c = z[k]; out.lns.push({ i1: a.i, v1: a.v, i2: c.i, v2: c.v, col: '#2962ff', w: 2 }); out.mks.push({ i: c.i, v: c.v, up: c.hi, col: '#9598a1', text: `${fmtPx(c.v)} (${((c.v - a.v) / a.v * 100).toFixed(2)}%)` }); }
+      return out; } },
+  { id: 'autofib', name: 'Auto Fib Retracement', short: 'Auto Fib', desc: 'Fibonacci levels drawn automatically on the latest swing', pane: false,
+    inputs: [{ k: 'mult', label: 'Deviation', def: 3, min: 0.1, max: 20, step: 0.1 }, { ...L(10, 'Depth'), k: 'dp' }], lines: [], colors: [],
+    calc: (b, [mult, dp]) => { const out: Out = []; out.lns = []; const n = b.length; if (n < 20) return out;
+      const atr = atrOf(b, 10), dev = mult * (atr[n - 1] / b[n - 1].c) * 100, z = zigzag(b, dev, dp); if (z.length < 3) return out;
+      const a = z[z.length - 3], c = z[z.length - 2], end = n - 1 + 15;
+      for (const [f, col] of FIB) { const v = c.v + (a.v - c.v) * f; out.lns.push({ i1: a.i, v1: v, i2: end, v2: v, col, w: 1, label: `${f} (${fmtPx(v)})` }); }
+      out.lns.push({ i1: a.i, v1: a.v, i2: c.i, v2: c.v, col: 'rgba(149,152,161,.6)', w: 1 });
+      return out; } },
+  { id: 'fractal', name: 'Williams Fractal', short: 'Fractals', desc: 'Marks local tops (▲) and bottoms (▼) — a high/low with lower highs/higher lows on both sides', pane: false,
+    inputs: [{ ...L(2, 'Periods'), k: 'p' }], lines: [], colors: [],
+    calc: (b, [p]) => { const out: Out = []; out.mks = []; const H = b.map(x => x.h), Lw = b.map(x => x.l);
+      for (let i = p; i < b.length - p; i++) { if (isPivot(H, i, p, p, false)) out.mks.push({ i, v: H[i], up: true, col: '#009688' }); if (isPivot(Lw, i, p, p, true)) out.mks.push({ i, v: Lw[i], up: false, col: '#f44336' }); }
+      return out; } },
+  { id: 'alligator', name: 'Williams Alligator', short: 'Alligator', desc: 'Three shifted averages: jaws, teeth and lips — tangled means no trend', pane: false,
+    inputs: [{ ...L(13, 'Jaw'), k: 'j' }, { ...L(8, 'Teeth'), k: 't' }, { ...L(5, 'Lips'), k: 'l' }], lines: ['Jaw', 'Teeth', 'Lips'], colors: ['#2962ff', '#e91e63', '#66bb6a'],
+    calc: (b, [j, t, l]) => { const m = hl2(b); return [shift(rma(m, j), 8), shift(rma(m, t), 5), shift(rma(m, l), 3)]; } },
+  { id: 'chandelier', name: 'Chandelier Exit', short: 'CE', desc: 'ATR trailing stop hung from the highest close (long) or lowest close (short)', pane: false,
+    inputs: [{ ...L(22, 'ATR period'), k: 'p' }, { k: 'm', label: 'ATR multiplier', def: 3, min: 0.1, max: 20, step: 0.1 }], lines: ['Long stop', 'Short stop'], colors: ['#089981', '#f23645'],
+    calc: (b, [p, m]) => { const a = atrOf(b, p), c = close(b), hh = highest(c, p), ll = lowest(c, p); return flipStops(b, hh.map((v, i) => v - m * a[i]), ll.map((v, i) => v + m * a[i])); } },
+  { id: 'volstop', name: 'Volatility Stop', short: 'VStop', desc: 'Stop placed a multiple of ATR away from the price, flips when price crosses it', pane: false,
+    inputs: [L(20), { k: 'm', label: 'Multiplier', def: 2, min: 0.1, max: 20, step: 0.1 }], lines: ['Up trend', 'Down trend'], colors: ['#089981', '#f23645'],
+    calc: (b, [len, m]) => {
+      const a = atrOf(b, len), n = b.length, up = nan(n), dn = nan(n); let mx = NaN, mn = NaN, stop = NaN, upT = true;
+      for (let i = 0; i < n; i++) {
+        const src = b[i].c; if (isNaN(a[i])) continue; const am = a[i] * m;
+        if (isNaN(stop)) { mx = src; mn = src; stop = src - am; }
+        mx = Math.max(mx, src); mn = Math.min(mn, src);
+        stop = upT ? Math.max(stop, mx - am) : Math.min(stop, mn + am);
+        const nu = src - stop >= 0; if (nu !== upT) { mx = src; mn = src; stop = nu ? mx - am : mn + am; } upT = nu;
+        if (upT) up[i] = stop; else dn[i] = stop;
+      }
+      return [up, dn];
+    } },
+  { id: 'lrc', name: 'Linear Regression Channel', short: 'LR Channel', desc: 'Best-fit line through the last N candles with deviation bands', pane: false,
+    inputs: [{ ...L(100, 'Count'), k: 'c' }, { k: 'd', label: 'Deviation', def: 2, min: 0.1, max: 10, step: 0.1 }], lines: ['Base', 'Upper', 'Lower'], colors: ['#f23645', '#2962ff', '#2962ff'], fill: [1, 2],
+    calc: (b, [cnt, dv]) => {
+      const n = b.length, o = [nan(n), nan(n), nan(n)], len = Math.min(cnt, n); if (len < 2) return o;
+      let sx = 0, sy = 0, sxy = 0, sxx = 0; for (let k = 0; k < len; k++) { const y = b[n - len + k].c; sx += k; sy += y; sxy += k * y; sxx += k * k; }
+      const sl = (len * sxy - sx * sy) / (len * sxx - sx * sx), ic = (sy - sl * sx) / len; let e = 0;
+      for (let k = 0; k < len; k++) e += (b[n - len + k].c - (ic + sl * k)) ** 2; const sd = Math.sqrt(e / len);
+      for (let k = 0; k < len; k++) { const v = ic + sl * k; o[0][n - len + k] = v; o[1][n - len + k] = v + dv * sd; o[2][n - len + k] = v - dv * sd; }
+      return o;
+    } },
+  { id: 'median', name: 'Median', short: 'Median', desc: 'Median of the candle midpoints with ATR bands', pane: false,
+    inputs: [{ ...L(3, 'Median length'), k: 'm' }, { ...L(14, 'ATR length'), k: 'a' }, { k: 'x', label: 'ATR multiplier', def: 2, min: 0.1, max: 20, step: 0.1 }], lines: ['Median', 'Upper', 'Lower'], colors: ['#ff6d00', '#2962ff', '#2962ff'], fill: [1, 2],
+    calc: (b, [ml, al, x]) => { const m = hl2(b), n = b.length, md = nan(n), a = atrOf(b, al); for (let i = ml - 1; i < n; i++) { const w = m.slice(i - ml + 1, i + 1).sort((p, q) => p - q); md[i] = ml % 2 ? w[(ml - 1) / 2] : (w[ml / 2 - 1] + w[ml / 2]) / 2; } return [md, md.map((v, i) => v + x * a[i]), md.map((v, i) => v - x * a[i])]; } },
+  { id: 'chandekroll', name: 'Chande Kroll Stop', short: 'CKS', desc: 'Two ATR stops: one for longs, one for shorts', pane: false,
+    inputs: [{ ...L(10, 'P'), k: 'p' }, { k: 'x', label: 'X', def: 1, min: 0.1, max: 20, step: 0.1 }, { ...L(9, 'Q'), k: 'q' }], lines: ['Stop long', 'Stop short'], colors: ['#2962ff', '#ff6d00'],
+    calc: (b, [p, x, q]) => { const a = atrOf(b, p), fh = highest(b.map(z => z.h), p).map((v, i) => v - x * a[i]), fl = lowest(b.map(z => z.l), p).map((v, i) => v + x * a[i]); return [lowest(fl, q), highest(fh, q)]; } },
+  { id: 'twap', name: 'Time Weighted Average Price', short: 'TWAP', desc: 'Plain average of each candle’s price since the day began', pane: false,
+    inputs: [], lines: ['TWAP'], colors: ['#f23645'],
+    calc: b => { const o = nan(b.length); let day = -1, s2 = 0, c = 0; b.forEach((x, i) => { const d = Math.floor(x.t / 864e5); if (d !== day) { day = d; s2 = 0; c = 0; } s2 += (x.o + x.h + x.l + x.c) / 4; c++; o[i] = s2 / c; }); return [o]; } },
   { id: 'vwap', name: 'VWAP', short: 'VWAP', desc: 'Volume-weighted average price, resets every day (UTC)', pane: false,
     inputs: [], lines: ['VWAP'], colors: ['#2196f3'],
     calc: b => { const o = nan(b.length); let day = -1, pv = 0, vv = 0; b.forEach((x, i) => { const d = Math.floor(x.t / 864e5); if (d !== day) { day = d; pv = 0; vv = 0; } const tp = (x.h + x.l + x.c) / 3; pv += tp * x.v; vv += x.v; o[i] = vv ? pv / vv : tp; }); return [o]; } },
@@ -423,6 +577,89 @@ export const DEFS: Def[] = [
       for (let i = pl + 1; i < n; i++) { let k = 0; for (let j = i - pl; j < i; j++) if (ch[j] <= ch[i]) k++; pr[i] = 100 * k / pl; }
       const a = rsiOf(c, r), z = rsiOf(st, u); return [a.map((v, i) => (v + z[i] + pr[i]) / 3)];
     } },
+  { id: 'bbpb', name: 'Bollinger Bands %b', short: '%b', desc: 'Where price sits inside the Bollinger Bands (1 = upper, 0 = lower)', pane: true,
+    inputs: [L(20), { k: 'm', label: 'StdDev', def: 2, min: 0.1, max: 10, step: 0.1 }], lines: ['%b'], colors: ['#22ab94'], levels: [1, 0.5, 0], decimals: 2,
+    calc: (b, [len, m]) => { const c = close(b), mid = sma(c, len), sd = stdev(c, mid, len); return [Float64Array.from(c, (v, i) => sd[i] ? (v - (mid[i] - m * sd[i])) / (2 * m * sd[i]) : NaN)]; } },
+  { id: 'bbw', name: 'Bollinger BandWidth', short: 'BBW', desc: 'Width of the Bollinger Bands — low values come before big moves', pane: true,
+    inputs: [L(20), { k: 'm', label: 'StdDev', def: 2, min: 0.1, max: 10, step: 0.1 }], lines: ['BBW'], colors: ['#2962ff'], decimals: 2,
+    calc: (b, [len, m]) => { const c = close(b), mid = sma(c, len), sd = stdev(c, mid, len); return [mid.map((v, i) => 100 * 2 * m * sd[i] / v)]; } },
+  { id: 'bbtrend', name: 'BBTrend', short: 'BBTrend', desc: 'Compares a short and a long Bollinger Band to show trend direction and strength', pane: true,
+    inputs: [{ ...L(20, 'Short'), k: 's' }, { ...L(50, 'Long'), k: 'l' }, { k: 'm', label: 'StdDev', def: 2, min: 0.1, max: 10, step: 0.1 }], lines: ['BBTrend'], colors: ['#26a69a'], bars: 0, barsBy: 'sign', levels: zero, decimals: 2,
+    calc: (b, [sh, lg, m]) => { const c = close(b), sm = sma(c, sh), ss = stdev(c, sm, sh), lm = sma(c, lg), ls = stdev(c, lm, lg);
+      return [sm.map((v, i) => (Math.abs((v - m * ss[i]) - (lm[i] - m * ls[i])) - Math.abs((v + m * ss[i]) - (lm[i] + m * ls[i]))) / v * 100)]; } },
+  { id: 'bbp', name: 'Bull Bear Power', short: 'BBP', desc: 'High and low compared with a 13 EMA — who is stronger, bulls or bears', pane: true,
+    inputs: [L(13)], lines: ['BBP'], colors: ['#26a69a'], bars: 0, barsBy: 'sign', levels: zero,
+    calc: (b, [len]) => { const e = ema(close(b), len); return [Float64Array.from(b, (x, i) => x.h - e[i] + x.l - e[i])]; } },
+  { id: 'cmo', name: 'Chande Momentum Oscillator', short: 'ChandeMO', desc: 'Up moves minus down moves, scaled −100…100', pane: true,
+    inputs: [L(9)], lines: ['ChandeMO'], colors: ['#2962ff'], levels: [50, 0, -50], decimals: 2,
+    calc: (b, [len]) => { const d = diff(close(b)), u = sum(d.map(v => v > 0 ? v : 0), len), dn = sum(d.map(v => v < 0 ? -v : 0), len); return [u.map((v, i) => v + dn[i] ? 100 * (v - dn[i]) / (v + dn[i]) : isNaN(v + dn[i]) ? NaN : 0)]; } },
+  { id: 'chop', name: 'Choppiness Index', short: 'CHOP', desc: 'High = sideways chop, low = strong trend', pane: true,
+    inputs: [L(14)], lines: ['CHOP'], colors: ['#2962ff'], levels: [61.8, 50, 38.2], decimals: 2,
+    calc: (b, [len]) => { const tr = sum(atrOf(b, 1), len), hh = highest(b.map(x => x.h), len), ll = lowest(b.map(x => x.l), len); return [tr.map((v, i) => 100 * Math.log10(v / (hh[i] - ll[i])) / Math.log10(len))]; } },
+  { id: 'dpo', name: 'Detrended Price Oscillator', short: 'DPO', desc: 'Price with the trend removed, to show cycles', pane: true,
+    inputs: [L(21)], lines: ['DPO'], colors: ['#43a047'], levels: zero,
+    calc: (b, [len]) => { const c = close(b), m = sma(c, len), bk = Math.floor(len / 2) + 1; return [Float64Array.from(c, (v, i) => i >= bk ? v - m[i - bk] : NaN)]; } },
+  { id: 'hv', name: 'Historical Volatility', short: 'HV', desc: 'Annualised standard deviation of returns, in %', pane: true,
+    inputs: [L(10)], lines: ['HV'], colors: ['#2962ff'], decimals: 2,
+    calc: (b, [len]) => { const r = b.map((x, i) => i ? Math.log(x.c / b[i - 1].c) : NaN), iv = step(b), per = iv <= 864e5 ? 1 : 7; return [stdevS(r, len).map(v => 100 * v * Math.sqrt(365 / per))]; } },
+  { id: 'massi', name: 'Mass Index', short: 'Mass', desc: 'Range expansion — a bulge above 27 then back below 26.5 hints at a reversal', pane: true,
+    inputs: [L(10)], lines: ['Mass'], colors: ['#2962ff'], decimals: 2,
+    calc: (b, [len]) => { const sp = b.map(x => x.h - x.l), e1 = ema(sp, 9), e2 = ema(e1, 9); return [sum(e1.map((v, i) => v / e2[i]), len)]; } },
+  { id: 'netvol', name: 'Net Volume', short: 'Net Vol', desc: 'Volume counted positive on up closes and negative on down closes', pane: true,
+    inputs: [], lines: ['Net Vol'], colors: ['#2962ff'], levels: zero, calc: b => [Float64Array.from(b, (x, i) => i ? Math.sign(x.c - b[i - 1].c) * x.v : NaN)] },
+  { id: 'pvo', name: 'Percentage Volume Oscillator', short: 'PVO', desc: 'MACD for volume: fast vs slow volume average, in %', pane: true,
+    inputs: [{ ...L(12, 'Fast'), k: 'f' }, { ...L(26, 'Slow'), k: 's' }, { ...L(9, 'Signal'), k: 'g' }], lines: ['Histogram', 'PVO', 'Signal'], colors: ['#26a69a', '#2962ff', '#ff6d00'], hist: 0, levels: zero, decimals: 2,
+    calc: (b, [f, sl, g]) => { const v = b.map(x => x.v), a = ema(v, f), z = ema(v, sl), p2 = a.map((x, i) => (x - z[i]) / z[i] * 100), sg = ema(p2, g); return [p2.map((x, i) => x - sg[i]), p2, sg]; } },
+  { id: 'po', name: 'Price Oscillator', short: 'PO', desc: 'Fast vs slow average of price, in %', pane: true,
+    inputs: [{ ...L(10, 'Short'), k: 's' }, { ...L(21, 'Long'), k: 'l' }, { k: 'e', label: 'Exponential (0/1)', def: 0, min: 0, max: 1, step: 1 }], lines: ['PO'], colors: ['#089981'], levels: zero, decimals: 2,
+    calc: (b, [sh, lg, e]) => { const c = close(b), f = e >= 1 ? ema : sma, a = f(c, sh), z = f(c, lg); return [a.map((v, i) => (v - z[i]) / z[i] * 100)]; } },
+  { id: 'pmo', name: 'Price Momentum Oscillator', short: 'PMO', desc: 'DecisionPoint’s double-smoothed rate of change with a signal line', pane: true,
+    inputs: [{ ...L(35, 'First smoothing'), k: 'a' }, { ...L(20, 'Second smoothing'), k: 'z' }, { ...L(10, 'Signal'), k: 'g' }], lines: ['PMO', 'Signal'], colors: ['#2962ff', '#ff6d00'], levels: zero, decimals: 3,
+    calc: (b, [a, z, g]) => { const csf = (src: ArrayLike<number>, len: number) => { const o = nan(src.length); let sm = NaN; for (let i = 0; i < src.length; i++) { const v = src[i]; if (isNaN(v)) continue; sm = isNaN(sm) ? v : (v - sm) * (2 / len) + sm; o[i] = sm; } return o; };
+      const pm = csf(csf(rocOf(close(b), 1), a).map(v => v * 10), z); return [pm, ema(pm, g)]; } },
+  { id: 'rvgi', name: 'Relative Vigor Index', short: 'RVGI', desc: 'Close vs open compared with the range — conviction of the move', pane: true,
+    inputs: [L(10)], lines: ['RVGI', 'Signal'], colors: ['#008f00', '#ff0000'], levels: zero, decimals: 4,
+    calc: (b, [len]) => { const nu = sum(swma(b.map(x => x.c - x.o)), len), de = sum(swma(b.map(x => x.h - x.l)), len), r = nu.map((v, i) => de[i] ? v / de[i] : NaN); return [r, swma(r)]; } },
+  { id: 'rvi', name: 'Relative Volatility Index', short: 'RVI', desc: 'RSI built on volatility instead of price change', pane: true,
+    inputs: [{ ...L(10, 'StdDev length'), k: 's' }, { ...L(14, 'Smoothing'), k: 'l' }], lines: ['RVI'], colors: ['#7e57c2'], levels: [80, 50, 20], fixed: [0, 100], decimals: 2,
+    calc: (b, [sl, l]) => { const c = close(b), sd = stdevS(c, sl), up = ema(c.map((v, i) => i && v - c[i - 1] > 0 ? sd[i] : 0), l), dn = ema(c.map((v, i) => i && v - c[i - 1] <= 0 ? sd[i] : 0), l); return [up.map((v, i) => v + dn[i] ? 100 * v / (v + dn[i]) : NaN)]; } },
+  { id: 'smi', name: 'Stochastic Momentum Index', short: 'SMI', desc: 'Close vs the middle of the recent range, smoothed: above 40 overbought, below −40 oversold', pane: true,
+    inputs: [{ ...L(10, '%K length'), k: 'k' }, { ...L(3, '%D length'), k: 'd' }, { ...L(3, 'EMA length'), k: 'e' }], lines: ['SMI', 'Signal'], colors: ['#2962ff', '#ff6d00'], levels: [40, 0, -40], decimals: 2,
+    calc: (b, [k, d, e]) => { const hh = highest(b.map(x => x.h), k), ll = lowest(b.map(x => x.l), k), rel = ema(ema(b.map((x, i) => x.c - (hh[i] + ll[i]) / 2), d), d), rg = ema(ema(hh.map((v, i) => v - ll[i]), d), d); const sm = rel.map((v, i) => rg[i] ? v / (rg[i] / 2) * 100 : isNaN(rg[i]) ? NaN : 0); return [sm, ema(sm, e)]; } },
+  { id: 'trendstr', name: 'Trend Strength Index', short: 'TSI', desc: 'How straight the recent price path is: +1 clean up-trend, −1 clean down-trend', pane: true,
+    inputs: [L(14)], lines: ['Trend strength'], colors: ['#2962ff'], fixed: [-1, 1], levels: [0.5, 0, -0.5], decimals: 3, calc: (b, [len]) => [corrIdx(close(b), len)] },
+  { id: 'ulcer', name: 'Ulcer Index', short: 'Ulcer', desc: 'Depth and length of drawdowns from the recent high', pane: true,
+    inputs: [L(14)], lines: ['Ulcer'], colors: ['#2962ff'], decimals: 2,
+    calc: (b, [len]) => { const c = close(b), hh = highest(c, len); return [sma(c.map((v, i) => (100 * (v - hh[i]) / hh[i]) ** 2), len).map(v => Math.sqrt(Math.max(0, v)))]; } },
+  { id: 'woodies', name: 'Woodies CCI', short: 'Woodies', desc: 'CCI 14 as columns with a fast 6-period CCI line', pane: true,
+    inputs: [{ ...L(14, 'CCI length'), k: 'c' }, { ...L(6, 'Turbo length'), k: 't' }], lines: ['CCI', 'Turbo'], colors: ['#26a69a', '#ffeb3b'], bars: 0, barsBy: 'sign', levels: [100, 0, -100], decimals: 2,
+    calc: (b, [cl, tl]) => [DEF.cci.calc(b, [cl])[0], DEF.cci.calc(b, [tl])[0]] },
+  { id: 'nvi', name: 'Negative Volume Index', short: 'NVI', desc: 'Tracks price on quiet (lower-volume) days — where smart money acts', pane: true,
+    inputs: [{ ...L(255, 'EMA length'), k: 'e' }], lines: ['NVI', 'EMA'], colors: ['#2962ff', '#ff6d00'],
+    calc: (b, [e]) => { const o = new Float64Array(b.length); o[0] = 1000; for (let i = 1; i < b.length; i++) o[i] = b[i].v < b[i - 1].v ? o[i - 1] * (b[i].c / b[i - 1].c) : o[i - 1]; return [o, ema(o, e)]; } },
+  { id: 'pvi', name: 'Positive Volume Index', short: 'PVI', desc: 'Tracks price on busy (higher-volume) days — where the crowd acts', pane: true,
+    inputs: [{ ...L(255, 'EMA length'), k: 'e' }], lines: ['PVI', 'EMA'], colors: ['#2962ff', '#ff6d00'],
+    calc: (b, [e]) => { const o = new Float64Array(b.length); o[0] = 1000; for (let i = 1; i < b.length; i++) o[i] = b[i].v > b[i - 1].v ? o[i - 1] * (b[i].c / b[i - 1].c) : o[i - 1]; return [o, ema(o, e)]; } },
+  { id: 'adr', name: 'Average Daily Range', short: 'ADR', desc: 'Average high-to-low range of the last N days', pane: true,
+    inputs: [L(14)], lines: ['ADR'], colors: ['#2962ff'],
+    calc: (b, [len]) => {
+      const n = b.length, o = nan(n); if (step(b) >= 864e5) return [sma(b.map(x => x.h - x.l), len)];
+      const ranges: number[] = []; let day = -1, h = -Infinity, l = Infinity;
+      for (let i = 0; i < n; i++) { const d = Math.floor(b[i].t / 864e5); if (d !== day) { if (day >= 0) ranges.push(h - l); day = d; h = -Infinity; l = Infinity; } h = Math.max(h, b[i].h); l = Math.min(l, b[i].l); if (ranges.length >= len) { let s3 = 0; for (let k = ranges.length - len; k < ranges.length; k++) s3 += ranges[k]; o[i] = s3 / len; } }
+      return [o];
+    } },
+  { id: 'vol24', name: '24-hour Volume', short: '24h Vol', desc: 'Volume traded over the last 24 hours, at each candle', pane: true,
+    inputs: [], lines: ['24h Vol'], colors: ['#2962ff'],
+    calc: b => { const n = b.length, o = nan(n); if (step(b) >= 864e5) return [Float64Array.from(b, x => x.v)]; let j = 0, t = 0; for (let i = 0; i < n; i++) { t += b[i].v; while (b[i].t - b[j].t >= 864e5) { t -= b[j].v; j++; } if (b[i].t - b[0].t >= 864e5 - step(b)) o[i] = t; } return [o]; } },
+  { id: 'rci', name: 'Rank Correlation Index', short: 'RCI', desc: 'How orderly the recent rise or fall is: +100 every candle higher, −100 every candle lower', pane: true,
+    inputs: [L(9)], lines: ['RCI'], colors: ['#2962ff'], levels: [80, 0, -80], fixed: [-100, 100], decimals: 2, calc: (b, [len]) => [rci(close(b), len)] },
+  { id: 'rciribbon', name: 'RCI Ribbon', short: 'RCI Ribbon', desc: 'Short, middle and long RCI together', pane: true,
+    inputs: [{ ...L(10, 'Short'), k: 's' }, { ...L(30, 'Middle'), k: 'm' }, { ...L(50, 'Long'), k: 'l' }], lines: ['Short', 'Middle', 'Long'], colors: ['#f23645', '#2962ff', '#089981'], levels: [80, 0, -80], fixed: [-100, 100], decimals: 2,
+    calc: (b, ls) => { const c = close(b); return ls.map(l => rci(c, l)); } },
+  { id: 'pringk', name: "Pring's Special K", short: 'Special K', desc: 'Long-cycle momentum blended from 12 rates of change', pane: true,
+    inputs: [], lines: ['Special K', 'Signal'], colors: ['#f23645', '#089981'], levels: zero, decimals: 2,
+    calc: b => { const c = close(b), P = [[10, 10, 1], [15, 10, 2], [20, 10, 3], [30, 15, 4], [40, 50, 1], [65, 65, 2], [75, 75, 3], [100, 100, 4], [195, 130, 1], [265, 130, 2], [390, 130, 3], [530, 195, 4]];
+      const k = new Float64Array(c.length); P.forEach(([r, s4, w]) => { const x = sma(rocOf(c, r), s4); for (let i = 0; i < c.length; i++) k[i] += x[i] * w; }); return [k, sma(k, 100)]; } },
   { id: 'rsi', name: 'Relative Strength Index', short: 'RSI', desc: 'Momentum 0–100: above 70 overbought, below 30 oversold', pane: true,
     inputs: [{ k: 'len', label: 'Length', def: 14, min: 2, max: 200, step: 1 }], lines: ['RSI'], colors: ['#7e57c2'], levels: [70, 50, 30], fixed: [0, 100], decimals: 2,
     calc: (b, [len]) => [rsiOf(close(b), len)] },
@@ -499,8 +736,29 @@ export class Indicators {
       v.forEach((s, k) => {
         const t2 = Math.min(end, s.length - 1);
         if (d.dots?.includes(k)) { ctx.fillStyle = x.col[k]; const r = Math.max(1, Math.min(2.2, ch.spacing * 0.22)); ctx.beginPath(); for (let i = from; i <= t2; i++) { const val = s[i]; if (isNaN(val)) continue; const px = X(i), py = Y(val); ctx.moveTo(px + r, py); ctx.arc(px, py, r, 0, Math.PI * 2); } ctx.fill(); }
+        else if (d.step) stepLine(ctx, s, from, t2, X, Y, x.col[k], 1.2, ch.spacing);
         else line(ctx, s, from, t2, X, Y, x.col[k], 1.3);
       });
+      const o = v as Out;
+      if (o.lns) for (const g of o.lns) {
+        if (g.i2 < from - 1 || g.i1 > end + 1) continue;
+        const x1 = X(g.i1), y1 = Y(g.v1), x2 = X(g.i2), y2 = Y(g.v2);
+        ctx.strokeStyle = g.col; ctx.lineWidth = g.w ?? 1.4; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+        if (g.label) { ctx.font = '10px Inter, system-ui, sans-serif'; ctx.fillStyle = g.col; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'; ctx.fillText(g.label, Math.max(2, x1) + 2, y1 - 1); }
+      }
+      if (o.mks) {
+        ctx.font = '10px Inter, system-ui, sans-serif'; ctx.textAlign = 'center';
+        for (const m of o.mks) {
+          if (m.i < from || m.i > to) continue;
+          const px = X(m.i), py = Y(m.v);
+          if (m.text) { ctx.fillStyle = m.col; ctx.textBaseline = m.up ? 'bottom' : 'top'; ctx.fillText(m.text, px, m.up ? py - 4 : py + 4); continue; }
+          const a = Math.max(2.5, Math.min(4.5, ch.spacing * 0.35)), yy = m.up ? py - 6 - a : py + 6 + a;
+          ctx.fillStyle = m.col; ctx.beginPath();
+          if (m.up) { ctx.moveTo(px, yy - a); ctx.lineTo(px + a, yy + a); ctx.lineTo(px - a, yy + a); }
+          else { ctx.moveTo(px, yy + a); ctx.lineTo(px + a, yy - a); ctx.lineTo(px - a, yy - a); }
+          ctx.closePath(); ctx.fill();
+        }
+      }
     }
   }
 
@@ -572,6 +830,11 @@ export class Indicators {
   }
 }
 
+function stepLine(ctx: CanvasRenderingContext2D, s: Float64Array, from: number, to: number, X: (i: number) => number, Y: (v: number) => number, col: string, w: number, sp: number) {
+  ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath(); let prev = NaN;
+  for (let i = from; i <= to; i++) { const v = s[i]; if (isNaN(v)) { prev = NaN; continue; } const x = X(i), y = Y(v); if (v !== prev) ctx.moveTo(x - sp / 2, y); else ctx.lineTo(x - sp / 2, y); ctx.lineTo(x + sp / 2, y); prev = v; }
+  ctx.stroke();
+}
 function line(ctx: CanvasRenderingContext2D, s: Float64Array, from: number, to: number, X: (i: number) => number, Y: (v: number) => number, col: string, w: number) {
   ctx.strokeStyle = col; ctx.lineWidth = w; ctx.lineJoin = 'round'; ctx.beginPath(); let pen = false;
   for (let i = from; i <= to; i++) { const v = s[i]; if (isNaN(v)) { pen = false; continue; } const x = X(i), y = Y(v); if (pen) ctx.lineTo(x, y); else { ctx.moveTo(x, y); pen = true; } }
