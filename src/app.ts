@@ -137,6 +137,7 @@ async function load() {
     if (!j.length) throw new Error('no candles from ' + src.name);
     chart.pricePrecision = m.pp;
     chart.setData(j, tfMs(state.tf));
+    try { indLegend(-1); } catch { /* legend not ready yet */ }
     if (pendingRange != null) {
       const bars = chart.bars, last = bars[bars.length - 1].t, r = pendingRange; pendingRange = null;
       const from = r === 'all' ? bars[0].t : r === 'ytd' ? new Date(new Date().getFullYear(), 0, 1).getTime() : last - r;

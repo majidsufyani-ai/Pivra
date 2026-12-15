@@ -164,14 +164,86 @@ function supertrend(b: Bar[], factor: number, len: number) {
   return [upL, dnL];
 }
 const donch = (b: Bar[], len: number, i: number) => { let h = -Infinity, l = Infinity; for (let j = i - len + 1; j <= i; j++) { if (b[j].h > h) h = b[j].h; if (b[j].l < l) l = b[j].l; } return (h + l) / 2; };
+function wma(src: ArrayLike<number>, len: number) {
+  const n = src.length, o = nan(n), den = len * (len + 1) / 2;
+  for (let i = len - 1; i < n; i++) { let s = 0, ok = true; for (let j = 0; j < len; j++) { const v = src[i - j]; if (isNaN(v)) { ok = false; break; } s += v * (len - j); } if (ok) o[i] = s / den; }
+  return o;
+}
+function hma(src: ArrayLike<number>, len: number) { const a = wma(src, Math.max(1, Math.floor(len / 2))), b = wma(src, len); return wma(a.map((v, i) => 2 * v - b[i]), Math.max(1, Math.round(Math.sqrt(len)))); }
+function dema(src: ArrayLike<number>, len: number) { const e1 = ema(src, len), e2 = ema(e1, len); return e1.map((v, i) => 2 * v - e2[i]); }
+function tema(src: ArrayLike<number>, len: number) { const e1 = ema(src, len), e2 = ema(e1, len), e3 = ema(e2, len); return e1.map((v, i) => 3 * (v - e2[i]) + e3[i]); }
+function vwma(b: Bar[], len: number) { const pv = sma(b.map(x => x.c * x.v), len), v = sma(b.map(x => x.v), len); return pv.map((x, i) => v[i] ? x / v[i] : NaN); }
+function alma(src: ArrayLike<number>, len: number, offset: number, sigma: number) {
+  const n = src.length, o = nan(n), m = offset * (len - 1), sg = len / sigma, w: number[] = []; let ws = 0;
+  for (let k = 0; k < len; k++) { const x = Math.exp(-((k - m) ** 2) / (2 * sg * sg)); w.push(x); ws += x; }
+  for (let i = len - 1; i < n; i++) { let s = 0; for (let k = 0; k < len; k++) s += src[i - len + 1 + k] * w[k]; o[i] = s / ws; }
+  return o;
+}
+function kama(src: ArrayLike<number>, len: number, fast: number, slow: number) {
+  const n = src.length, o = nan(n), fa = 2 / (fast + 1), sa = 2 / (slow + 1); let prev = NaN;
+  for (let i = len; i < n; i++) {
+    let vol = 0; for (let j = i - len + 1; j <= i; j++) vol += Math.abs(src[j] - src[j - 1]);
+    const er = vol ? Math.abs(src[i] - src[i - len]) / vol : 0, a = (er * (fa - sa) + sa) ** 2;
+    prev = a * src[i] + (1 - a) * (isNaN(prev) ? src[i] : prev); o[i] = prev;
+  }
+  return o;
+}
+/** least-squares line through the last len values, read at its end (minus offset) — TradingView ta.linreg */
+function linreg(src: ArrayLike<number>, len: number, off: number) {
+  const n = src.length, o = nan(n);
+  for (let i = len - 1; i < n; i++) {
+    let sx = 0, sy = 0, sxy = 0, sxx = 0;
+    for (let k = 0; k < len; k++) { const y = src[i - len + 1 + k]; sx += k; sy += y; sxy += k * y; sxx += k * k; }
+    const slope = (len * sxy - sx * sy) / (len * sxx - sx * sx || 1), icpt = (sy - slope * sx) / len;
+    o[i] = icpt + slope * (len - 1 - off);
+  }
+  return o;
+}
+function mcginley(src: ArrayLike<number>, len: number) {
+  const e = ema(src, len), n = src.length, o = nan(n); let prev = NaN;
+  for (let i = 0; i < n; i++) { if (isNaN(prev)) { if (!isNaN(e[i])) prev = e[i]; } else prev = prev + (src[i] - prev) / (len * Math.pow(src[i] / prev, 4)); o[i] = prev; }
+  return o;
+}
+const L = (def: number, label = 'Length') => ({ k: 'len', label, def, min: 1, max: 1000, step: 1 });
 
 export const DEFS: Def[] = [
-  { id: 'ma', name: 'Moving Average', short: 'MA', desc: 'Simple average of the last N closes', pane: false,
+  { id: 'ma', name: 'Simple Moving Average', short: 'MA', desc: 'Simple average of the last N closes', pane: false,
     inputs: [{ k: 'len', label: 'Length', def: 20, min: 1, max: 1000, step: 1 }], lines: ['MA'], colors: ['#2962ff'],
     calc: (b, [len]) => [sma(close(b), len)] },
   { id: 'ema', name: 'Exponential Moving Average', short: 'EMA', desc: 'Average that reacts faster to recent prices', pane: false,
     inputs: [{ k: 'len', label: 'Length', def: 50, min: 1, max: 1000, step: 1 }], lines: ['EMA'], colors: ['#ff9800'],
     calc: (b, [len]) => [ema(close(b), len)] },
+  { id: 'wma', name: 'Weighted Moving Average', short: 'WMA', desc: 'Average that gives newer candles more weight', pane: false,
+    inputs: [L(9)], lines: ['WMA'], colors: ['#2962ff'], calc: (b, [len]) => [wma(close(b), len)] },
+  { id: 'hma', name: 'Hull Moving Average', short: 'HMA', desc: 'Very smooth average with almost no lag', pane: false,
+    inputs: [L(9)], lines: ['HMA'], colors: ['#2962ff'], calc: (b, [len]) => [hma(close(b), len)] },
+  { id: 'dema', name: 'Double Exponential Moving Average', short: 'DEMA', desc: 'EMA with less lag (2·EMA − EMA of EMA)', pane: false,
+    inputs: [L(9)], lines: ['DEMA'], colors: ['#43a047'], calc: (b, [len]) => [dema(close(b), len)] },
+  { id: 'tema', name: 'Triple Exponential Moving Average', short: 'TEMA', desc: 'EMA with even less lag than DEMA', pane: false,
+    inputs: [L(9)], lines: ['TEMA'], colors: ['#2962ff'], calc: (b, [len]) => [tema(close(b), len)] },
+  { id: 'vwma', name: 'Volume Weighted Moving Average', short: 'VWMA', desc: 'Average where high-volume candles count more', pane: false,
+    inputs: [L(20)], lines: ['VWMA'], colors: ['#2962ff'], calc: (b, [len]) => [vwma(b, len)] },
+  { id: 'smma', name: 'Smoothed Moving Average', short: 'SMMA', desc: 'Slow, steady average (Wilder smoothing)', pane: false,
+    inputs: [L(7)], lines: ['SMMA'], colors: ['#673ab7'], calc: (b, [len]) => [rma(close(b), len)] },
+  { id: 'alma', name: 'Arnaud Legoux Moving Average', short: 'ALMA', desc: 'Smooth average shifted toward recent candles (Gaussian weights)', pane: false,
+    inputs: [L(9), { k: 'off', label: 'Offset', def: 0.85, min: 0, max: 1, step: 0.01 }, { k: 'sig', label: 'Sigma', def: 6, min: 0.1, max: 50, step: 0.1 }],
+    lines: ['ALMA'], colors: ['#2962ff'], calc: (b, [len, off, sig]) => [alma(close(b), len, off, sig)] },
+  { id: 'kama', name: "Kaufman's Adaptive Moving Average", short: 'KAMA', desc: 'Average that speeds up in trends and slows down in chop', pane: false,
+    inputs: [L(14), { k: 'fast', label: 'Fast length', def: 2, min: 1, max: 100, step: 1 }, { k: 'slow', label: 'Slow length', def: 30, min: 1, max: 500, step: 1 }],
+    lines: ['KAMA'], colors: ['#2962ff'], calc: (b, [len, f, sl]) => [kama(close(b), len, f, sl)] },
+  { id: 'lsma', name: 'Least Squares Moving Average', short: 'LSMA', desc: 'End of a straight best-fit line through recent closes', pane: false,
+    inputs: [L(25), { k: 'off', label: 'Offset', def: 0, min: 0, max: 500, step: 1 }], lines: ['LSMA'], colors: ['#2962ff'], calc: (b, [len, off]) => [linreg(close(b), len, off)] },
+  { id: 'mcginley', name: 'McGinley Dynamic', short: 'McGinley', desc: 'Average that adjusts its speed to the market', pane: false,
+    inputs: [L(14)], lines: ['McGinley'], colors: ['#2962ff'], calc: (b, [len]) => [mcginley(close(b), len)] },
+  { id: 'maribbon', name: 'Moving Average Ribbon', short: 'MA Ribbon', desc: 'Four averages (20, 50, 100, 200) to read trend strength', pane: false,
+    inputs: [L(20, 'MA 1'), { ...L(50, 'MA 2'), k: 'l2' }, { ...L(100, 'MA 3'), k: 'l3' }, { ...L(200, 'MA 4'), k: 'l4' }],
+    lines: ['MA 1', 'MA 2', 'MA 3', 'MA 4'], colors: ['#f6c309', '#fb9800', '#fb6500', '#f60c0c'], calc: (b, ls) => { const c = close(b); return ls.map(l => sma(c, l)); } },
+  { id: 'macross', name: 'Moving Average Cross', short: 'MA Cross', desc: 'Fast and slow averages — crossings mark trend changes', pane: false,
+    inputs: [L(9, 'Short'), { ...L(21, 'Long'), k: 'l2' }], lines: ['Short', 'Long'], colors: ['#f23645', '#43a047'], calc: (b, [a, z]) => { const c = close(b); return [sma(c, a), sma(c, z)]; } },
+  { id: 'envelope', name: 'Envelope', short: 'Env', desc: 'Average with bands a fixed percent above and below', pane: false,
+    inputs: [L(20), { k: 'pct', label: 'Percent', def: 10, min: 0.1, max: 100, step: 0.1 }, { k: 'exp', label: 'Exponential (0/1)', def: 0, min: 0, max: 1, step: 1 }],
+    lines: ['Basis', 'Upper', 'Lower'], colors: ['#ff6d00', '#2962ff', '#2962ff'], fill: [1, 2],
+    calc: (b, [len, pct, ex]) => { const m = ex >= 1 ? ema(close(b), len) : sma(close(b), len); return [m, m.map(v => v * (1 + pct / 100)), m.map(v => v * (1 - pct / 100))]; } },
   { id: 'bb', name: 'Bollinger Bands', short: 'BB', desc: 'Average with bands at ± N standard deviations', pane: false,
     inputs: [{ k: 'len', label: 'Length', def: 20, min: 2, max: 500, step: 1 }, { k: 'mult', label: 'StdDev', def: 2, min: 0.1, max: 10, step: 0.1 }],
     lines: ['Basis', 'Upper', 'Lower'], colors: ['#f7525f', '#2962ff', '#089981'], fill: [1, 2],
