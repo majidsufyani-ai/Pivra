@@ -105,6 +105,24 @@ function divergences(b: Bar[], osc: Float64Array, lbL: number, lbR: number, rMin
   }
   return segs;
 }
+function highest(src: ArrayLike<number>, len: number) { const n = src.length, o = nan(n); for (let i = len - 1; i < n; i++) { let m = -Infinity; for (let j = i - len + 1; j <= i; j++) if (src[j] > m) m = src[j]; o[i] = m; } return o; }
+function lowest(src: ArrayLike<number>, len: number) { const n = src.length, o = nan(n); for (let i = len - 1; i < n; i++) { let m = Infinity; for (let j = i - len + 1; j <= i; j++) if (src[j] < m) m = src[j]; o[i] = m; } return o; }
+/** +DI, -DI and ADX (TradingView ta.dmi) */
+function dmi(b: Bar[], diLen: number, adxLen: number) {
+  const n = b.length, pdm = nan(n), mdm = nan(n), tr = nan(n);
+  for (let i = 1; i < n; i++) {
+    const up = b[i].h - b[i - 1].h, dn = b[i - 1].l - b[i].l;
+    pdm[i] = up > dn && up > 0 ? up : 0; mdm[i] = dn > up && dn > 0 ? dn : 0;
+    tr[i] = Math.max(b[i].h - b[i].l, Math.abs(b[i].h - b[i - 1].c), Math.abs(b[i].l - b[i - 1].c));
+  }
+  const str = rma(tr, diLen), sp = rma(pdm, diLen), sm = rma(mdm, diLen), p = nan(n), m = nan(n), dx = nan(n);
+  for (let i = 0; i < n; i++) if (!isNaN(str[i])) {
+    p[i] = str[i] ? 100 * sp[i] / str[i] : 0; m[i] = str[i] ? 100 * sm[i] / str[i] : 0;
+    const sum = p[i] + m[i]; dx[i] = Math.abs(p[i] - m[i]) / (sum === 0 ? 1 : sum);
+  }
+  const adx = rma(dx, adxLen).map(v => v * 100);
+  return { p, m, adx };
+}
 
 export const DEFS: Def[] = [
   { id: 'ma', name: 'Moving Average', short: 'MA', desc: 'Simple average of the last N closes', pane: false,
@@ -131,6 +149,32 @@ export const DEFS: Def[] = [
       { k: 'rmax', label: 'Max range', def: 60, min: 2, max: 500, step: 1 }, { k: 'rmin', label: 'Min range', def: 5, min: 1, max: 500, step: 1 }, { k: 'hid', label: 'Hidden (0/1)', def: 0, min: 0, max: 1, step: 1 }],
     lines: ['RSI'], colors: ['#7e57c2'], levels: [70, 50, 30], fixed: [0, 100], decimals: 2,
     calc: (b, [len, lbr, lbl, rmax, rmin, hid]) => { const r = rsiOf(close(b), len), out: Out = [r]; out.segs = divergences(b, r, lbl, lbr, rmin, rmax, hid >= 1); return out; } },
+  { id: 'stoch', name: 'Stochastic', short: 'Stoch', desc: 'Where the close sits in the recent high–low range: above 80 overbought, below 20 oversold', pane: true,
+    inputs: [{ k: 'k', label: '%K length', def: 14, min: 1, max: 200, step: 1 }, { k: 'ks', label: '%K smoothing', def: 1, min: 1, max: 50, step: 1 }, { k: 'd', label: '%D smoothing', def: 3, min: 1, max: 50, step: 1 }],
+    lines: ['%K', '%D'], colors: ['#2962ff', '#ff6d00'], levels: [80, 50, 20], fixed: [0, 100], decimals: 2,
+    calc: (b, [k, ks, d]) => {
+      const hh = highest(b.map(x => x.h), k), ll = lowest(b.map(x => x.l), k), n = b.length, st = nan(n);
+      for (let i = 0; i < n; i++) if (!isNaN(hh[i])) st[i] = hh[i] === ll[i] ? 0 : 100 * (b[i].c - ll[i]) / (hh[i] - ll[i]);
+      const kk = sma(st, ks); return [kk, sma(kk, d)];
+    } },
+  { id: 'dmi', name: 'Directional Movement Index', short: 'DMI', desc: '+DI vs −DI shows who controls the trend, ADX how strong it is', pane: true,
+    inputs: [{ k: 'adx', label: 'ADX smoothing', def: 14, min: 1, max: 200, step: 1 }, { k: 'di', label: 'DI length', def: 14, min: 1, max: 200, step: 1 }],
+    lines: ['ADX', '+DI', '−DI'], colors: ['#f50057', '#2962ff', '#ff6d00'], decimals: 2,
+    calc: (b, [a, di]) => { const r = dmi(b, di, a); return [r.adx, r.p, r.m]; } },
+  { id: 'adx', name: 'Average Directional Index', short: 'ADX', desc: 'Trend strength only: above 25 trending, below 20 ranging', pane: true,
+    inputs: [{ k: 'adx', label: 'ADX smoothing', def: 14, min: 1, max: 200, step: 1 }, { k: 'di', label: 'DI length', def: 14, min: 1, max: 200, step: 1 }],
+    lines: ['ADX'], colors: ['#ff5252'], decimals: 2,
+    calc: (b, [a, di]) => [dmi(b, di, a).adx] },
+  { id: 'cci', name: 'Commodity Channel Index', short: 'CCI', desc: 'Distance of price from its average: above +100 strong, below −100 weak', pane: true,
+    inputs: [{ k: 'len', label: 'Length', def: 20, min: 1, max: 500, step: 1 }], lines: ['CCI'], colors: ['#2962ff'], levels: [100, 0, -100], decimals: 2,
+    calc: (b, [len]) => {
+      const tp = b.map(x => (x.h + x.l + x.c) / 3), m = sma(tp, len), n = b.length, o = nan(n);
+      for (let i = len - 1; i < n; i++) { if (isNaN(m[i])) continue; let d = 0; for (let j = i - len + 1; j <= i; j++) d += Math.abs(tp[j] - m[i]); d /= len; o[i] = d === 0 ? 0 : (tp[i] - m[i]) / (0.015 * d); }
+      return [o];
+    } },
+  { id: 'willr', name: 'Williams Percent Range (%R)', short: '%R', desc: 'Close vs recent high: above −20 overbought, below −80 oversold', pane: true,
+    inputs: [{ k: 'len', label: 'Length', def: 14, min: 1, max: 500, step: 1 }], lines: ['%R'], colors: ['#7e57c2'], levels: [-20, -50, -80], fixed: [-100, 0], decimals: 2,
+    calc: (b, [len]) => { const hh = highest(b.map(x => x.h), len), ll = lowest(b.map(x => x.l), len); return [hh.map((h, i) => isNaN(h) ? NaN : h === ll[i] ? 0 : 100 * (b[i].c - h) / (h - ll[i]))]; } },
   { id: 'rsi', name: 'Relative Strength Index', short: 'RSI', desc: 'Momentum 0–100: above 70 overbought, below 30 oversold', pane: true,
     inputs: [{ k: 'len', label: 'Length', def: 14, min: 2, max: 200, step: 1 }], lines: ['RSI'], colors: ['#7e57c2'], levels: [70, 50, 30], fixed: [0, 100], decimals: 2,
     calc: (b, [len]) => [rsiOf(close(b), len)] },
