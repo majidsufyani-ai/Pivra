@@ -350,8 +350,63 @@ const mexc: Source = {
   streamTicker(sym, onTick) { return pollTicker(async () => { const t = await getJson(`${MX}/ticker/24hr?symbol=${sym}`); return { c: +t.lastPrice, o: +t.openPrice, v: +t.quoteVolume }; }, onTick); },
 };
 
+// ---------------- DEX pools (GeckoTerminal public API: every chain, prices in USD) ----------------
+// A DEX market is identified by its chain and pool address ("DEX:eth:0x…"), never by the coin's name:
+// anyone can make a token called PEPE, so the name alone means nothing on-chain.
+const GKT = 'https://api.geckoterminal.com/api/v2';
+const GT_INC = 'include=base_token,quote_token,dex';
+const GT_TF: Record<string, [string, number]> = { '1m': ['minute', 1], '5m': ['minute', 5], '15m': ['minute', 15], '1h': ['hour', 1], '4h': ['hour', 4], '12h': ['hour', 12], '1d': ['day', 1] };
+const CHAINS: Record<string, string> = { eth: 'Ethereum', solana: 'Solana', bsc: 'BNB Chain', base: 'Base', arbitrum: 'Arbitrum', polygon_pos: 'Polygon', avax: 'Avalanche', optimism: 'Optimism', ton: 'TON', tron: 'Tron', 'sui-network': 'Sui', blast: 'Blast', linea: 'Linea', zksync: 'zkSync', sonic: 'Sonic', hyperevm: 'HyperEVM', abstract: 'Abstract', unichain: 'Unichain' };
+export const chainName = (net: string) => CHAINS[net] ?? net.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+export interface DexPool { key: string; net: string; addr: string; base: string; quote: string; name: string; img: string; dex: string; token: string; price: number; chg: number; vol: number; liq: number; mcap: number }
+/** every pool seen (search, trending, opened), by key */
+export const DEX_POOLS: Record<string, DexPool> = {};
+function gtPools(j: any): DexPool[] {
+  const inc: Record<string, any> = {}; for (const x of j.included ?? []) inc[x.id] = x.attributes ?? {};
+  const list = Array.isArray(j.data) ? j.data : j.data ? [j.data] : [];
+  return list.map((d: any) => {
+    const a = d.attributes ?? {}, r = d.relationships ?? {}, addr = String(a.address ?? '');
+    const net = String(d.id ?? '').slice(0, Math.max(0, String(d.id ?? '').length - addr.length - 1));
+    const bt = inc[r.base_token?.data?.id] ?? {}, qt = inc[r.quote_token?.data?.id] ?? {}, dx = inc[r.dex?.data?.id] ?? {};
+    const [nb, nq] = String(a.name ?? '').split(' / ');
+    const img = String(bt.image_url ?? ''), price = +a.base_token_price_usd || 0;
+    const p: DexPool = {
+      key: `DEX:${net}:${addr}`, net, addr, base: String(bt.symbol ?? nb ?? '?').toUpperCase(), quote: String(qt.symbol ?? (nq ?? '').split(' ')[0] ?? '').toUpperCase(),
+      name: String(bt.name ?? ''), img: /^https:\/\//.test(img) ? img : '', dex: String(dx.name ?? r.dex?.data?.id ?? ''), token: String(bt.address ?? ''),
+      price, chg: +(a.price_change_percentage?.h24 ?? 0) || 0, vol: +(a.volume_usd?.h24 ?? 0) || 0, liq: +a.reserve_in_usd || 0, mcap: +a.market_cap_usd || +a.fdv_usd || 0,
+    };
+    if (net && addr) DEX_POOLS[p.key] = p;
+    return p;
+  }).filter((p: DexPool) => p.net && p.addr);
+}
+const gtSym = (sym: string) => { const i = sym.indexOf(':'); return { net: sym.slice(0, i), addr: sym.slice(i + 1) }; };
+async function gtPool(sym: string): Promise<DexPool> {
+  const { net, addr } = gtSym(sym);
+  const p = gtPools(await getJson(`${GKT}/networks/${net}/pools/${addr}?${GT_INC}`))[0];
+  if (!p) throw new Error('pool not found'); return p;
+}
+export const dexTicker = (p: DexPool): Tick => ({ c: p.price, o: p.price / (1 + p.chg / 100), v: p.vol });
+export async function dexTrending(): Promise<DexPool[]> { return gtPools(await getJson(`${GKT}/networks/trending_pools?${GT_INC}&page=1`)); }
+export async function dexSearch(q: string): Promise<DexPool[]> { return gtPools(await getJson(`${GKT}/search/pools?query=${encodeURIComponent(q)}&${GT_INC}&page=1`)); }
+async function gkBars(sym: string, tf: string, end?: number, limit = 1000): Promise<Bar[]> {
+  const { net, addr } = gtSym(sym), [unit, agg] = GT_TF[tf];
+  const j = await getJson(`${GKT}/networks/${net}/pools/${addr}/ohlcv/${unit}?aggregate=${agg}&limit=${limit}&currency=usd${end ? `&before_timestamp=${Math.floor(end / 1000)}` : ''}`);
+  const rows: any[] = j?.data?.attributes?.ohlcv_list ?? [];
+  return rows.map(r => ({ t: r[0] * 1000, o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] })).filter(b => !end || b.t <= end).sort((a, b) => a.t - b.t);
+}
+const ppOf = (v: number) => v >= 1000 ? 2 : v >= 1 ? 4 : v > 0 ? Math.min(12, Math.ceil(-Math.log10(v)) + 4) : 2;
+export const dex: Source = {
+  id: 'dex', name: 'DEX', tfs: new Set(Object.keys(GT_TF)),
+  async info(sym) { const p = await gtPool(sym); return { base: p.base, quote: p.quote, pp: ppOf(p.price) }; },
+  klines: (sym, tf, end) => gkBars(sym, tf, end),
+  async tickers() { return {}; },
+  // no public live stream for pools: poll gently (the free API allows ~30 calls a minute)
+  streamKlines: (sym, tf, onBar, onStatus) => pollKlines(() => gkBars(sym, tf, undefined, 3), onBar, onStatus, 15000),
+  streamTicker: (sym, onTick) => pollTicker(async () => dexTicker(await gtPool(sym)), onTick, 20000),
+};
+
 export const SOURCES: Source[] = [binance, bybit, okx, coinbase, bitget, kucoin, gate, mexc];
-export const SRC: Record<string, Source> = Object.fromEntries(SOURCES.map(s => [s.id, s]));
+export const SRC: Record<string, Source> = Object.fromEntries([...SOURCES, dex].map(s => [s.id, s]));
 /** symbols are "BTCUSDT" on Binance (kept as before) and "BYBIT:BTCUSDT" / "OKX:BTCUSDT" elsewhere */
 export function parseSym(key: string): { src: Source; sym: string } {
   const i = key.indexOf(':');

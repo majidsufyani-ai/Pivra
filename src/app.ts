@@ -1,6 +1,6 @@
 import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
-import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart } from './sources';
+import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, type DexPool } from './sources';
 
 let lastErr = '';
 const $ = (id: string) => document.getElementById(id)!;
@@ -12,7 +12,10 @@ const logoColor = (s: string) => { let h = 0; for (const ch of s) h = (h * 31 + 
 /** Official coin logos (the projects' own artwork, as listed on CoinGecko), cached; our bundled icons are the fallback */
 let logoMap: Record<string, string> = store.get('logos', {});
 /** Coin logo: official logo → bundled icon → coloured letter badge */
-const logo = (base: string, cls = 'ic') => {
+const logo = (base: string, cls = 'ic', img?: string) => {
+  // DEX tokens: only the token's own image, never another coin's logo; no image → letter badge
+  if (img !== undefined) return img ? `<span class="${cls}" data-c="${logoColor(base)}" data-l="${esc(base.slice(0, 1))}"><img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>`
+    : `<span class="${cls} letter" style="background:${logoColor(base)}">${esc(base.slice(0, 1))}</span>`;
   const b = base.replace(/^1000+/, ''); const local = `icons/${esc(b)}.svg`; const remote = logoMap[b];
   return `<span class="${cls}" data-c="${logoColor(base)}" data-l="${esc(base.slice(0, 1))}"><img src="${remote ? esc(remote) : local}"${remote ? ` data-alt="${local}"` : ''} alt="" loading="lazy" referrerpolicy="no-referrer"></span>`;
 };
@@ -26,7 +29,10 @@ function saveLogos(list: { sym: string; img: string }[]) {
   for (const { sym, img } of list) { const k = sym.toUpperCase(); if (img && !logoMap[k] && /^https:\/\//.test(img)) { logoMap[k] = img.replace('/large/', '/small/'); added = true; } }
   if (added) { store.set('logos', logoMap); refreshLogos(); }
 }
-function refreshLogos() { $('lgLogo').innerHTML = logo(nameOf(state.symbol), 'ic lg'); const sl = document.getElementById('symLogo'); if (sl) sl.innerHTML = logo(nameOf(state.symbol), 'ic sm'); }
+function refreshLogos() { $('lgLogo').innerHTML = logo(nameOf(state.symbol), 'ic lg', imgOf(state.symbol)); const sl = document.getElementById('symLogo'); if (sl) sl.innerHTML = logo(nameOf(state.symbol), 'ic sm', imgOf(state.symbol)); }
+/** DEX tokens use their own image (a token called PEPE on-chain is not necessarily the real PEPE) */
+const isDex = (k: string) => k.startsWith('DEX:');
+const imgOf = (k: string) => isDex(k) ? DEX_POOLS[k]?.img ?? '' : undefined;
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
 /** built-in timeframes (any the exchange lacks are built by Pivra from smaller candles) + the user's own */
@@ -109,11 +115,12 @@ async function load() {
   $('load').style.display = 'grid'; $('load').textContent = 'Loading…';
   const key = state.symbol, { src, sym } = cur();
   if (!canTf(src, state.tf)) { toast(`${tfLabel(state.tf)} is not available on ${src.name} — showing 1H`); state.tf = '1h'; store.set('tf', '1h'); renderTfs(); }
-  $('lgEx').textContent = '· ' + src.name;
+  const dp = DEX_POOLS[key]; $('lgEx').textContent = isDex(key) ? `· ${dp?.dex || 'DEX'} · ${chainName(parseSym(key).sym.split(':')[0])}` : '· ' + src.name;
   try {
     if (!meta[key]) meta[key] = await src.info(sym);
     const m = meta[key];
-    $('symTxt').textContent = m.base + m.quote; $('symLogo').innerHTML = logo(m.base, 'ic sm'); document.title = `${m.base} · Pivra`;
+    if (isDex(key)) $('lgEx').textContent = `· ${DEX_POOLS[key]?.dex || 'DEX'} · ${chainName(sym.split(':')[0])}`;
+    $('symTxt').textContent = m.base + (isDex(key) ? '' : m.quote); $('symLogo').innerHTML = logo(m.base, 'ic sm', imgOf(key)); document.title = `${m.base} · Pivra`;
     const j = await loadBars(src, sym, state.tf); if (my !== req) return;
     if (!j.length) throw new Error('no candles from ' + src.name);
     chart.pricePrecision = m.pp;
@@ -182,8 +189,8 @@ const fmtV = (v: number) => v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (
 function paintLegend(b: Bar | null) {
   crossOn = !!b; const d = b ?? chart.bars[chart.bars.length - 1]; if (!d) return;
   const m = meta[state.symbol];
-  const lgKey = m ? m.base : state.symbol;
-  if ($('lgLogo').dataset.k !== lgKey) { $('lgLogo').dataset.k = lgKey; $('lgLogo').innerHTML = logo(lgKey, 'ic lg'); }
+  const lgKey = state.symbol + (imgOf(state.symbol) ?? '');
+  if ($('lgLogo').dataset.k !== lgKey) { $('lgLogo').dataset.k = lgKey; $('lgLogo').innerHTML = logo(m ? m.base : nameOf(state.symbol), 'ic lg', imgOf(state.symbol)); }
   $('lgSym').textContent = m ? `${m.base}/${m.quote}` : state.symbol;
   $('lgTf').textContent = '· ' + tfLabel(state.tf);
   const ch = d.c - d.o, pc = d.o ? ch / d.o * 100 : 0, cl = ch >= 0 ? 'up' : 'dn';
@@ -296,7 +303,41 @@ function rowHtml(s: string) {
   const t = tickers[s]; const p = t && t.o ? (t.c - t.o) / t.o * 100 : 0;
   return `<button class="row" data-s="${esc(s)}"><span class="n">${logo(nameOf(s))}${esc(nameOf(s))}<span class="q">/${esc(quoteOf(s))}</span><span class="ex ex-${exOf(s).id}">${exOf(s).name}</span></span><span class="p">${t ? fmtW(t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span></button>`;
 }
+// ---------- EX / DEX: centralized exchanges and on-chain pools are searched separately, never mixed ----------
+let mkt: 'ex' | 'dex' = store.get<string>('mkt', 'ex') === 'dex' ? 'dex' : 'ex';
+function setMkt(m: 'ex' | 'dex') {
+  mkt = m; store.set('mkt', m);
+  for (const b of document.querySelectorAll<HTMLElement>('#mkt [data-m]')) b.classList.toggle('on', b.dataset.m === m);
+  ($('q') as HTMLInputElement).placeholder = m === 'dex' ? 'Token, pair or contract address…' : 'Search: BTC, ETH, SOL…';
+  renderRes();
+}
+const short = (a: string) => a.length > 12 ? a.slice(0, 6) + '…' + a.slice(-4) : a;
+const money = (v: number) => '$' + (v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'K' : v.toFixed(0));
+function dexRow(p: DexPool) {
+  tickers[p.key] = dexTicker(p); pairOf[p.key] = { base: p.base, quote: p.quote };
+  const t = tickers[p.key], c = p.chg;
+  return `<button class="row dexrow" data-s="${esc(p.key)}"><span class="n">${logo(p.base, 'ic', p.img)}<span class="dn2"><span>${esc(p.base)}<span class="q">/${esc(p.quote)}</span></span><small><b class="ch">${esc(chainName(p.net))}</b>${esc(p.dex)} · Liq ${money(p.liq)} · ${esc(short(p.addr))}</small></span></span><span class="p">${p.price ? fmtW(t.c) : '—'}</span><span class="c ${c >= 0 ? 'up' : 'dn'}">${(c >= 0 ? '+' : '') + c.toFixed(2)}%</span></button>`;
+}
+let dexQ = '', dexT = 0, dexReq = 0;
+function renderDex(force = false) {
+  const raw = ($('q') as HTMLInputElement).value.trim();
+  if (raw === dexQ && !force && $('res').dataset.m === 'dex') return;
+  dexQ = raw; $('res').dataset.m = 'dex'; clearTimeout(dexT);
+  const my = ++dexReq;
+  if (!force) $('res').innerHTML = `<div class="empty">${raw ? 'Searching pools…' : 'Loading trending pools…'}</div>`;
+  dexT = window.setTimeout(async () => {
+    try {
+      const list = raw ? await dexSearch(raw) : await dexTrending();
+      if (my !== dexReq || mkt !== 'dex') return;
+      const y = $('res').scrollTop;
+      $('res').innerHTML = list.length ? (raw ? '' : '<div class="sh">Trending pools</div>') + list.map(dexRow).join('') : '<div class="empty">No pools found</div>';
+      if (force) $('res').scrollTop = y;
+    } catch { if (my === dexReq && !force) $('res').innerHTML = '<div class="empty">Could not reach the DEX data service — try again</div>'; }
+  }, raw && !force ? 400 : 0);
+}
 function renderRes() {
+  if (mkt === 'dex') { renderDex(); return; }
+  $('res').dataset.m = 'ex'; dexQ = '\u0000';
   const q = ($('q') as HTMLInputElement).value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   const head = (t: string) => `<div class="sh">${t}</div>`;
   if (!q) {
@@ -318,12 +359,12 @@ function renderRes() {
     .sort((a, b) => score(a) - score(b) || (nameOf(a) + quoteOf(a)).localeCompare(nameOf(b) + quoteOf(b)) || exRank(a) - exRank(b)).slice(0, 80);
   $('res').innerHTML = list.length ? list.map(rowHtml).join('') : `<div class="empty">${all.length ? 'No results' : 'Loading markets…'}</div>`;
 }
-function openSheet(id: string) { closeSheets(); $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; renderRes(); liveList(true); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
+function openSheet(id: string) { closeSheets(); $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; dexQ = '\u0000'; setMkt(mkt); liveList(true); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
 function closeSheets() { for (const id of ['srch', 'tfS', 'setS', 'veil']) $(id).classList.remove('open'); liveList(false); }
 
 // ---------- live prices in the search list ----------
 // Binance: one stream with every pair's price each second; other exchanges: refreshed every few seconds while listed
-let listWs: (() => void) | null = null, listPoll = 0, listPaint = 0;
+let listWs: (() => void) | null = null, listPoll = 0, listPaint = 0, dexTick = 0;
 function liveList(on: boolean) {
   if (!on) { listWs?.(); listWs = null; clearInterval(listPoll); listPoll = 0; return; }
   if (listWs) return;
@@ -337,6 +378,7 @@ function liveList(on: boolean) {
   open();
   listWs = () => { stop = true; if (ws) { ws.onclose = null; ws.close(); } };
   listPoll = window.setInterval(async () => {
+    if (mkt === 'dex') { if (++dexTick % 8 === 0) renderDex(true); return; }
     const shown = new Set([...document.querySelectorAll<HTMLElement>('#res [data-s]')].map(e => exOf(e.dataset.s!)).filter(src => src.id !== 'binance'));
     await Promise.allSettled([...shown].map(async src => { const list = await src.tickers(); for (const [sym, t] of Object.entries(list)) tickers[keyOf(src, sym)] = { c: t.c, o: t.o, v: t.v }; }));
     queueRows();
@@ -356,6 +398,7 @@ function updateRows() {
   }
 }
 $('symBtn').addEventListener('click', () => openSheet('srch'));
+$('mkt').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-m]'); if (b) setMkt(b.dataset.m as 'ex' | 'dex'); });
 $('srchClose').addEventListener('click', () => closeSheets());
 $('q').addEventListener('input', renderRes);
 $('q').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Enter') { const f = $('res').querySelector<HTMLElement>('[data-s]'); if (f) { pick(f.dataset.s!); closeSheets(); } } });
@@ -375,7 +418,7 @@ renderTfs(); load(); loadAll(); subTicker(); setInterval(loadAll, 60000);
 const USD_QUOTES = new Set(['USDT', 'USDC', 'FDUSD', 'TUSD', 'USD1', 'DAI']);
 const supplies: Record<string, number | null> = {};
 const compact = (v: number) => v >= 1e12 ? (v / 1e12).toFixed(2) + 'T' : v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v.toLocaleString('en-US', { maximumFractionDigits: 0 });
-const supplyOf = (sym: string) => { const m = meta[sym]; return m ? supplies[m.base] ?? null : null; };
+const supplyOf = (sym: string) => { if (sym.startsWith('DEX:')) { const p = DEX_POOLS[sym]; return p && p.mcap && p.price ? p.mcap / p.price : null; } const m = meta[sym]; return m ? supplies[m.base] ?? null : null; };
 let toastT = 0;
 function toast(msg: string) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = window.setTimeout(() => t.classList.remove('show'), 2600); }
 
@@ -403,9 +446,10 @@ async function applyAxis() {
   const m = meta[state.symbol];
   if (state.axis !== 'mcap' || !m) { chart.setAxisFactor(1); btn.textContent = 'USD'; btn.classList.remove('on'); paintPrice(); return; }
   btn.textContent = 'MCap'; btn.classList.add('on');
-  if (!USD_QUOTES.has(m.quote)) { chart.setAxisFactor(1); toast('Market cap works on USD pairs only'); return; }
+  const dp = DEX_POOLS[state.symbol];
+  if (!isDex(state.symbol) && !USD_QUOTES.has(m.quote)) { chart.setAxisFactor(1); toast('Market cap works on USD pairs only'); return; }
   const sym = state.symbol;
-  const sup = await fetchSupply(m.base);
+  const sup = isDex(sym) ? (dp && dp.mcap && dp.price ? dp.mcap / dp.price : null) : await fetchSupply(m.base);
   if (sym !== state.symbol || state.axis !== 'mcap') return;
   if (!sup) { chart.setAxisFactor(1); btn.textContent = 'USD'; btn.classList.remove('on'); toast('No market cap data for ' + m.base); return; }
   chart.setAxisFactor(sup); paintPrice();
@@ -456,7 +500,7 @@ var dom: Dom | null = store.get<Dom | null>('dom2', null);
 // Dominance of the coin on screen only: BTC.D on BTC pairs, ETH.D on ETH pairs, and so on
 function paintDominance() {
   const el = $('lgDom'); const raw = nameOf(state.symbol);
-  if (!dom) { el.innerHTML = ''; return; }
+  if (!dom || isDex(state.symbol)) { el.innerHTML = ''; return; }
   const base = raw.replace(/^1000+/, '');
   let cap = dom.caps[base];
   if (!cap) { const sup = supplies[raw], t = tickers[state.symbol]; if (sup && t && USD_QUOTES.has(quoteOf(state.symbol))) cap = sup * t.c; }
