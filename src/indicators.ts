@@ -15,7 +15,12 @@ export interface Def {
   /** fill between two series (bands) */
   fill?: [number, number];
   decimals?: number;
+  /** series drawn as columns coloured by candle direction (volume) */
+  bars?: number;
 }
+/** a line drawn between two points of a pane series, with a tag (divergences) */
+export interface Seg { i1: number; v1: number; i2: number; v2: number; col: string; tag: string; up: boolean }
+type Out = Float64Array[] & { segs?: Seg[] };
 const nan = (n: number) => new Float64Array(n).fill(NaN);
 const close = (b: Bar[]) => b.map(x => x.c);
 function sma(src: ArrayLike<number>, len: number) {
@@ -58,6 +63,48 @@ function stdev(src: ArrayLike<number>, mean: Float64Array, len: number) {
   for (let i = len - 1; i < n; i++) { if (isNaN(mean[i])) continue; let s = 0; for (let j = i - len + 1; j <= i; j++) { const d = src[j] - mean[i]; s += d * d; } o[i] = Math.sqrt(s / len); }
   return o;
 }
+function mfiOf(b: Bar[], len: number) {
+  const n = b.length, o = nan(n), tp = b.map(x => (x.h + x.l + x.c) / 3);
+  for (let i = len; i < n; i++) {
+    let up = 0, dn = 0;
+    for (let j = i - len + 1; j <= i; j++) { const f = tp[j] * b[j].v; if (tp[j] > tp[j - 1]) up += f; else if (tp[j] < tp[j - 1]) dn += f; }
+    o[i] = dn === 0 ? 100 : up === 0 ? 0 : 100 - 100 / (1 + up / dn);
+  }
+  return o;
+}
+/** pivot at i: extreme of the lbL candles before and the lbR after */
+function isPivot(s: ArrayLike<number>, i: number, lbL: number, lbR: number, low: boolean) {
+  if (i - lbL < 0 || i + lbR >= s.length || isNaN(s[i])) return false;
+  for (let j = i - lbL; j <= i + lbR; j++) {
+    if (j === i) continue; const v = s[j]; if (isNaN(v)) return false;
+    if (low ? (j < i ? v <= s[i] : v < s[i]) : (j < i ? v >= s[i] : v > s[i])) return false;
+  }
+  return true;
+}
+const BULL = '#089981', BEAR = '#f23645', HBULL = '#4caf50', HBEAR = '#ff6d00';
+/** regular + hidden divergences between price and an oscillator (same rules as TradingView's RSI Divergence Indicator) */
+function divergences(b: Bar[], osc: Float64Array, lbL: number, lbR: number, rMin: number, rMax: number, hidden: boolean) {
+  const segs: Seg[] = []; let pl = -1, ph = -1;
+  for (let i = 0; i < b.length; i++) {
+    if (isPivot(osc, i, lbL, lbR, true)) {
+      if (pl >= 0 && i - pl >= rMin && i - pl <= rMax) {
+        const oHL = osc[i] > osc[pl], pLL = b[i].l < b[pl].l;
+        if (oHL && pLL) segs.push({ i1: pl, v1: osc[pl], i2: i, v2: osc[i], col: BULL, tag: 'Bull', up: false });
+        else if (hidden && !oHL && osc[i] < osc[pl] && b[i].l > b[pl].l) segs.push({ i1: pl, v1: osc[pl], i2: i, v2: osc[i], col: HBULL, tag: 'H Bull', up: false });
+      }
+      pl = i;
+    }
+    if (isPivot(osc, i, lbL, lbR, false)) {
+      if (ph >= 0 && i - ph >= rMin && i - ph <= rMax) {
+        const oLH = osc[i] < osc[ph], pHH = b[i].h > b[ph].h;
+        if (oLH && pHH) segs.push({ i1: ph, v1: osc[ph], i2: i, v2: osc[i], col: BEAR, tag: 'Bear', up: true });
+        else if (hidden && osc[i] > osc[ph] && b[i].h < b[ph].h) segs.push({ i1: ph, v1: osc[ph], i2: i, v2: osc[i], col: HBEAR, tag: 'H Bear', up: true });
+      }
+      ph = i;
+    }
+  }
+  return segs;
+}
 
 export const DEFS: Def[] = [
   { id: 'ma', name: 'Moving Average', short: 'MA', desc: 'Simple average of the last N closes', pane: false,
@@ -73,6 +120,17 @@ export const DEFS: Def[] = [
   { id: 'vwap', name: 'VWAP', short: 'VWAP', desc: 'Volume-weighted average price, resets every day (UTC)', pane: false,
     inputs: [], lines: ['VWAP'], colors: ['#2196f3'],
     calc: b => { const o = nan(b.length); let day = -1, pv = 0, vv = 0; b.forEach((x, i) => { const d = Math.floor(x.t / 864e5); if (d !== day) { day = d; pv = 0; vv = 0; } const tp = (x.h + x.l + x.c) / 3; pv += tp * x.v; vv += x.v; o[i] = vv ? pv / vv : tp; }); return [o]; } },
+  { id: 'volume', name: 'Volume', short: 'Vol', desc: 'Traded volume per candle with its moving average', pane: true,
+    inputs: [{ k: 'len', label: 'MA length', def: 20, min: 1, max: 500, step: 1 }], lines: ['Volume', 'Volume MA'], colors: ['#26a69a', '#2962ff'], bars: 0,
+    calc: (b, [len]) => { const v = Float64Array.from(b, x => x.v); return [v, sma(v, len)]; } },
+  { id: 'mfi', name: 'Money Flow Index', short: 'MFI', desc: 'RSI that also weighs volume: above 80 overbought, below 20 oversold', pane: true,
+    inputs: [{ k: 'len', label: 'Length', def: 14, min: 1, max: 200, step: 1 }], lines: ['MF'], colors: ['#7e57c2'], levels: [80, 20], fixed: [0, 100], decimals: 2,
+    calc: (b, [len]) => [mfiOf(b, len)] },
+  { id: 'rsidiv', name: 'RSI Divergence Indicator', short: 'RSI Div', desc: 'RSI that marks bullish and bearish divergences with price', pane: true,
+    inputs: [{ k: 'len', label: 'RSI length', def: 14, min: 2, max: 200, step: 1 }, { k: 'lbr', label: 'Pivot right', def: 5, min: 1, max: 50, step: 1 }, { k: 'lbl', label: 'Pivot left', def: 5, min: 1, max: 50, step: 1 },
+      { k: 'rmax', label: 'Max range', def: 60, min: 2, max: 500, step: 1 }, { k: 'rmin', label: 'Min range', def: 5, min: 1, max: 500, step: 1 }, { k: 'hid', label: 'Hidden (0/1)', def: 0, min: 0, max: 1, step: 1 }],
+    lines: ['RSI'], colors: ['#7e57c2'], levels: [70, 50, 30], fixed: [0, 100], decimals: 2,
+    calc: (b, [len, lbr, lbl, rmax, rmin, hid]) => { const r = rsiOf(close(b), len), out: Out = [r]; out.segs = divergences(b, r, lbl, lbr, rmin, rmax, hid >= 1); return out; } },
   { id: 'rsi', name: 'Relative Strength Index', short: 'RSI', desc: 'Momentum 0–100: above 70 overbought, below 30 oversold', pane: true,
     inputs: [{ k: 'len', label: 'Length', def: 14, min: 2, max: 200, step: 1 }], lines: ['RSI'], colors: ['#7e57c2'], levels: [70, 50, 30], fixed: [0, 100], decimals: 2,
     calc: (b, [len]) => [rsiOf(close(b), len)] },
@@ -152,6 +210,7 @@ export class Indicators {
         let lo = Infinity, hi = -Infinity;
         for (const s of this.values(x)) for (let i = from; i <= to; i++) { const v = s[i]; if (isNaN(v)) continue; if (v < lo) lo = v; if (v > hi) hi = v; }
         if (d.levels) for (const l of d.levels) { lo = Math.min(lo, l); hi = Math.max(hi, l); }
+        if (d.bars != null && isFinite(lo)) lo = Math.min(lo, 0);
         return isFinite(lo) ? { min: lo, max: hi } : null;
       },
       draw: (ctx, pv) => this.drawPane(ctx, x, pv),
@@ -174,8 +233,25 @@ export class Indicators {
           ctx.fillStyle = val >= 0 ? (rising ? '#26a69a' : '#b2dfdb') : (rising ? '#ffcdd2' : '#ff5252');
           const y = pv.y(val); ctx.fillRect(pv.x(i) - sp / 2, Math.min(y, y0), sp, Math.max(1, Math.abs(y - y0)));
         }
+      } else if (k === d.bars) {
+        const sp = Math.max(1, (pv.x(1) - pv.x(0)) * 0.7), y0 = pv.y(0), bs = this.chart.bars;
+        for (let i = from; i <= to; i++) {
+          const val = s[i]; if (isNaN(val) || !bs[i]) continue;
+          ctx.fillStyle = hexA(bs[i].c >= bs[i].o ? '#26a69a' : '#ef5350', 0.55);
+          const y = pv.y(val); ctx.fillRect(pv.x(i) - sp / 2, Math.min(y, y0), sp, Math.max(1, Math.abs(y - y0)));
+        }
       } else line(ctx, s, from, to, pv.x, pv.y, x.col[k], 1.3);
     });
+    const segs = (v as Out).segs;
+    if (segs) for (const g of segs) {
+      if (g.i2 < from || g.i1 > to) continue;
+      const x1 = pv.x(g.i1), y1 = pv.y(g.v1), x2 = pv.x(g.i2), y2 = pv.y(g.v2);
+      ctx.strokeStyle = g.col; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.font = '10px Inter, system-ui, sans-serif'; const tw = ctx.measureText(g.tag).width + 8, th = 15;
+      const ty = g.up ? y2 - th - 6 : y2 + 6;
+      ctx.fillStyle = g.col; ctx.beginPath(); ctx.roundRect(x2 - tw / 2, ty, tw, th, 3); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(g.tag, x2, ty + th / 2);
+    }
     // name + values at the crosshair, top-left of the window
     const at = this.valuesAt(x, pv.ci);
     ctx.font = '11px Inter, system-ui, sans-serif'; ctx.textBaseline = 'top'; ctx.textAlign = 'left';
