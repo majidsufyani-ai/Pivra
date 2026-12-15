@@ -25,6 +25,15 @@ const UTIL: Record<string, string> = {
   unlock: '<rect x="7" y="13" width="14" height="11" rx="2"/><path d="M10 13V9a4 4 0 0 1 7.5-2"/>',
 };
 
+/** tap that works reliably on iPhone even right after a drag: act on pointerup, ignore the click that may follow */
+function onTap(el: HTMLElement, fn: (e: Event) => void) {
+  let sx = 0, sy = 0, down = false, last = 0;
+  el.addEventListener('pointerdown', e => { down = true; sx = e.clientX; sy = e.clientY; });
+  el.addEventListener('pointerup', e => { if (!down) return; down = false; if (Math.hypot(e.clientX - sx, e.clientY - sy) > 10) return; last = Date.now(); fn(e); });
+  el.addEventListener('pointercancel', () => { down = false; });
+  el.addEventListener('click', e => { if (Date.now() - last < 700) return; fn(e); });
+}
+
 export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => void) {
   const dw = new Drawings(ch, store);
   ch.overlay = dw;
@@ -48,13 +57,17 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
   <div class="dfavs" id="dFavs"></div>
   <div class="dpill" id="dPill"><span id="dPillTxt"></span><button class="ddone" id="dDone">Done</button><button id="dPillX" aria-label="Cancel">${svg(UTIL.close)}</button></div>
   <div class="dbar" id="dBar">
-    <button id="dbColor" aria-label="Colour"><i class="sw2" id="dbSw"></i></button>
-    <button id="dbWidth" aria-label="Line width"><i class="lw" id="dbLw"></i></button>
+    <span class="dgrip" id="dbGrip" aria-label="Move toolbar"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+    <button id="dbColor" aria-label="Colour" class="ul">${svg('<path d="M6 20.5l1.2-4.6L18.5 4.6l3.4 3.4L10.6 19.3zM16.4 6.7l3.4 3.4"/>')}<i class="und" id="dbSw"></i></button>
+    <button id="dbText" aria-label="Edit text" class="ul">${svg('<path d="M7 6h14M14 6v15M11 21h6"/>')}<i class="und" id="dbTw"></i></button>
+    <button id="dbWidth" aria-label="Line width" class="wide"><b id="dbLw">1px</b></button>
     <button id="dbDash" aria-label="Line style">${svg('<path d="M4 14h20"/>')}</button>
-    <button id="dbLock" aria-label="Lock"></button>
-    <button id="dbText" aria-label="Edit text">${svg('<path d="M7 7h14M14 7v15M11 22h6"/>')}</button>
-    <button id="dbClone" aria-label="Clone">${svg(UTIL.clone)}</button>
     <button id="dbDel" aria-label="Delete">${svg(UTIL.trash)}</button>
+    <button id="dbMore" aria-label="More">${svg('<circle cx="7" cy="14" r="1.8"/><circle cx="14" cy="14" r="1.8"/><circle cx="21" cy="14" r="1.8"/>')}</button>
+    <div class="dbmenu" id="dbMenu">
+      <button id="dbLock"></button>
+      <button id="dbClone">${svg(UTIL.clone)}<span>Clone</span></button>
+    </div>
   </div>
   <div class="dsnack" id="dSnack"><span id="dSnackTxt"></span><button id="dSnackUndo">Undo</button></div>
   <div class="dsheet dsmall" id="dText"><div class="dgrab"></div><div class="dhead"><b id="dTextH">Text</b><button class="dx" id="dTextX" aria-label="Close">${svg(UTIL.close)}</button></div>
@@ -170,7 +183,7 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
   const closeText = () => { $('dText').classList.remove('open'); $('veil').classList.remove('open'); (document.activeElement as HTMLElement)?.blur?.(); };
   $('dTextX').addEventListener('click', closeText);
   $('dTextOk').addEventListener('click', () => { const v = ($('dTextIn') as HTMLTextAreaElement).value; const d = dw.list.find(x => x.id === textId); if (d) dw.setText(d.id, v.trim() ? v : (TOOL[d.type].text ?? '')); closeText(); });
-  $('dbText').addEventListener('click', () => { const d = dw.selected(); if (d) dw.onNeedText(d, false); });
+  onTap($('dbText'), () => { const d = dw.selected(); if (d) dw.onNeedText(d, false); });
   $('dDone').addEventListener('click', () => dw.finishOpen());
   function utilAction(id: string) {
     switch (id) {
@@ -209,13 +222,34 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
   // ---------- hint pill + selection toolbar ----------
   $('dPillX').addEventListener('click', () => { if (dw.eraser) dw.setEraser(false); else dw.startTool(null); });
   const bar = $('dBar'), pal = $('dPal');
-  $('dbColor').addEventListener('click', () => pal.classList.toggle('show'));
-  pal.addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-c]'); if (b) { dw.styleSel({ c: b.dataset.c! }); pal.classList.remove('show'); } });
-  $('dbWidth').addEventListener('click', () => { const d = dw.selected(); if (d) dw.styleSel({ w: d.s.w >= 4 ? 1 : d.s.w + 1 }); });
-  $('dbDash').addEventListener('click', () => { const d = dw.selected(); if (d) dw.styleSel({ d: ((d.s.d + 1) % 3) as 0 | 1 | 2 }); });
-  $('dbLock').addEventListener('click', () => dw.toggleLockSel());
-  $('dbClone').addEventListener('click', () => dw.cloneSel());
-  $('dbDel').addEventListener('click', () => { const d = dw.selected(); if (d) dw.remove(d.id); });
+  onTap($('dbColor'), () => { $('dbMenu').classList.remove('show'); placePal(); pal.classList.toggle('show'); });
+  onTap($('dbMore'), () => { pal.classList.remove('show'); const m = $('dbMenu'); m.classList.toggle('below', bar.offsetTop < 130); m.classList.toggle('show'); });
+  // ---- the toolbar can be dragged anywhere by its grip (TradingView-style); its place is remembered ----
+  const placeBar = (x: number, y: number) => {
+    const host = bar.parentElement!.getBoundingClientRect(), w = bar.offsetWidth, h = bar.offsetHeight;
+    x = Math.max(4, Math.min(host.width - w - 4, x)); y = Math.max(4, Math.min(host.height - h - 4, y));
+    bar.style.left = x + 'px'; bar.style.top = y + 'px'; bar.style.transform = 'none';
+    return { x, y };
+  };
+  function placePal() { const r = bar.getBoundingClientRect(), host = bar.parentElement!.getBoundingClientRect(); const below = r.top - host.top < host.height / 2; pal.style.left = (r.left - host.left) + 'px'; pal.style.transform = 'none'; pal.style.top = below ? (r.bottom - host.top + 6) + 'px' : ''; pal.style.bottom = below ? '' : (host.bottom - r.top + 6) + 'px'; }
+  let barPos: { x: number; y: number } | null = store.get('dbarpos', null);
+  const grip = $('dbGrip');
+  grip.addEventListener('pointerdown', e => {
+    e.preventDefault(); e.stopPropagation(); grip.setPointerCapture(e.pointerId);
+    const r = bar.getBoundingClientRect(), host = bar.parentElement!.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top;
+    pal.classList.remove('show'); $('dbMenu').classList.remove('show');
+    const mv = (ev: PointerEvent) => { barPos = placeBar(ev.clientX - host.left - ox, ev.clientY - host.top - oy); };
+    const upf = () => { grip.removeEventListener('pointermove', mv); grip.removeEventListener('pointerup', upf); if (barPos) store.set('dbarpos', barPos); };
+    grip.addEventListener('pointermove', mv); grip.addEventListener('pointerup', upf);
+  });
+  const positionBar = () => { if (barPos) placeBar(barPos.x, barPos.y); else { const host = bar.parentElement!.getBoundingClientRect(); placeBar((host.width - bar.offsetWidth) / 2, host.height * 0.74); } };
+  addEventListener('resize', () => { if (bar.classList.contains('show')) positionBar(); });
+  onTap(pal, e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-c]'); if (b) { dw.styleSel({ c: b.dataset.c! }); pal.classList.remove('show'); } });
+  onTap($('dbWidth'), () => { const d = dw.selected(); if (d) dw.styleSel({ w: d.s.w >= 4 ? 1 : d.s.w + 1 }); });
+  onTap($('dbDash'), () => { const d = dw.selected(); if (d) dw.styleSel({ d: ((d.s.d + 1) % 3) as 0 | 1 | 2 }); });
+  onTap($('dbLock'), () => { dw.toggleLockSel(); $('dbMenu').classList.remove('show'); });
+  onTap($('dbClone'), () => { dw.cloneSel(); $('dbMenu').classList.remove('show'); });
+  onTap($('dbDel'), () => { const d = dw.selected(); if (d) dw.remove(d.id); });
 
   function sync() {
     const hint = dw.hintText();
@@ -223,13 +257,16 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
     $('dDone').style.display = dw.canFinish() ? '' : 'none';
     $('dPillTxt').textContent = hint;
     const d = dw.selected();
+    const was = bar.classList.contains('show');
     bar.classList.toggle('show', !!d);
-    if (!d) pal.classList.remove('show');
+    if (!d) { pal.classList.remove('show'); $('dbMenu').classList.remove('show'); }
+    if (d && !was) requestAnimationFrame(positionBar);
     if (d) {
       $('dbSw').style.background = d.s.c;
-      $('dbLw').style.height = d.s.w + 'px';
+      $('dbLw').textContent = d.s.w + 'px';
+      $('dbTw').style.background = d.s.c;
       $('dbDash').innerHTML = svg(`<path d="M4 14h20" stroke-width="2" ${d.s.d === 1 ? 'stroke-dasharray="5 3"' : d.s.d === 2 ? 'stroke-dasharray="1.5 3"' : ''}/>`);
-      $('dbLock').innerHTML = svg(d.lock ? UTIL.lock : UTIL.unlock); $('dbLock').classList.toggle('on', !!d.lock);
+      $('dbLock').innerHTML = svg(d.lock ? UTIL.lock : UTIL.unlock) + `<span>${d.lock ? 'Unlock' : 'Lock'}</span>`; $('dbLock').classList.toggle('on', !!d.lock);
       $('dbText').style.display = TOOL[d.type]?.text != null ? '' : 'none';
     }
     renderFavs();

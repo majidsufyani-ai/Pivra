@@ -147,10 +147,19 @@ svg{display:block}
 .dpill{pointer-events:none;position:absolute;left:50%;top:62px;transform:translateX(-50%);display:none;align-items:center;gap:8px;padding:6px 6px 6px 14px;border-radius:999px;background:#1b1d22f2;border:1px solid #2c2f36;font-size:13px;z-index:5;white-space:nowrap;max-width:94%}
 .dpill span{overflow:hidden;text-overflow:ellipsis}
 .dpill.show{display:flex}.dpill button{pointer-events:auto;width:28px;height:28px;border-radius:50%;background:#2c2f36;display:grid;place-items:center;flex:none}.dpill svg{width:15px;height:15px}
-.dbar{position:absolute;left:50%;top:62px;transform:translateX(-50%);display:none;gap:2px;padding:4px;border-radius:12px;background:#1b1d22f2;border:1px solid #2c2f36;z-index:5}
+.dbar{position:absolute;left:50%;top:62px;transform:translateX(-50%);display:none;align-items:center;gap:2px;padding:5px 6px;border-radius:14px;background:#1e1f24f5;border:1px solid #2c2f36;box-shadow:0 10px 30px #0009;z-index:5;touch-action:none}
 .dbar.show{display:flex}
-.dbar button{width:40px;height:38px;border-radius:8px;display:grid;place-items:center;color:#d6d9de}.dbar button.on{color:#f7a21b}
-.dbar svg{width:22px;height:22px}
+.dbar>button{position:relative;width:44px;height:42px;border-radius:9px;display:grid;place-items:center;color:#d6d9de}
+.dbar>button:active{background:#2c2f36}
+.dbar>button.wide{width:auto;padding:0 8px}.dbar b{font-weight:500;font-size:16px;color:#d6d9de}
+.dbar svg{width:24px;height:24px}
+.dbar .und{position:absolute;left:11px;right:11px;bottom:5px;height:3px;border-radius:2px}
+.dgrip{display:grid;grid-template-columns:repeat(2,4px);gap:4px 4px;padding:8px 8px 8px 4px;cursor:grab;touch-action:none}
+.dgrip i{width:3.5px;height:3.5px;border-radius:50%;background:#6a6d78}
+.dbmenu{position:absolute;right:0;bottom:calc(100% + 6px);display:none;flex-direction:column;min-width:150px;padding:6px;border-radius:12px;background:#1e1f24;border:1px solid #2c2f36;box-shadow:0 10px 30px #0009}
+.dbmenu.show{display:flex}.dbmenu.below{bottom:auto;top:calc(100% + 6px)}
+.dbmenu button{display:flex;align-items:center;gap:10px;height:42px;padding:0 10px;border-radius:8px;color:#e6e8ec;font-size:14.5px}
+.dbmenu button:active{background:#2c2f36}.dbmenu button.on{color:#f7a21b}.dbmenu svg{width:22px;height:22px}
 .sw2{width:20px;height:20px;border-radius:50%;border:2px solid #fff3}
 .lw{width:20px;background:#d6d9de;border-radius:2px;display:block}
 .dsmall{height:auto;max-height:70vh}
