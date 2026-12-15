@@ -1403,6 +1403,19 @@ patch('idea', {
 });
 
 // ---------- visuals ----------
-patch('emoji', { c: '#ffffff', pick: 'emoji', geom: (P, d) => [{ k: 'glyph', x: P[0][0], y: P[0][1], s: d.text || '🙂', size: 30 }] });
-patch('sticker', { c: '#ffffff', pick: 'sticker', geom: (P, d) => [{ k: 'glyph', x: P[0][0], y: P[0][1], s: d.text || '🚀', size: 44, ring: true }] });
-patch('icon', { c: '#2962ff', pick: 'icon', geom: (P, d) => [{ k: 'glyph', x: P[0][0], y: P[0][1], s: d.text || '★', size: 28, c: d.s.c }] });
+/** emoji / sticker / icon: one point, with a corner handle that resizes the glyph (size kept in d.x.size) */
+function glyphTool(base: number, def: string, ring: boolean, tint: boolean): Partial<Tool> {
+  const sz = (d: Dwg) => d.x?.size ?? base;
+  return {
+    geom: (P, d) => [{ k: 'glyph', x: P[0][0], y: P[0][1], s: d.text || def, size: sz(d), ring, c: tint ? d.s.c : undefined }],
+    handles: (P, d) => { const o = sz(d) * (ring ? 0.51 : 0.5); return [[P[0][0] + o, P[0][1] + o]]; },
+    setHandle: (d, i, pt, v) => {
+      void i; const cx = v.X(d.pts[0].t), cy = v.Y(d.pts[0].p);
+      const r = Math.max(Math.abs(v.X(pt.t) - cx), Math.abs(v.Y(pt.p) - cy)) / (ring ? 0.51 : 0.5);
+      d.x = { ...(d.x ?? {}), size: Math.round(Math.max(12, Math.min(320, r))) };
+    },
+  };
+}
+patch('emoji', { c: '#ffffff', pick: 'emoji', ...glyphTool(30, '🙂', false, false) });
+patch('sticker', { c: '#ffffff', pick: 'sticker', ...glyphTool(44, '🚀', true, false) });
+patch('icon', { c: '#2962ff', pick: 'icon', ...glyphTool(28, '★', false, true) });
