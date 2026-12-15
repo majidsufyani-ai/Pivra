@@ -405,6 +405,8 @@ export class Chart {
   /** value range of each window for the visible bars (kept for the crosshair label) */
   private paneRanges: { min: number; max: number }[] = [];
   /** indicator windows the user scaled by hand (by pane id); others scale automatically */
+  /** buttons drawn on the canvas (indicator ✕) — return true when the press was used */
+  tapHit?: (p: { x: number; y: number }, touch: boolean) => boolean;
   private paneManual = new Map<string, { min: number; max: number }>();
   private dragPane = -1; private dragPaneR = { min: 0, max: 1 };
   /** which indicator window a y position is in (-1 = price chart / time axis) */
@@ -690,6 +692,7 @@ export class Chart {
     Object.assign(this.start, { x: p.x, y: p.y, offset: this.rightOffset, spacing: this.spacing });
     this.samples = [{ x: p.x, t: performance.now() }];
 
+    if (this.tapHit?.(p, e.pointerType !== 'mouse')) { this.mode = 'none'; this.moved = true; return; }
     const sk = this.sepAt(p.y, e.pointerType !== 'mouse');
     if (sk >= 0) { this.mode = 'sep'; this.sepK = sk; this.sepStart = this.panes.map((_, i) => this.paneH(i)); this.cross = null; this.crossSticky = false; this.emitCross(); return; }
     const pk = this.paneAt(p.y); this.dragPane = pk;

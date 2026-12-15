@@ -207,13 +207,20 @@ export class Indicators {
   private cache = new Map<string, { key: string; v: Float64Array[] }>();
   onChange: () => void = () => {};
 
+  /** where each window's ✕ is drawn (by instance) */
+  private xBtn = new Map<string, { x: number; y: number; s: number }>();
   constructor(private chart: Chart, saved: Inst[]) {
+    chart.tapHit = (p, touch) => {
+      const pad = touch ? 9 : 3;
+      for (const [u, r] of this.xBtn) if (this.list.some(i => i.u === u) && p.x >= r.x - pad && p.x <= r.x + r.s + pad && p.y >= r.y - pad && p.y <= r.y + r.s + pad) { this.xBtn.delete(u); this.remove(u); return true; }
+      return false;
+    };
     this.list = saved.filter(x => DEF[x.id]).map(x => ({ ...x, inp: DEF[x.id].inputs.map((d, i) => x.inp?.[i] ?? d.def), col: DEF[x.id].colors.map((c, i) => x.col?.[i] ?? c) }));
     chart.mains.push(ctx => this.drawMain(ctx));
     this.syncPanes();
   }
   add(id: string) { const d = DEF[id]; const u = id + Date.now().toString(36); this.list.push({ u, id, inp: d.inputs.map(i => i.def), col: [...d.colors] }); this.changed(); return u; }
-  remove(u: string) { this.list = this.list.filter(x => x.u !== u); this.cache.delete(u); this.changed(); }
+  remove(u: string) { this.list = this.list.filter(x => x.u !== u); this.cache.delete(u); this.xBtn.delete(u); this.changed(); }
   update(u: string, ch: Partial<Inst>) { const x = this.list.find(i => i.u === u); if (!x) return; Object.assign(x, ch); this.cache.delete(u); this.changed(); }
   private changed() { this.syncPanes(); this.chart.invalidate(); this.onChange(); }
   private syncPanes() { this.chart.setPanes(this.list.filter(x => DEF[x.id].pane && !x.hide).map(x => this.pane(x))); }
@@ -300,7 +307,13 @@ export class Indicators {
     const at = this.valuesAt(x, pv.ci);
     ctx.font = '11px Inter, system-ui, sans-serif'; ctx.textBaseline = 'top'; ctx.textAlign = 'left';
     let tx = 8; const ty = pv.top + 5;
-    ctx.fillStyle = '#9598a1'; const name = this.label(x); ctx.fillText(name, tx, ty); tx += ctx.measureText(name).width + 8;
+    ctx.fillStyle = '#9598a1'; const name = this.label(x); ctx.fillText(name, tx, ty); tx += ctx.measureText(name).width + 6;
+    // ✕ to remove the indicator
+    const S = 15, bx = tx, by = ty - 2;
+    ctx.fillStyle = 'rgba(120,123,134,.18)'; ctx.beginPath(); ctx.roundRect(bx, by, S, S, 3); ctx.fill();
+    ctx.strokeStyle = '#b2b5be'; ctx.lineWidth = 1.3; ctx.lineCap = 'round'; ctx.beginPath();
+    ctx.moveTo(bx + 4, by + 4); ctx.lineTo(bx + S - 4, by + S - 4); ctx.moveTo(bx + S - 4, by + 4); ctx.lineTo(bx + 4, by + S - 4); ctx.stroke(); ctx.lineCap = 'butt';
+    this.xBtn.set(x.u, { x: bx, y: by, s: S }); tx += S + 8;
     at.forEach(a => { ctx.fillStyle = a.c; ctx.fillText(a.t, tx, ty); tx += ctx.measureText(a.t).width + 7; });
   }
 }

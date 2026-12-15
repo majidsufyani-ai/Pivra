@@ -752,7 +752,7 @@ let indCi = -1;
 function indLegend(i = indCi) {
   indCi = i;
   const rows = inds.list.filter(x => !DEF[x.id].pane);
-  $('lgInd').innerHTML = rows.map(x => `<button class="lgi${x.hide ? ' off' : ''}" data-u="${x.u}"><span>${esc(inds.label(x))}</span>${x.hide ? '' : inds.valuesAt(x, i < 0 ? chart.bars.length - 1 : i).map(a => `<b style="color:${a.c}">${a.t}</b>`).join('')}</button>`).join('');
+  $('lgInd').innerHTML = rows.map(x => `<button class="lgi${x.hide ? ' off' : ''}" data-u="${x.u}"><span>${esc(inds.label(x))}</span><i class="lgx" data-rmu="${x.u}" aria-label="Remove">${svgX}</i>${x.hide ? '' : inds.valuesAt(x, i < 0 ? chart.bars.length - 1 : i).map(a => `<b style="color:${a.c}">${a.t}</b>`).join('')}</button>`).join('');
 }
 inds.onChange = () => { store.set('inds', inds.list); indLegend(); if ($('indS').classList.contains('open')) renderInds(); };
 function renderInds() {
@@ -786,7 +786,7 @@ $('indRes').addEventListener('click', e => {
   const ed = el.closest<HTMLElement>('[data-edit]'); if (ed) { openIndEdit(ed.dataset.edit!); return; }
   const rm = el.closest<HTMLElement>('[data-rm]'); if (rm) inds.remove(rm.dataset.rm!);
 });
-$('lgInd').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-u]'); if (b) { e.stopPropagation(); openIndEdit(b.dataset.u!); } });
+$('lgInd').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-rmu]'); if (r) { e.stopPropagation(); inds.remove(r.dataset.rmu!); return; } const b = (e.target as HTMLElement).closest<HTMLElement>('[data-u]'); if (b) { e.stopPropagation(); openIndEdit(b.dataset.u!); } });
 $('indEBody').addEventListener('click', e => {
   const el = e.target as HTMLElement, x = inds.list.find(i => i.u === editU); if (!x) return;
   const st = el.closest<HTMLElement>('[data-st]'); if (st) { const k = +st.dataset.st!; setInput(k, x.inp[k] + +st.dataset.d! * DEF[x.id].inputs[k].step); return; }
