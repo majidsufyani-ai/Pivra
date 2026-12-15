@@ -2,14 +2,20 @@ import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
 import { Indicators, DEFS, DEF, type Inst } from './indicators';
+import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone } from './layout';
 import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, type DexPool } from './sources';
 
 let lastErr = '';
 const $ = (id: string) => document.getElementById(id)!;
+// with several charts on screen each one keeps its own coin, timeframe, indicators… (chart 1 uses the plain keys)
+const PER_CELL = new Set(['symbol', 'tf', 'inds', 'eye', 'axis', 'tfby']);
+const sk = (k: string) => 'pivra_' + (CELL > 1 && PER_CELL.has(k) ? `c${CELL}_` : '') + k;
 const store = {
-  get<T>(k: string, d: T): T { try { const v = localStorage.getItem('pivra_' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
-  set(k: string, v: unknown) { try { localStorage.setItem('pivra_' + k, JSON.stringify(v)); } catch { /* ignore */ } },
+  get<T>(k: string, d: T): T { try { const v = localStorage.getItem(sk(k)); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k: string, v: unknown) { try { localStorage.setItem(sk(k), JSON.stringify(v)); } catch { /* ignore */ } },
 };
+const plain = <T>(k: string, d: T): T => { try { const v = localStorage.getItem('pivra_' + k); return v ? JSON.parse(v) : d; } catch { return d; } };
+if (CELL) document.body.classList.add('cell');
 const logoColor = (s: string) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return `hsl(${h % 360} 55% 45%)`; };
 /** Official coin logos (the projects' own artwork, as listed on CoinGecko), cached; our bundled icons are the fallback */
 let logoMap: Record<string, string> = store.get('logos', {});
@@ -52,7 +58,7 @@ const RANGES: [string, string, number | 'ytd' | 'all'][] = [['1D', '5m', 86400e3
 let pendingRange: number | 'ytd' | 'all' | null = null;
 
 interface Meta { base: string; quote: string; pp: number }
-const state = { symbol: store.get('symbol', 'BTCUSDT'), tf: store.get('tf', '1h'), axis: store.get<'usd' | 'mcap'>('axis', 'usd') };
+const state = { symbol: store.get('symbol', plain('symbol', 'BTCUSDT')), tf: store.get('tf', CELL > 1 ? (['', '', '15m', '1d', '4h', '5m', '1w'][CELL] ?? '1h') : '1h'), axis: store.get<'usd' | 'mcap'>('axis', 'usd') };
 const meta: Record<string, Meta> = {};
 /** each chart remembers its own timeframe: BTC on 1D stays 1D after visiting another coin */
 const tfBy: Record<string, string> = store.get('tfby', {});
@@ -112,7 +118,8 @@ chart.events.onNeedHistory = async (oldest) => {
   } catch { if (my === req) chart.retryHistory(); }
   finally { if (historyReq === my) historyReq = -1; }
 };
-chart.events.onCrosshair = (b, i) => { paintLegend(b); indLegend(b ? i : -1); };
+chart.events.onCrosshair = (b, i) => { paintLegend(b); indLegend(b ? i : -1); if (CELL && !remoteCross) parent.postMessage({ pv: 'cross', t: b ? b.t : null }, '*'); };
+let remoteCross = false;
 chart.events.onViewChange = () => { $('latest').classList.toggle('show', !chart.isAtLatest()); };
 
 async function load() {
@@ -412,7 +419,7 @@ $('q').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Ente
 $('res').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (!r) return; if (wlAdding) { wlAdd(r.dataset.s!); wlAdding = false; openWl(); return; } pick(r.dataset.s!); closeSheets(); });
 $('veil').addEventListener('click', () => { if (document.querySelector('#dText.open,#dPick.open')) return; closeSheets(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); else if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); openSheet('srch'); } });
-function pick(s: string) { if (s === state.symbol) return; saveTf(); setTimeout(wlStar, 0); setTimeout(eyePeers, 0); state.symbol = s; store.set('symbol', s); if (tfBy[s] && parseTf(tfBy[s])) { state.tf = tfBy[s]; store.set('tf', state.tf); } drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
+function pick(s: string, remote = false) { if (s === state.symbol) return; if (CELL && !remote) parent.postMessage({ pv: 'sym', s }, '*'); saveTf(); setTimeout(wlStar, 0); setTimeout(eyePeers, 0); state.symbol = s; store.set('symbol', s); if (tfBy[s] && parseTf(tfBy[s])) { state.tf = tfBy[s]; store.set('tf', state.tf); } drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
 function subTicker() {
   if (stopTick) stopTick();
   const key = state.symbol, { src, sym } = cur();
@@ -790,3 +797,41 @@ $('indEBody').addEventListener('click', e => {
 $('indEBody').addEventListener('change', e => { const el = e.target as HTMLInputElement; if (el.dataset.in != null && el.value.trim() !== '' && isFinite(+el.value)) setInput(+el.dataset.in, +el.value); });
 indLegend();
 let indLast = 0; indTick = () => { if (chart.getCross() || !inds.list.length) return; const n = performance.now(); if (n - indLast > 250) { indLast = n; indLegend(-1); } };
+
+
+// ================= several charts =================
+if (CELL) {
+  addEventListener('pointerdown', () => parent.postMessage({ pv: 'active' }, '*'), true);
+  addEventListener('message', e => {
+    const m = e.data; if (!m || typeof m !== 'object') return;
+    if (m.pv === 'setsym' && typeof m.s === 'string') pick(m.s, true);
+    else if (m.pv === 'setcross') {
+      remoteCross = true;
+      try { chart.setCross(m.t == null ? null : { x: chart.timeToX(m.t), y: -1 }); } finally { remoteCross = false; }
+    } else if (m.pv === 'sync') renderLayout();
+  });
+}
+const layIcon = (id: string) => {
+  const L = LAYOUTS.find(l => l.id === id)!; const cells: string[] = [];
+  const cols = L.cols.split(' ').map(x => parseFloat(x)), rows = L.rows.split(' ').map(x => parseFloat(x));
+  const W = 30, H = 22, cw = cols.reduce((a, b) => a + b, 0), rh = rows.reduce((a, b) => a + b, 0);
+  if (L.areas) { cells.push(`<rect x="1" y="1" width="${W * 2 / 3 - 2}" height="${H - 2}"/>`, `<rect x="${W * 2 / 3 + 1}" y="1" width="${W / 3 - 2}" height="${H / 2 - 2}"/>`, `<rect x="${W * 2 / 3 + 1}" y="${H / 2 + 1}" width="${W / 3 - 2}" height="${H / 2 - 2}"/>`); }
+  else { let y = 0; for (const r of rows) { let x = 0; for (const c of cols) { cells.push(`<rect x="${x / cw * W + 1}" y="${y / rh * H + 1}" width="${c / cw * W - 2}" height="${r / rh * H - 2}"/>`); x += c; } y += r; } }
+  return `<svg viewBox="0 0 ${W} ${H}" fill="none" stroke="currentColor" stroke-width="1.3">${cells.join('')}</svg>`;
+};
+function renderLayout() {
+  const cur = activeLayout().id, s = getLayout(), phone = isPhone();
+  const list = LAYOUTS.filter(l => phone ? l.mobile : l.desktop);
+  $('layGrid').innerHTML = list.map(l => `<button data-lay="${l.id}" class="${l.id === cur ? 'on' : ''}" aria-label="${l.label}">${layIcon(l.id)}<small>${l.n}</small></button>`).join('');
+  ($('laySym') as HTMLInputElement).checked = s.sym; ($('layCross') as HTMLInputElement).checked = s.cross;
+  $('layLinks').style.display = activeLayout().n > 1 ? '' : 'none';
+}
+$('layGrid').addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-lay]'); if (!b || b.classList.contains('on')) return;
+  setLayout({ ...getLayout(), id: b.dataset.lay! });
+  if (CELL) parent.postMessage({ pv: 'layout' }, '*'); else location.reload();
+});
+$('laySym').addEventListener('change', e => { setLayout({ ...getLayout(), sym: (e.target as HTMLInputElement).checked }); if (CELL) parent.postMessage({ pv: 'sync' }, '*'); });
+$('layCross').addEventListener('change', e => { setLayout({ ...getLayout(), cross: (e.target as HTMLInputElement).checked }); if (CELL) parent.postMessage({ pv: 'sync' }, '*'); });
+$('setBtn').addEventListener('click', renderLayout);
+renderLayout();
