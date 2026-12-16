@@ -310,6 +310,15 @@ body.homeon .hdock{display:flex}body.cell .hdock{display:none!important}.hdock>*
 .tabs button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:7px 0 6px;border-radius:999px;color:#c9ccd3;font-size:11.5px;font-weight:650}.tabs button svg{width:24px;height:24px}.tabs button.on{background:rgba(255,255,255,.14);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.1)}
 .dsheet.pg{z-index:13;left:0;right:0;top:env(safe-area-inset-top);bottom:0;width:auto;height:auto!important;max-height:none!important;transform:none!important;border-radius:0;background:#131722;box-shadow:none;transition:none;padding-bottom:var(--dockh,170px)}
 .dsheet.pg .dgrab,.dsheet.pg #wlClose,.dsheet.pg #discClose,.dsheet.pg #setClose{display:none}
+.hmveil{position:fixed;inset:0;z-index:30;display:none}.hmveil.open{display:block}
+.hmenu{position:fixed;z-index:31;top:calc(env(safe-area-inset-top) + 60px);left:12px;width:min(300px,82vw);padding:8px 0;border-radius:26px;display:none;transform-origin:top left;color:#eef0f3;
+background:linear-gradient(180deg,rgba(44,47,56,.62),rgba(24,26,32,.7));border:1px solid rgba(255,255,255,.12);-webkit-backdrop-filter:blur(26px) saturate(170%);backdrop-filter:blur(26px) saturate(170%);box-shadow:0 18px 50px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.1)}
+.hmenu.open{display:block;animation:hmIn .16s ease-out}@keyframes hmIn{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:none}}
+.hmh{padding:12px 22px 6px;font-size:14px;color:#8d929b}
+.hmi{display:flex;align-items:center;gap:16px;width:100%;padding:12px 22px;font-size:17px;text-align:left;color:inherit}.hmi:active{background:rgba(255,255,255,.08)}
+.hmi svg{width:22px;height:22px;flex-shrink:0}.hmi .grow{flex:1}.hmi small{font-size:13px;color:#8d929b}
+.hmi.head{font-weight:700}.hmi.on{color:#fff}.hmi:not(.on) .ck{visibility:hidden}.hmi .ck{color:#4f8cff}
+.hmsep{height:1px;margin:6px 20px;background:rgba(255,255,255,.1)}
 </style>
 </head>
 <body class="homeon">
@@ -346,7 +355,8 @@ body.homeon .hdock{display:flex}body.cell .hdock{display:none!important}.hdock>*
 <div class="veil" id="veil"></div>
 <div class="dsheet srch" id="srch"><div class="dgrab"></div><div class="dhead"><b id="srchTitle">Symbol search</b><button class="dx" id="srchClose" aria-label="Close"><svg class="tic" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M7 7l14 14M21 7 7 21"/></svg></button></div><div class="mkt" id="mkt"><button data-m="ex">CEX<small>Exchanges</small></button><button data-m="dex">DEX<small>On-chain</small></button></div><div class="dsrch"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="m17 17 6 6"/></svg><input id="q" placeholder="Search: BTC, ETH, SOL…" autocomplete="off" spellcheck="false"></div><div class="res" id="res"></div></div>
 <div class="home open" id="home"><div class="hhead"><button class="hico" id="homeMore" aria-label="More"><svg viewBox="0 0 28 28" fill="currentColor"><circle cx="7.5" cy="14" r="1.9"/><circle cx="14" cy="14" r="1.9"/><circle cx="20.5" cy="14" r="1.9"/></svg></button><b class="hlogo">Pivra</b><button class="hico" id="homeSearch" aria-label="Search coins"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12.5" cy="12.5" r="6.5"/><path d="m17.5 17.5 5 5"/></svg></button></div>
-<div class="htitle"><b>Top 100</b><small>by market cap</small></div>
+<div class="htitle"><b>Top 100</b><small id="hSortLbl">by market cap</small></div>
+<div class="hmveil" id="hMveil"></div><div class="hmenu" id="hMenu"></div>
 <div class="hbody" id="homeBody"></div></div>
 <div class="hdock" id="dock">
   <div class="wlban glass" id="wlBan" role="button" tabindex="0" hidden><span class="wbi"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="m14 4 3 6.3 6.8.8-5 4.7 1.3 6.8L14 19.3 7.9 22.6l1.3-6.8-5-4.7 6.8-.8z"/></svg></span><span class="wbt"><b>Create your own watchlist</b><small>Keep the coins you follow in one place</small></span><button class="wbx" id="wlBanX" aria-label="Dismiss"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 9l10 10M19 9 9 19"/></svg></button></div>

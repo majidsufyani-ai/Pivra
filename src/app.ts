@@ -494,20 +494,67 @@ function mRow([k, name]: [string, string]) {
   const t = tickers[k];
   return `<button class="mrow" data-s="${esc(k)}">${logo(nameOf(k))}<span class="mn"><b>${esc(nameOf(k))}</b><small>${esc(name)}</small></span><span class="mp"><b>${t ? fmtW(t.c) : '—'}</b><small class="${upCls(k)}">${chgHtml(k)}</small></span></button>`;
 }
-let homeSig = '';
+// ---- sorting the home list (three-dots menu) ----
+type HSortK = 'mcap' | 'sym' | 'price' | 'chg' | 'pct' | 'vol';
+const HSORT: [HSortK, string][] = [['mcap', 'Market cap'], ['sym', 'Symbol'], ['price', 'Last price'], ['chg', 'Change'], ['pct', 'Change (%)'], ['vol', 'Volume']];
+/** d = 1: the natural order (largest market cap / A→Z / highest first); -1: reversed */
+const hSort = store.get<{ k: HSortK; d: 1 | -1 }>('hsort', { k: 'mcap', d: 1 });
+function sortRows(rows: [string, string][]) {
+  const { k, d } = hSort; if (k === 'mcap') return d === 1 ? rows : [...rows].reverse();
+  const val = (key: string) => { const t = tickers[key]; if (!t) return -Infinity; return k === 'price' ? t.c : k === 'chg' ? t.c - t.o : k === 'pct' ? (t.o ? (t.c - t.o) / t.o : 0) : t.v; };
+  return [...rows].sort((x, y) => k === 'sym' ? d * nameOf(x[0]).localeCompare(nameOf(y[0])) : d * (val(y[0]) - val(x[0])));
+}
+const hSortLabel = () => { const l = HSORT.find(s => s[0] === hSort.k)![1]; return hSort.k === 'mcap' && hSort.d === 1 ? 'by market cap' : `by ${l.toLowerCase()}${hSort.d === 1 ? '' : ' · reversed'}`; };
+let homeSig = '', homeSet = '';
 function renderHome() {
   if (!homeOpen()) return;
-  const box = $('homeBody'), rows = top100();
-  if (!rows.length) { box.innerHTML = '<div class="empty">Loading markets…</div>'; homeSig = ''; return; }
-  const sig = rows.map(r => r[0]).join();
-  if (sig !== homeSig) { homeSig = sig; box.innerHTML = rows.map(mRow).join(''); return; }
-  // same list: update prices in place (no flicker, logos stay)
+  $('hSortLbl').textContent = hSortLabel();
+  const box = $('homeBody'), rows = sortRows(top100());
+  if (!rows.length) { box.innerHTML = '<div class="empty">Loading markets…</div>'; homeSig = homeSet = ''; return; }
+  const keys = rows.map(r => r[0]), sig = keys.join(), set = [...keys].sort().join();
+  if (set !== homeSet) { homeSet = set; homeSig = sig; box.innerHTML = rows.map(mRow).join(''); return; }
+  // same coins in a new order: move the rows (logos stay loaded, no flicker)
+  if (sig !== homeSig) { homeSig = sig; const els = new Map([...box.querySelectorAll<HTMLElement>('.mrow')].map(e => [e.dataset.s!, e])); for (const k of keys) { const e = els.get(k); if (e) box.appendChild(e); } }
+  // update prices in place
   for (const el of box.querySelectorAll<HTMLElement>('.mrow')) {
     const k = el.dataset.s!, t = tickers[k]; if (!t) continue;
     const b = el.querySelector('.mp b')!, s = el.querySelector<HTMLElement>('.mp small')!, p = fmtW(t.c), c = chgHtml(k);
     if (b.textContent !== p) b.textContent = p; if (s.innerHTML !== c) s.innerHTML = c; s.className = upCls(k);
   }
 }
+const IC = {
+  sort: '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5v18M4.5 18.5 9 23l4.5-4.5M19 23V5M14.5 9.5 19 5l4.5 4.5"/></svg>',
+  list: '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4.5" width="16" height="19" rx="2.5"/><path d="M10 10h8M10 14h8M10 18h5"/></svg>',
+  plus: '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M14 5v18M5 14h18"/></svg>',
+  right: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="width:18px;height:18px"><path d="m9 6 6 6-6 6"/></svg>',
+  down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="width:18px;height:18px"><path d="m6 9 6 6 6-6"/></svg>',
+  check: '<svg class="ck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px"><path d="m5 12 4.5 4.5L19 7"/></svg>',
+  dir: (up: boolean) => `<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5v18${up ? 'M4 9l4-4 4 4' : 'M4 19l4 4 4-4'}"/><path d="M15 8h9M15 14h7M15 20h5"/></svg>`,
+};
+function homeMenu(view: 'main' | 'sort') {
+  const m = $('hMenu'), cur = HSORT.find(s => s[0] === hSort.k)![1];
+  m.innerHTML = view === 'main'
+    ? `<div class="hmh">Top 100</div><button class="hmi" data-hm="sort">${IC.sort}<span class="grow">Sort by<br><small>${cur}${hSort.d === 1 ? '' : ' · reversed'}</small></span>${IC.right}</button>`
+      + `<div class="hmsep"></div><div class="hmh">Watchlists</div><button class="hmi" data-hm="all">${IC.list}<span class="grow">All watchlists</span></button><button class="hmi" data-hm="new">${IC.plus}<span class="grow">Create new list</span></button>`
+    : `<button class="hmi head" data-hm="back">${IC.sort}<span class="grow">Sort by</span>${IC.down}</button><div class="hmsep"></div>`
+      + HSORT.map(([k, l]) => `<button class="hmi${k === hSort.k ? ' on' : ''}" data-hs="${k}">${IC.dir(k === hSort.k && hSort.d === -1)}<span class="grow">${l}</span>${IC.check}</button>`).join('');
+  m.classList.add('open'); $('hMveil').classList.add('open');
+}
+const closeHomeMenu = () => { $('hMenu').classList.remove('open'); $('hMveil').classList.remove('open'); };
+$('homeMore').addEventListener('click', e => { e.stopPropagation(); if ($('hMenu').classList.contains('open')) closeHomeMenu(); else homeMenu('main'); });
+$('hMveil').addEventListener('click', closeHomeMenu);
+$('hMenu').addEventListener('click', e => {
+  const el = e.target as HTMLElement, hm = el.closest<HTMLElement>('[data-hm]')?.dataset.hm, hs = el.closest<HTMLElement>('[data-hs]')?.dataset.hs as HSortK | undefined;
+  if (hm === 'sort') homeMenu('sort');
+  else if (hm === 'back') homeMenu('main');
+  else if (hm === 'all') { closeHomeMenu(); setTab('wl'); $('wlMenu').classList.add('show'); }
+  else if (hm === 'new') { closeHomeMenu(); setTab('wl'); wlForm('new'); }
+  else if (hs) {
+    // the same option again flips the order
+    if (hs === hSort.k) hSort.d = hSort.d === 1 ? -1 : 1; else { hSort.k = hs; hSort.d = 1; }
+    store.set('hsort', hSort); closeHomeMenu(); $('homeBody').scrollTop = 0; renderHome();
+  }
+});
 // ---- mini player: the last chart, one tap away ----
 let miniKey = '';
 function paintMini() {
@@ -527,7 +574,7 @@ function paintMini() {
 let tab: 'mk' | 'wl' | 'disc' | 'menu' = 'mk';
 const PAGES = ['wlS', 'discS', 'setS'];
 function setTab(t: typeof tab) {
-  tab = t;
+  tab = t; closeHomeMenu();
   for (const b of document.querySelectorAll<HTMLElement>('#tabs [data-t]')) b.classList.toggle('on', b.dataset.t === t);
   for (const id of PAGES) $(id).classList.remove('pg', 'open');
   for (const id of ['srch', 'tfS', 'eyeS', 'indS', 'indE', 'veil']) $(id).classList.remove('open');
