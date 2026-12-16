@@ -340,9 +340,12 @@ async function loadAll() {
 const POPULAR = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'TRX', 'AVAX', 'LINK', 'TON', 'SUI', 'DOT', 'LTC', 'SHIB', 'PEPE', 'NEAR', 'APT', 'ARB', 'OP'];
 const STABLE = new Set(['USDC', 'FDUSD', 'TUSD', 'USDP', 'DAI', 'EUR', 'AEUR', 'EURI', 'USD1', 'BFUSD', 'XUSD', 'USDE', 'PAXG']);
 const vol = (s: string) => tickers[s]?.v ?? 0;
+const PLUS_SVG = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M14 7v14M7 14h14"/></svg>';
+const TICK_SVG = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m8 14.5 4 4 8-9"/></svg>';
+function addBtn(k: string) { const on = wlCur().items.includes(k); return `<span class="addb${on ? ' on' : ''}" data-plus="${esc(k)}" role="button" aria-label="${on ? 'In' : 'Add to'} ${esc(wlCur().name)}">${on ? TICK_SVG : PLUS_SVG}</span>`; }
 function rowHtml(s: string) {
   const t = tickers[s]; const p = t && t.o ? (t.c - t.o) / t.o * 100 : 0;
-  return `<button class="row" data-s="${esc(s)}"><span class="n">${logo(nameOf(s))}${esc(nameOf(s))}<span class="q">/${esc(quoteOf(s))}</span><span class="ex ex-${exOf(s).id}">${exOf(s).name}</span></span><span class="p">${t ? fmtW(t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span></button>`;
+  return `<button class="row" data-s="${esc(s)}"><span class="n">${logo(nameOf(s))}${esc(nameOf(s))}<span class="q">/${esc(quoteOf(s))}</span><span class="ex ex-${exOf(s).id}">${exOf(s).name}</span></span><span class="p">${t ? fmtW(t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span>${addBtn(s)}</button>`;
 }
 // ---------- EX / DEX: centralized exchanges and on-chain pools are searched separately, never mixed ----------
 let mkt: 'ex' | 'dex' = store.get<string>('mkt', 'ex') === 'dex' ? 'dex' : 'ex';
@@ -350,14 +353,47 @@ function setMkt(m: 'ex' | 'dex') {
   mkt = m; store.set('mkt', m);
   for (const b of document.querySelectorAll<HTMLElement>('#mkt [data-m]')) b.classList.toggle('on', b.dataset.m === m);
   ($('q') as HTMLInputElement).placeholder = m === 'dex' ? 'Token, pair or contract address…' : 'Search: BTC, ETH, SOL…';
-  renderRes();
+  paintTabs(); paintFilt(); $('res').scrollTop = 0; renderRes();
 }
+// ---- search filters: exchange and quote for CEX, chain for DEX (one choice each, "All" by default) ----
+const sf = store.get<{ ex: string; qt: string; net: string }>('sfilt', { ex: 'all', qt: 'all', net: 'all' });
+const SF_QT = ['USDT', 'USDC', 'USD', 'BTC', 'ETH', 'EUR', 'TRY'];
+const sfOpts = (f: 'ex' | 'qt' | 'net'): [string, string][] => f === 'ex' ? [['all', 'All exchanges'], ...SOURCES.filter(s => s.id !== 'dex').map(s => [s.id, s.name] as [string, string])]
+  : f === 'qt' ? [['all', 'All quotes'], ...SF_QT.map(q => [q, q] as [string, string])] : DISC_NETS;
+function paintTabs() {
+  const b = document.querySelector<HTMLElement>(`#mkt [data-m="${mkt}"]`), ul = document.querySelector<HTMLElement>('.stab-ul');
+  if (b && ul) { ul.style.left = b.offsetLeft + 'px'; ul.style.width = b.offsetWidth + 'px'; }
+}
+function paintFilt() {
+  const fs: ('ex' | 'qt' | 'net')[] = mkt === 'dex' ? ['net'] : ['ex', 'qt'];
+  $('sFilt').innerHTML = fs.map(f => { const v = sf[f], o = sfOpts(f).find(x => x[0] === v) ?? sfOpts(f)[0]; return `<button class="sfc${v !== 'all' ? ' on' : ''}" data-f="${f}">${esc(o[1])}${IC.down}</button>`; }).join('')
+    + (fs.some(f => sf[f] !== 'all') ? `<button class="sfc" data-f="reset">Reset</button>` : '');
+}
+function sfPop(f: 'ex' | 'qt' | 'net', btn: HTMLElement) {
+  const p = $('sPop'); p.dataset.f = f;
+  p.innerHTML = sfOpts(f).map(([v, n]) => `<button class="${sf[f] === v ? 'on' : ''}" data-v="${v}"><span>${esc(n)}</span>${IC.check}</button>`).join('');
+  const r = btn.getBoundingClientRect(), pr = $('srch').getBoundingClientRect();
+  p.style.left = Math.min(r.left - pr.left, pr.width - 270) + 'px'; p.style.top = (r.bottom - pr.top + 6) + 'px'; p.classList.add('open');
+}
+$('sFilt').addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-f]'); if (!b) return; e.stopPropagation();
+  if (b.dataset.f === 'reset') { sf.ex = sf.qt = sf.net = 'all'; store.set('sfilt', sf); paintFilt(); dexQ = '\u0000'; renderRes(); return; }
+  if ($('sPop').classList.contains('open') && $('sPop').dataset.f === b.dataset.f) { $('sPop').classList.remove('open'); return; }
+  sfPop(b.dataset.f as 'ex', b);
+});
+$('sPop').addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (!b) return;
+  const f = $('sPop').dataset.f as 'ex' | 'qt' | 'net'; sf[f] = b.dataset.v!; store.set('sfilt', sf);
+  $('sPop').classList.remove('open'); paintFilt(); $('res').scrollTop = 0; dexQ = '\u0000'; renderRes();
+});
+$('srch').addEventListener('click', e => { if (!(e.target as HTMLElement).closest('#sPop, #sFilt')) $('sPop').classList.remove('open'); });
+$('qClr').addEventListener('click', () => { const q = $('q') as HTMLInputElement; q.value = ''; q.focus(); $('qClr').hidden = true; renderRes(); });
 const short = (a: string) => a.length > 12 ? a.slice(0, 6) + '…' + a.slice(-4) : a;
 const money = (v: number) => '$' + (v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'K' : v.toFixed(0));
 function dexRow(p: DexPool) {
   tickers[p.key] = dexTicker(p); pairOf[p.key] = { base: p.base, quote: 'USD' };
   const t = tickers[p.key], c = p.chg;
-  return `<button class="row dexrow" data-s="${esc(p.key)}"><span class="n">${logo(p.base, 'ic', p.img)}<span class="dn2"><span>${esc(p.base)}<span class="q">/USD</span></span><small><b class="ch">${esc(chainName(p.net))}</b>${esc(p.dex)} · ${esc(p.quote)} pool · Liq ${money(p.liq)} · ${esc(short(p.addr))}</small></span></span><span class="p">${p.price ? fmtW(t.c) : '—'}</span><span class="c ${c >= 0 ? 'up' : 'dn'}">${(c >= 0 ? '+' : '') + c.toFixed(2)}%</span></button>`;
+  return `<button class="row dexrow" data-s="${esc(p.key)}"><span class="n">${logo(p.base, 'ic', p.img)}<span class="dn2"><span>${esc(p.base)}<span class="q">/USD</span></span><small><b class="ch">${esc(chainName(p.net))}</b>${esc(p.dex)} · ${esc(p.quote)} pool · Liq ${money(p.liq)} · ${esc(short(p.addr))}</small></span></span><span class="p">${p.price ? fmtW(t.c) : '—'}</span><span class="c ${c >= 0 ? 'up' : 'dn'}">${(c >= 0 ? '+' : '') + c.toFixed(2)}%</span>${addBtn(p.key)}</button>`;
 }
 let dexQ = '', dexT = 0, dexReq = 0;
 function renderDex(force = false) {
@@ -368,10 +404,10 @@ function renderDex(force = false) {
   if (!force) $('res').innerHTML = `<div class="empty">${raw ? 'Searching pools…' : 'Loading trending pools…'}</div>`;
   dexT = window.setTimeout(async () => {
     try {
-      const list = raw ? await dexSearch(raw) : await dexTrending();
+      const list = (raw ? await dexSearch(raw) : await dexTrending()).filter(p => sf.net === 'all' || p.net === sf.net);
       if (my !== dexReq || mkt !== 'dex') return;
       const y = $('res').scrollTop;
-      $('res').innerHTML = list.length ? (raw ? '' : '<div class="sh">Trending pools</div>') + list.map(dexRow).join('') : '<div class="empty">No pools found</div>';
+      $('res').innerHTML = list.length ? (raw ? '' : `<div class="sh">Trending pools${sf.net !== 'all' ? ' · ' + esc(DISC_NETS.find(n => n[0] === sf.net)?.[1] ?? '') : ''}</div>`) + list.map(dexRow).join('') : `<div class="empty">No pools found${sf.net !== 'all' ? ' on this chain' : ''}</div>`;
       if (force) $('res').scrollTop = y;
     } catch { if (my === dexReq && !force) $('res').innerHTML = '<div class="empty">Could not reach the DEX data service — try again</div>'; }
   }, raw && !force ? 400 : 0);
@@ -381,6 +417,13 @@ function renderRes() {
   $('res').dataset.m = 'ex'; dexQ = '\u0000';
   const q = ($('q') as HTMLInputElement).value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   const head = (t: string) => `<div class="sh">${t}</div>`;
+  const okF = (s: string) => (sf.ex === 'all' || exOf(s).id === sf.ex) && (sf.qt === 'all' || quoteOf(s) === sf.qt);
+  if (!q && (sf.ex !== 'all' || sf.qt !== 'all')) {
+    const top = all.filter(s => okF(s) && !STABLE.has(nameOf(s))).slice(0, 80);
+    const ex = sf.ex !== 'all' ? SOURCES.find(s => s.id === sf.ex)?.name : '';
+    $('res').innerHTML = top.length ? head(`Most traded${ex ? ' on ' + ex : ''}${sf.qt !== 'all' ? ' · ' + sf.qt + ' pairs' : ''}`) + top.map(rowHtml).join('') : `<div class="empty">${all.length ? 'No markets for this filter' : 'Loading markets…'}</div>`;
+    return;
+  }
   if (!q) {
     // like TradingView: the best-known coins first, then the most traded USDT pairs
     const pop = POPULAR.map(b => b + 'USDT').filter(s => !all.length || all.includes(s));
@@ -396,11 +439,11 @@ function renderRes() {
     return sc;
   };
   const exRank = (k: string) => SOURCES.indexOf(exOf(k));
-  const list = all.filter(s => parseSym(s).sym.startsWith(q) || nameOf(s).startsWith(q))
+  const list = all.filter(s => okF(s) && (parseSym(s).sym.startsWith(q) || nameOf(s).startsWith(q)))
     .sort((a, b) => score(a) - score(b) || (nameOf(a) + quoteOf(a)).localeCompare(nameOf(b) + quoteOf(b)) || exRank(a) - exRank(b)).slice(0, 80);
   $('res').innerHTML = list.length ? list.map(rowHtml).join('') : `<div class="empty">${all.length ? 'No results' : 'Loading markets…'}</div>`;
 }
-function openSheet(id: string) { const adding = wlAdding; closeSheets(); wlAdding = adding && id === 'srch'; $('srchTitle').textContent = wlAdding ? 'Add to ' + wlCur().name : 'Symbol search'; $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; dexQ = '\u0000'; setMkt(mkt); liveList(true); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
+function openSheet(id: string) { const adding = wlAdding; closeSheets(); wlAdding = adding && id === 'srch'; $('srchTitle').textContent = wlAdding ? 'Tap a coin to add it to ' + wlCur().name : ''; $('srchTitle').hidden = !wlAdding; $('sPop').classList.remove('open'); $('qClr').hidden = true; $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; dexQ = '\u0000'; setMkt(mkt); liveList(true); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
 function closeSheets() {
   // the Watchlist / Discover / Menu tabs reuse their sheets as full pages: those stay open under a sheet opened on top
   const pg = (id: string) => $(id).classList.contains('pg');
@@ -446,9 +489,18 @@ function updateRows() {
 $('symBtn').addEventListener('click', () => openSheet('srch'));
 $('mkt').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-m]'); if (b) setMkt(b.dataset.m as 'ex' | 'dex'); });
 $('srchClose').addEventListener('click', () => closeSheets());
-$('q').addEventListener('input', renderRes);
+$('q').addEventListener('input', () => { $('qClr').hidden = !($('q') as HTMLInputElement).value; renderRes(); });
 $('q').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Enter') { const f = $('res').querySelector<HTMLElement>('[data-s]'); if (f) f.click(); } });
-$('res').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (!r) return; if (wlAdding) { wlAdd(r.dataset.s!); wlAdding = false; if (addFromHome) { addFromHome = false; closeSheets(); homeSet = ''; renderHome(); } else openWl(); return; } pick(r.dataset.s!); closeSheets(); });
+$('res').addEventListener('click', e => {
+  const pl = (e.target as HTMLElement).closest<HTMLElement>('[data-plus]');
+  if (pl) {
+    e.stopPropagation(); const k = pl.dataset.plus!;
+    if (wlCur().items.includes(k)) { wlRemove(k); toast(`Removed from ${wlCur().name}`); } else wlAdd(k);
+    pl.outerHTML = addBtn(k); homeSet = ''; if (homeOpen()) renderHome(); if ($('wlS').classList.contains('open')) renderWl(); return;
+  }
+  const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (!r) return;
+  if (!wlAdding && homeOpen() && !CELL) { closeSheets(); openSym(r.dataset.s!); return; }
+  if (wlAdding) { wlAdd(r.dataset.s!); wlAdding = false; if (addFromHome) { addFromHome = false; closeSheets(); homeSet = ''; renderHome(); } else openWl(); return; } pick(r.dataset.s!); closeSheets(); });
 $('veil').addEventListener('click', () => { if (document.querySelector('#dText.open,#dPick.open')) return; closeSheets(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); else if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); openSheet('srch'); } });
 function pick(s: string, remote = false) { hideHome(); if (split && !remote) split.openOnActive(s); if (s === state.symbol) return; if (CELL && !remote) parent.postMessage({ pv: 'sym', s }, '*'); saveTf(); setTimeout(wlStar, 0); setTimeout(eyePeers, 0); state.symbol = s; store.set('symbol', s); if (tfBy[s] && parseTf(tfBy[s])) { state.tf = tfBy[s]; store.set('tf', state.tf); } drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
