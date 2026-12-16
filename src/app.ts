@@ -342,8 +342,8 @@ function menuSub(s: '' | 'chart' | 'src' | 'about', focus = '') {
   $('menuSub').scrollTop = 0;
   $('menuSub').innerHTML = s === 'src'
     ? `<h4>Exchanges</h4><p>Prices, candles and volume come straight from each exchange's public market data: ${SOURCES.filter(x => x.id !== 'dex').map(x => x.name).join(', ')}.</p>`
-      + `<h4>On-chain</h4><p>DEX pools, prices and trades come from GeckoTerminal and DEX Screener.</p>`
-      + `<h4>Market cap and logos</h4><p>Rankings, market cap and dominance come from CoinGecko, with CoinLore and CoinPaprika as backups. Most coin logos are bundled with the app.</p>`
+      + `<h4>On-chain</h4><p>DEX pools, prices and trades are read from public on-chain market data across every supported chain.</p>`
+      + `<h4>Market cap</h4><p>Rankings, market cap and dominance are calculated from public market data of the largest coins.</p>`
       + `<p><small>Each exchange shows its own price, so the same coin can differ slightly from one exchange to another.</small></p>`
     : `<h4>Pivra</h4><p>Crypto charts with our own chart engine — every exchange and every chain in one place.</p>`
       + `<h4>Version</h4><p>${new Date(document.lastModified).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</p>`
