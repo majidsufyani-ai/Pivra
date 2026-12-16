@@ -601,12 +601,39 @@ function setTab(t: typeof tab) {
   paintBanner();
 }
 function paintBanner() { const on = tab === 'mk' && !store.get('wlban', false) && wl.lists.every(l => !l.items.length); $('wlBan').hidden = !on; $('dock').classList.toggle('ban', on); }
-function showHome() { if (CELL) return; document.body.classList.add('homeon'); $('home').classList.add('open'); liveList(true); setTab(tab); paintMini(); }
-function hideHome() {
-  document.body.classList.remove('homeon'); $('home').classList.remove('open');
-  closePages();
-  wlLive(false); clearInterval(discTimer); if (!$('srch').classList.contains('open')) liveList(false);
+// ---- the chart as a sheet: it rises from the mini player over the markets and folds back down into it ----
+const SHEET_EASE = 'cubic-bezier(.32,.72,0,1)';
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const chartLayer = () => (document.querySelector('.lgrid') ?? document.querySelector('.app')) as HTMLElement;
+let sheetBusy = false;
+function showHome(anim = true) {
+  if (CELL || sheetBusy) return;
+  const wasOpen = homeOpen();
+  document.body.classList.add('homeon'); $('home').classList.add('open'); liveList(true); setTab(tab); paintMini();
+  if (!anim || wasOpen || calm()) return;
+  // the chart is still on top: slide it down while the list behind brightens and the dock comes back
+  const el = chartLayer(); sheetBusy = true; el.classList.add('chup');
+  const run = el.animate([{ transform: 'translateY(0)', borderRadius: '0px' }, { transform: 'translateY(100%)', borderRadius: '28px' }], { duration: 360, easing: SHEET_EASE, fill: 'forwards' });
+  $('hDim').animate([{ opacity: .45 }, { opacity: 0 }], { duration: 360, easing: SHEET_EASE });
+  $('dock').animate([{ opacity: 0, transform: 'translate(-50%,24px)' }, { opacity: 1, transform: 'translate(-50%,0)' }], { duration: 300, delay: 120, easing: SHEET_EASE, fill: 'backwards' });
+  run.onfinish = () => { el.classList.remove('chup'); run.cancel(); sheetBusy = false; };
 }
+function hideHome(anim = true) {
+  const finish = () => {
+    document.body.classList.remove('homeon'); $('home').classList.remove('open');
+    closePages();
+    wlLive(false); clearInterval(discTimer); if (!$('srch').classList.contains('open')) liveList(false);
+  };
+  if (!anim || !homeOpen() || CELL || calm()) { finish(); return; }
+  if (sheetBusy) return;
+  // the chart rises over the list (which dims behind it), then the list is put away
+  const el = chartLayer(); sheetBusy = true; el.classList.add('chup');
+  const run = el.animate([{ transform: 'translateY(100%)', borderRadius: '28px' }, { transform: 'translateY(0)', borderRadius: '0px' }], { duration: 420, easing: SHEET_EASE });
+  $('hDim').animate([{ opacity: 0 }, { opacity: .45 }], { duration: 420, easing: SHEET_EASE });
+  const dk = $('dock').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, fill: 'forwards' });
+  run.onfinish = () => { el.classList.remove('chup'); sheetBusy = false; finish(); dk.cancel(); };
+}
+$('chDown').addEventListener('click', e => { e.stopPropagation(); showHome(); });
 $('homeBtn').addEventListener('click', e => { e.stopPropagation(); if (CELL) parent.postMessage({ pv: 'home' }, '*'); else showHome(); });
 $('homeSearch').addEventListener('click', e => { e.stopPropagation(); openSheet('srch'); });
 $('homeBody').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (r) pick(r.dataset.s!); });
@@ -637,7 +664,7 @@ if (isContainer()) split = mountGrid((m, _from) => {
   return false;
 });
 const goChart = sessionStorage.getItem('pv_chart') === '1'; sessionStorage.removeItem('pv_chart');
-setTimeout(() => CELL || goChart ? hideHome() : showHome(), 0);
+setTimeout(() => CELL || goChart ? hideHome(false) : showHome(false), 0);
 setInterval(() => { if (!homeOpen()) return; paintMini(); if (tab === 'mk') renderHome(); else paintBanner(); }, 1500);
 
 // ---------- market cap axis ----------
