@@ -36,14 +36,14 @@ export function activeLayout(): LayoutDef {
 }
 export const isContainer = () => CELL === 0 && window.top === window && activeLayout().n > 1;
 
-export function mountLayout() {
+/** Lays the chart frames out over the page (the markets home and its tabs stay on top of them).
+ *  onMsg gets the messages the frames send; it returns true when it handled one itself. */
+export function mountGrid(onMsg: (m: any, from: number) => boolean) {
   const L = activeLayout();
-  document.title = 'Pivra';
-  document.body.innerHTML = '';
-  document.body.className = 'grid';
+  document.body.classList.add('split');
   const st = document.createElement('style');
-  st.textContent = `html,body{margin:0;height:100%;background:#000;overflow:hidden}
-.lgrid{position:fixed;inset:env(safe-area-inset-top) 0 0 0;display:grid;gap:3px;padding:0;background:#000}
+  st.textContent = `body.split .app{display:none!important}
+.lgrid{position:fixed;inset:env(safe-area-inset-top) 0 0 0;z-index:5;display:grid;gap:3px;padding:0;background:#000}
 .lgrid iframe{width:100%;height:100%;border:0;display:block;border-radius:6px;background:#0f1218;outline:1px solid transparent;outline-offset:-1px;transition:outline-color .15s}
 .lgrid iframe.act{outline-color:#2962ff}`;
   document.head.appendChild(st);
@@ -63,11 +63,13 @@ export function mountLayout() {
   window.addEventListener('message', e => {
     const m = e.data; if (!m || typeof m !== 'object' || !m.pv) return;
     const from = frames.findIndex(f => f.contentWindow === e.source); if (from < 0) return;
-    const s = getLayout();
     if (m.pv === 'active' && from !== active) { frames[active].classList.remove('act'); active = from; frames[from].classList.add('act'); }
-    else if (m.pv === 'sym' && s.sym) frames.forEach((_, i) => { if (i !== from) send(i, { pv: 'setsym', s: m.s }); });
+    if (onMsg(m, from)) return;
+    const s = getLayout();
+    if (m.pv === 'sym' && s.sym) frames.forEach((_, i) => { if (i !== from) send(i, { pv: 'setsym', s: m.s }); });
     else if (m.pv === 'cross' && s.cross) frames.forEach((_, i) => { if (i !== from) send(i, { pv: 'setcross', t: m.t }); });
-    else if (m.pv === 'layout') location.reload();
     else if (m.pv === 'sync') frames.forEach((_, i) => { if (i !== from) send(i, { pv: 'sync' }); });
   });
+  /** open a coin on the chart the user last touched */
+  return { openOnActive: (s: string) => send(active, { pv: 'setsym', s }) };
 }

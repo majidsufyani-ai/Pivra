@@ -2,7 +2,7 @@ import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
 import { Indicators, DEFS, DEF, type Inst } from './indicators';
-import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone } from './layout';
+import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone, isContainer, mountGrid } from './layout';
 import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, dexDiscover, dexPrices, chainDexes, type DexPool, type DiscKind, type Win } from './sources';
 
 let lastErr = '';
@@ -441,7 +441,7 @@ $('q').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Ente
 $('res').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (!r) return; if (wlAdding) { wlAdd(r.dataset.s!); wlAdding = false; openWl(); return; } pick(r.dataset.s!); closeSheets(); });
 $('veil').addEventListener('click', () => { if (document.querySelector('#dText.open,#dPick.open')) return; closeSheets(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); else if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); openSheet('srch'); } });
-function pick(s: string, remote = false) { hideHome(); if (s === state.symbol) return; if (CELL && !remote) parent.postMessage({ pv: 'sym', s }, '*'); saveTf(); setTimeout(wlStar, 0); setTimeout(eyePeers, 0); state.symbol = s; store.set('symbol', s); if (tfBy[s] && parseTf(tfBy[s])) { state.tf = tfBy[s]; store.set('tf', state.tf); } drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
+function pick(s: string, remote = false) { hideHome(); if (split && !remote) split.openOnActive(s); if (s === state.symbol) return; if (CELL && !remote) parent.postMessage({ pv: 'sym', s }, '*'); saveTf(); setTimeout(wlStar, 0); setTimeout(eyePeers, 0); state.symbol = s; store.set('symbol', s); if (tfBy[s] && parseTf(tfBy[s])) { state.tf = tfBy[s]; store.set('tf', state.tf); } drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
 function subTicker() {
   if (stopTick) stopTick();
   const key = state.symbol, { src, sym } = cur();
@@ -545,7 +545,7 @@ function hideHome() {
   for (const id of PAGES) $(id).classList.remove('pg', 'open');
   wlLive(false); clearInterval(discTimer); if (!$('srch').classList.contains('open')) liveList(false);
 }
-$('homeBtn').addEventListener('click', e => { e.stopPropagation(); showHome(); });
+$('homeBtn').addEventListener('click', e => { e.stopPropagation(); if (CELL) parent.postMessage({ pv: 'home' }, '*'); else showHome(); });
 $('homeSearch').addEventListener('click', e => { e.stopPropagation(); openSheet('srch'); });
 $('homeBody').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (r) pick(r.dataset.s!); });
 $('tabs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-t]'); if (!b) return; if (b.dataset.t === tab && tab === 'mk') { $('homeBody').scrollTo({ top: 0, behavior: 'smooth' }); return; } setTab(b.dataset.t as typeof tab); });
@@ -554,7 +554,16 @@ $('wlBan').addEventListener('click', () => { setTab('wl'); wlAdding = true; open
 $('wlBanX').addEventListener('click', e => { e.stopPropagation(); store.set('wlban', true); paintBanner(); });
 new ResizeObserver(() => document.documentElement.style.setProperty('--dockh', $('dock').offsetHeight + 'px')).observe($('dock'));
 // the app opens on the home screen (after the rest of the app has set up); live prices tick in place
-setTimeout(() => CELL ? hideHome() : showHome(), 0);
+// several charts: their frames sit under the home screen; the home button in any of them comes back here
+var split: { openOnActive: (s: string) => void } | null = null;
+if (isContainer()) split = mountGrid((m, _from) => {
+  if (m.pv === 'home') { showHome(); return true; }
+  if (m.pv === 'layout') { sessionStorage.setItem('pv_chart', '1'); location.reload(); return true; }
+  if (m.pv === 'sym' && typeof m.s === 'string') pick(m.s, true); // keep the mini player on the coin being watched
+  return false;
+});
+const goChart = sessionStorage.getItem('pv_chart') === '1'; sessionStorage.removeItem('pv_chart');
+setTimeout(() => CELL || goChart ? hideHome() : showHome(), 0);
 setInterval(() => { if (!homeOpen()) return; paintMini(); if (tab === 'mk') renderHome(); else paintBanner(); }, 1500);
 
 // ---------- market cap axis ----------
@@ -1024,7 +1033,7 @@ function renderLayout() {
 $('layGrid').addEventListener('click', e => {
   const b = (e.target as HTMLElement).closest<HTMLElement>('[data-lay]'); if (!b || b.classList.contains('on')) return;
   setLayout({ ...getLayout(), id: b.dataset.lay! });
-  if (CELL) parent.postMessage({ pv: 'layout' }, '*'); else location.reload();
+  if (CELL) parent.postMessage({ pv: 'layout' }, '*'); else { sessionStorage.setItem('pv_chart', '1'); location.reload(); }
 });
 $('laySym').addEventListener('change', e => { setLayout({ ...getLayout(), sym: (e.target as HTMLInputElement).checked }); if (CELL) parent.postMessage({ pv: 'sync' }, '*'); });
 $('layCross').addEventListener('change', e => { setLayout({ ...getLayout(), cross: (e.target as HTMLInputElement).checked }); if (CELL) parent.postMessage({ pv: 'sync' }, '*'); });
