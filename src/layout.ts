@@ -44,7 +44,8 @@ export function mountGrid(onMsg: (m: any, from: number) => boolean) {
   const st = document.createElement('style');
   st.textContent = `body.split .app{display:none!important}
 .lgrid{position:fixed;inset:env(safe-area-inset-top) 0 0 0;z-index:5;display:grid;gap:3px;padding:0;background:#000}
-.lgrid iframe{width:100%;height:100%;border:0;display:block;border-radius:6px;background:#0f1218;outline:1px solid transparent;outline-offset:-1px;transition:outline-color .15s}
+.lgrid>div{position:relative;overflow:hidden;min-height:0;min-width:0;border-radius:6px}
+.lgrid iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;border-radius:6px;background:#0f1218;outline:1px solid transparent;outline-offset:-1px;transition:outline-color .15s}
 .lgrid iframe.act{outline-color:#2962ff}`;
   document.head.appendChild(st);
   const g = document.createElement('div'); g.className = 'lgrid';
@@ -53,9 +54,10 @@ export function mountGrid(onMsg: (m: any, from: number) => boolean) {
   const frames: HTMLIFrameElement[] = [];
   for (let k = 1; k <= L.n; k++) {
     const f = document.createElement('iframe');
-    f.src = `${location.pathname}?cell=${k}&b=${encodeURIComponent(document.lastModified)}`; // the page's own date: frames never run an older cached build f.title = `Chart ${k}`;
+    f.setAttribute('scrolling', 'no'); f.src = `${location.pathname}?cell=${k}&b=${encodeURIComponent(document.lastModified)}`; // the page's own date: frames never run an older cached build f.title = `Chart ${k}`;
     if (L.areas) f.style.gridArea = 'abcdef'[k - 1];
-    g.appendChild(f); frames.push(f);
+    const box = document.createElement('div'); if (L.areas) { box.style.gridArea = f.style.gridArea; f.style.gridArea = ''; }
+    box.appendChild(f); g.appendChild(box); frames.push(f);
   }
   document.body.appendChild(g);
   let active = 0; frames[0].classList.add('act');

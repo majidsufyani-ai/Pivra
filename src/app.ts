@@ -15,7 +15,7 @@ const store = {
   set(k: string, v: unknown) { try { localStorage.setItem(sk(k), JSON.stringify(v)); } catch { /* ignore */ } },
 };
 const plain = <T>(k: string, d: T): T => { try { const v = localStorage.getItem('pivra_' + k); return v ? JSON.parse(v) : d; } catch { return d; } };
-if (CELL) document.body.classList.add('cell');
+if (CELL) { document.body.classList.add('cell'); document.documentElement.classList.add('cellh'); }
 const logoColor = (s: string) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return `hsl(${h % 360} 55% 45%)`; };
 /** Official coin logos (the projects' own artwork, as listed on CoinGecko), cached; our bundled icons are the fallback */
 let logoMap: Record<string, string> = store.get('logos', {});
