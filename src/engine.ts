@@ -325,6 +325,11 @@ export class Chart {
     const tticks = this.timeTicks(from, to);
     for (const tk of tticks) { const x = Math.round(this.indexToX(tk.i)) + 0.5; ctx.moveTo(x, 0); ctx.lineTo(x, ph); }
     ctx.stroke();
+    // zero: a solid, brighter line when the price scale goes below 0
+    if (r.min < 0 && r.max > 0) {
+      const zy = this.priceToY(0, r);
+      if (isFinite(zy) && zy >= 0 && zy <= ph) { const y = Math.round(zy) + 0.5; ctx.save(); ctx.globalAlpha = 0.55; ctx.strokeStyle = th.text; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(pw, y); ctx.stroke(); ctx.restore(); }
+    }
 
     // clip plot
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, pw, ph); ctx.clip();
