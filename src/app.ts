@@ -448,7 +448,7 @@ $('mkt').addEventListener('click', e => { const b = (e.target as HTMLElement).cl
 $('srchClose').addEventListener('click', () => closeSheets());
 $('q').addEventListener('input', renderRes);
 $('q').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Enter') { const f = $('res').querySelector<HTMLElement>('[data-s]'); if (f) f.click(); } });
-$('res').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (!r) return; if (wlAdding) { wlAdd(r.dataset.s!); wlAdding = false; openWl(); return; } pick(r.dataset.s!); closeSheets(); });
+$('res').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (!r) return; if (wlAdding) { wlAdd(r.dataset.s!); wlAdding = false; if (addFromHome) { addFromHome = false; closeSheets(); homeSet = ''; renderHome(); } else openWl(); return; } pick(r.dataset.s!); closeSheets(); });
 $('veil').addEventListener('click', () => { if (document.querySelector('#dText.open,#dPick.open')) return; closeSheets(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); else if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); openSheet('srch'); } });
 function pick(s: string, remote = false) { hideHome(); if (split && !remote) split.openOnActive(s); if (s === state.symbol) return; if (CELL && !remote) parent.postMessage({ pv: 'sym', s }, '*'); saveTf(); setTimeout(wlStar, 0); setTimeout(eyePeers, 0); state.symbol = s; store.set('symbol', s); if (tfBy[s] && parseTf(tfBy[s])) { state.tf = tfBy[s]; store.set('tf', state.tf); } drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
@@ -501,8 +501,8 @@ function chgHtml(k: string, today = false) {
 }
 const upCls = (k: string) => { const t = tickers[k]; return t && t.c < t.o ? 'dn' : 'up'; };
 function mRow([k, name]: [string, string]) {
-  const t = tickers[k];
-  return `<button class="mrow" data-s="${esc(k)}">${logo(nameOf(k))}<span class="mn"><b>${esc(nameOf(k))}</b><small>${esc(name)}</small></span><span class="mp"><b>${t ? fmtW(t.c) : '—'}</b><small class="${upCls(k)}">${chgHtml(k)}</small></span></button>`;
+  const t = tickers[k], f = flags[k];
+  return `<button class="mrow" data-s="${esc(k)}">${f ? `<i class="flag" style="background:${FLAGS.find(x => x[0] === f)?.[2]}"></i>` : ''}${logo(nameOf(k), 'ic', imgOf(k))}<span class="mn"><b>${esc(nameOf(k))}</b><small>${esc(name)}</small></span><span class="mp"><b>${t ? fmtW(t.c) : '—'}</b><small class="${upCls(k)}">${chgHtml(k)}</small></span></button>`;
 }
 // ---- sorting the home list (three-dots menu) ----
 type HSortK = 'mcap' | 'sym' | 'price' | 'chg' | 'pct' | 'vol';
@@ -515,16 +515,60 @@ function sortRows(rows: [string, string][]) {
   return [...rows].sort((x, y) => k === 'sym' ? d * nameOf(x[0]).localeCompare(nameOf(y[0])) : d * (val(y[0]) - val(x[0])));
 }
 const hSortLabel = () => { const l = HSORT.find(s => s[0] === hSort.k)![1]; return hSort.k === 'mcap' && hSort.d === 1 ? 'by market cap' : `by ${l.toLowerCase()}${hSort.d === 1 ? '' : ' · reversed'}`; };
+// ---- the lists on the home screen: Top 100, the user's watchlists, and one list per flag colour ----
+const FLAGS: [string, string, string][] = [['red', 'Red', '#f23645'], ['orange', 'Orange', '#ff9800'], ['yellow', 'Yellow', '#fdd835'], ['green', 'Green', '#4caf50'], ['blue', 'Blue', '#2962ff'], ['purple', 'Purple', '#9c27b0'], ['pink', 'Pink', '#e91e63']];
+var flags: Record<string, string> = store.get('flags', {});
+var hList: string = store.get('hlist', 'top');
+/** the second line of a row: the coin's name, or the DEX and chain of a pool */
+function rowSub(k: string) {
+  if (isDex(k)) { const p = DEX_POOLS[k]; return p ? `${p.dex} · ${chainName(parseSym(k).sym.split(':')[0])}` : 'DEX'; }
+  return topList.find(c => c.s === nameOf(k))?.n ?? exOf(k).name;
+}
+function hListKind() {
+  if (hList.startsWith('f:') && FLAGS.some(f => 'f:' + f[0] === hList) && Object.values(flags).includes(hList.slice(2))) return 'flag';
+  if (hList !== 'top' && wl.lists.some(l => l.id === hList)) return 'wl';
+  return 'top';
+}
+function hListName() { const k = hListKind(); return k === 'flag' ? FLAGS.find(f => 'f:' + f[0] === hList)![1] + ' list' : k === 'wl' ? wl.lists.find(l => l.id === hList)!.name : 'Top 100'; }
+function hRows(): [string, string][] {
+  const k = hListKind();
+  if (k === 'wl') return wl.lists.find(l => l.id === hList)!.items.map(s => [s, rowSub(s)]);
+  if (k === 'flag') return Object.keys(flags).filter(s => flags[s] === hList.slice(2)).map(s => [s, rowSub(s)]);
+  return top100();
+}
+let chipSig = '';
+function renderChips() {
+  const kind = hListKind(), cur = kind === 'top' ? 'top' : hList;
+  const used = FLAGS.filter(f => Object.values(flags).includes(f[0]));
+  const html = `<button class="hchip${cur === 'top' ? ' on' : ''}" data-hl="top">Top 100</button>`
+    + wl.lists.map(l => `<button class="hchip${cur === l.id ? ' on' : ''}" data-hl="${l.id}">${esc(l.name)}${l.items.length ? ` <em>${l.items.length}</em>` : ''}</button>`).join('')
+    + used.map(f => `<button class="hchip${cur === 'f:' + f[0] ? ' on' : ''}" data-hl="f:${f[0]}"><i style="background:${f[2]}"></i>${f[1]}</button>`).join('')
+    + `<button class="hchip add" data-hl="new" aria-label="Create new list">${IC.plus}</button>`;
+  if (html !== chipSig) { chipSig = html; $('hChips').innerHTML = html; $('hChips').querySelector('.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }
+}
+function setHList(id: string) {
+  hList = id; store.set('hlist', id);
+  if (hListKind() === 'wl') { wl.cur = id; wlSave(); wlStar(); wlLive(true); } else wlLive(false);
+  $('homeBody').scrollTop = 0; homeSet = ''; renderHome();
+}
 let homeSig = '', homeSet = '';
 function renderHome() {
   if (!homeOpen()) return;
-  $('hSortLbl').textContent = hSortLabel();
-  const box = $('homeList'), rows = sortRows(top100());
-  if (!rows.length) { box.innerHTML = '<div class="empty">Loading markets…</div>'; homeSig = homeSet = ''; return; }
-  const keys = rows.map(r => r[0]), sig = keys.join(), set = [...keys].sort().join();
-  if (set !== homeSet) { homeSet = set; homeSig = sig; box.innerHTML = rows.map(mRow).join(''); return; }
+  renderChips(); paintBanner();
+  const kind = hListKind(), name = hListName();
+  $('hTitle').textContent = name; document.querySelector('.hsmall')!.textContent = name;
+  $('hSortLbl').textContent = kind === 'top' ? hSortLabel() : hSort.k === 'mcap' && hSort.d === 1 ? '' : hSortLabel().replace('by market cap', 'your order');
+  const box = $('homeList'), rows = sortRows(hRows());
+  const addRow = kind === 'wl' ? `<button class="maddrow" data-add="1"><span>${IC.plus}</span><span>Add symbol</span></button>` : '';
+  if (!rows.length) {
+    homeSig = homeSet = '';
+    box.innerHTML = kind === 'top' ? '<div class="empty">Loading markets…</div>' : `<div class="mempty">This list is empty.<br>Add coins with the button below, or hold a coin in any list to flag it.</div>${addRow}`;
+    return;
+  }
+  const keys = rows.map(r => r[0]), sig = keys.join(), set = kind + hList + ':' + [...keys].sort().join() + ':' + keys.map(s => flags[s] ?? '').join();
+  if (set !== homeSet) { homeSet = set; homeSig = sig; box.innerHTML = rows.map(mRow).join('') + addRow; return; }
   // same coins in a new order: move the rows (logos stay loaded, no flicker)
-  if (sig !== homeSig) { homeSig = sig; const els = new Map([...box.querySelectorAll<HTMLElement>('.mrow')].map(e => [e.dataset.s!, e])); for (const k of keys) { const e = els.get(k); if (e) box.appendChild(e); } }
+  if (sig !== homeSig) { homeSig = sig; const els = new Map([...box.querySelectorAll<HTMLElement>('.mrow')].map(e => [e.dataset.s!, e])); for (const k of keys) { const e = els.get(k); if (e) box.appendChild(e); } const ad = box.querySelector('.maddrow'); if (ad) box.appendChild(ad); }
   // update prices in place
   for (const el of box.querySelectorAll<HTMLElement>('.mrow')) {
     const k = el.dataset.s!, t = tickers[k]; if (!t) continue;
@@ -544,11 +588,11 @@ const IC = {
 function homeMenu(view: 'main' | 'sort') {
   const m = $('hMenu'), cur = HSORT.find(s => s[0] === hSort.k)![1];
   m.innerHTML = view === 'main'
-    ? `<div class="hmh">Top 100</div><button class="hmi" data-hm="sort">${IC.sort}<span class="grow">Sort by<br><small>${cur}${hSort.d === 1 ? '' : ' · reversed'}</small></span>${IC.right}</button>`
+    ? `<div class="hmh">${esc(hListName())}</div><button class="hmi" data-hm="sort">${IC.sort}<span class="grow">Sort by<br><small>${cur}${hSort.d === 1 ? '' : ' · reversed'}</small></span>${IC.right}</button>`
       + `<div class="hmsep"></div><div class="hmh">Watchlists</div><button class="hmi" data-hm="all">${IC.list}<span class="grow">All watchlists</span></button><button class="hmi" data-hm="new">${IC.plus}<span class="grow">Create new list</span></button>`
     : `<button class="hmi head" data-hm="back">${IC.sort}<span class="grow">Sort by</span>${IC.down}</button><div class="hmsep"></div>`
       + HSORT.map(([k, l]) => `<button class="hmi${k === hSort.k ? ' on' : ''}" data-hs="${k}">${IC.dir(k === hSort.k && hSort.d === -1)}<span class="grow">${l}</span>${IC.check}</button>`).join('');
-  m.classList.add('open'); $('hMveil').classList.add('open');
+  m.style.top = ''; m.style.transformOrigin = ''; m.classList.add('open'); $('hMveil').classList.add('open');
 }
 const closeHomeMenu = () => { $('hMenu').classList.remove('open'); $('hMveil').classList.remove('open'); };
 $('homeMore').addEventListener('click', e => { e.stopPropagation(); if ($('hMenu').classList.contains('open')) closeHomeMenu(); else homeMenu('main'); });
@@ -559,6 +603,13 @@ $('hMenu').addEventListener('click', e => {
   else if (hm === 'back') homeMenu('main');
   else if (hm === 'all') { closeHomeMenu(); setTab('wl'); $('wlMenu').classList.add('show'); }
   else if (hm === 'new') { closeHomeMenu(); setTab('wl'); wlForm('new'); }
+  else if (hm === 'unflag' || hm?.startsWith('fl:')) {
+    if (hm === 'unflag') delete flags[flagKey]; else flags[flagKey] = hm.slice(3);
+    store.set('flags', flags); closeHomeMenu(); homeSet = ''; renderHome();
+    if (hm !== 'unflag') toast(`Flagged ${nameOf(flagKey)} ${FLAGS.find(f => f[0] === hm.slice(3))![1].toLowerCase()}`);
+  }
+  else if (hm === 'wladd') { closeHomeMenu(); wlAdd(flagKey); homeSet = ''; renderHome(); }
+  else if (hm === 'wlrm') { closeHomeMenu(); wlRemove(flagKey); toast(`Removed from ${wlCur().name}`); homeSet = ''; renderHome(); }
   else if (hs) {
     // the same option again flips the order
     if (hs === hSort.k) hSort.d = hSort.d === 1 ? -1 : 1; else { hSort.k = hs; hSort.d = 1; }
@@ -597,7 +648,7 @@ function setTab(t: typeof tab) {
   if (t === 'wl') { wlEdit = false; $('wlMenu').classList.remove('show'); $('wlForm').classList.remove('show'); $('wlS').classList.add('pg', 'open'); renderWl(); wlLive(true); }
   else if (t === 'disc') { $('discS').classList.add('pg', 'open'); renderDexChips(); renderDisc(); discTimer = window.setInterval(() => renderDisc(true), 120000); }
   else if (t === 'menu') { paintThemes(); renderLayout(); $('setS').classList.add('pg', 'open'); }
-  else renderHome();
+  else { renderHome(); if (hListKind() === 'wl') wlLive(true); }
   paintBanner();
 }
 function paintBanner() { const on = tab === 'mk' && !store.get('wlban', false) && wl.lists.every(l => !l.items.length); $('wlBan').hidden = !on; $('dock').classList.toggle('ban', on); }
@@ -636,10 +687,42 @@ function hideHome(anim = true) {
 $('chDown').addEventListener('click', e => { e.stopPropagation(); showHome(); });
 $('homeBtn').addEventListener('click', e => { e.stopPropagation(); if (CELL) parent.postMessage({ pv: 'home' }, '*'); else showHome(); });
 $('homeSearch').addEventListener('click', e => { e.stopPropagation(); openSheet('srch'); });
-$('homeBody').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (r) goSym(r.dataset.s!); });
+let flagKey = '', pressAt = 0;
+/** hold a coin: flag it with a colour, or add it to / remove it from the current watchlist */
+function flagMenu(k: string, row: HTMLElement) {
+  flagKey = k; const m = $('hMenu'), cur = flags[k], inWl = wlCur().items.includes(k);
+  m.innerHTML = `<div class="hmh">${esc(nameOf(k))} · Flag</div>`
+    + FLAGS.map(([id, n, c]) => `<button class="hmi${cur === id ? ' on' : ''}" data-hm="fl:${id}"><span class="fsw" style="background:${c}"></span><span class="grow">${n}</span>${IC.check}</button>`).join('')
+    + (cur ? `<button class="hmi" data-hm="unflag">${svgX}<span class="grow">Remove flag</span></button>` : '')
+    + `<div class="hmsep"></div>` + (inWl ? `<button class="hmi dn" data-hm="wlrm">${svgX}<span class="grow">Remove from ${esc(wlCur().name)}</span></button>` : `<button class="hmi" data-hm="wladd">${IC.plus}<span class="grow">Add to ${esc(wlCur().name)}</span></button>`);
+  m.classList.add('open'); $('hMveil').classList.add('open'); navigator.vibrate?.(10);
+  // under the coin if it fits above the dock, otherwise over it
+  const r = row.getBoundingClientRect(), h = m.offsetHeight, floor = innerHeight - $('dock').offsetHeight - 16, below = r.bottom + 4 + h < floor;
+  m.style.top = (below ? r.bottom + 4 : Math.max(12, Math.min(r.top - 4, floor) - h)) + 'px'; m.style.transformOrigin = below ? 'top left' : 'bottom left';
+}
+{
+  let t = 0, sx = 0, sy = 0;
+  const box = $('homeList');
+  box.addEventListener('pointerdown', e => {
+    const r = (e.target as HTMLElement).closest<HTMLElement>('.mrow'); if (!r) return;
+    sx = e.clientX; sy = e.clientY; clearTimeout(t);
+    t = window.setTimeout(() => { pressAt = Date.now(); flagMenu(r.dataset.s!, r); }, 480);
+  });
+  box.addEventListener('pointermove', e => { if (Math.abs(e.clientX - sx) > 8 || Math.abs(e.clientY - sy) > 8) clearTimeout(t); });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) box.addEventListener(ev, () => clearTimeout(t));
+  box.addEventListener('contextmenu', e => e.preventDefault());
+}
+$('homeBody').addEventListener('click', e => {
+  const el = e.target as HTMLElement;
+  if (Date.now() - pressAt < 600) return;
+  const c = el.closest<HTMLElement>('[data-hl]');
+  if (c) { if (c.dataset.hl === 'new') { setTab('wl'); wlForm('new'); } else setHList(c.dataset.hl!); return; }
+  if (el.closest('[data-add]')) { wlAdding = true; addFromHome = true; openSheet('srch'); return; }
+  const r = el.closest<HTMLElement>('[data-s]'); if (r) goSym(r.dataset.s!);
+});
 $('tabs').addEventListener('click', e => { if ($('dock').classList.contains('cl')) { $('dock').classList.remove('cl'); return; } const b = (e.target as HTMLElement).closest<HTMLElement>('[data-t]'); if (!b) return; if (b.dataset.t === tab && tab === 'mk') { $('homeBody').scrollTo({ top: 0, behavior: 'smooth' }); return; } setTab(b.dataset.t as typeof tab); });
 $('mini').addEventListener('click', () => { closeSheets(); hideHome(); });
-$('wlBan').addEventListener('click', () => { setTab('wl'); wlAdding = true; openSheet('srch'); });
+$('wlBan').addEventListener('click', () => { setHList(wl.lists[0].id); wlAdding = true; addFromHome = true; openSheet('srch'); });
 $('wlBanX').addEventListener('click', e => { e.stopPropagation(); store.set('wlban', true); paintBanner(); });
 new ResizeObserver(() => document.documentElement.style.setProperty('--dockh', $('dock').offsetHeight + 'px')).observe($('dock'));
 // TradingView-style scrolling: going down folds the tab bar into one round button and puts the list's name in the header; going up opens it again
@@ -780,7 +863,7 @@ if (!wl.lists.length) wl.lists.push({ id: 'w1', name: 'Watchlist', items: [] });
 // DEX pools in watchlists are kept so their names and logos show before any network call
 const dexSaved = store.get<Record<string, DexPool>>('dexsaved', {});
 for (const [k, p] of Object.entries(dexSaved)) if (!DEX_POOLS[k]) { DEX_POOLS[k] = p; pairOf[k] = { base: p.base, quote: 'USD' }; }
-let wlAdding = false, wlEdit = false;
+let wlAdding = false, wlEdit = false, addFromHome = false;
 const wlCur = () => wl.lists.find(l => l.id === wl.cur) ?? wl.lists[0];
 const wlSave = () => {
   store.set('wl', wl);
@@ -838,7 +921,7 @@ function wlForm(mode: 'new' | 'ren') {
 }
 function wlFormOk() {
   const name = ($('wlInput') as HTMLInputElement).value.trim().slice(0, 40); if (!name) return;
-  if (wlFormMode === 'new') { const id = 'w' + Date.now().toString(36); wl.lists.push({ id, name, items: [] }); wl.cur = id; } else wlCur().name = name;
+  if (wlFormMode === 'new') { const id = 'w' + Date.now().toString(36); wl.lists.push({ id, name, items: [] }); wl.cur = id; hList = id; store.set('hlist', id); } else wlCur().name = name;
   wlSave(); $('wlForm').classList.remove('show'); renderWl(); wlStar();
 }
 $('wlBtn').addEventListener('click', openWl);
