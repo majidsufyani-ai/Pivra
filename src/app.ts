@@ -573,10 +573,14 @@ function paintMini() {
 // ---- bottom tabs: Markets · Watchlist · Discover · Menu (the last three reuse their sheets as full pages) ----
 let tab: 'mk' | 'wl' | 'disc' | 'menu' = 'mk';
 const PAGES = ['wlS', 'discS', 'setS'];
+/** tab pages switch instantly: no sheet slide-down when a page is left */
+function closePages() {
+  for (const id of PAGES) { const el = $(id); if (!el.classList.contains('pg')) continue; el.style.transition = 'none'; el.classList.remove('pg', 'open'); void el.offsetHeight; setTimeout(() => { el.style.transition = ''; }, 60); }
+}
 function setTab(t: typeof tab) {
   tab = t; closeHomeMenu();
   for (const b of document.querySelectorAll<HTMLElement>('#tabs [data-t]')) b.classList.toggle('on', b.dataset.t === t);
-  for (const id of PAGES) $(id).classList.remove('pg', 'open');
+  closePages();
   for (const id of ['srch', 'tfS', 'eyeS', 'indS', 'indE', 'veil']) $(id).classList.remove('open');
   wlLive(false); clearInterval(discTimer);
   if (t === 'wl') { wlEdit = false; $('wlMenu').classList.remove('show'); $('wlForm').classList.remove('show'); $('wlS').classList.add('pg', 'open'); renderWl(); wlLive(true); }
@@ -589,7 +593,7 @@ function paintBanner() { $('wlBan').hidden = !(tab === 'mk' && !store.get('wlban
 function showHome() { if (CELL) return; document.body.classList.add('homeon'); $('home').classList.add('open'); liveList(true); setTab(tab); paintMini(); }
 function hideHome() {
   document.body.classList.remove('homeon'); $('home').classList.remove('open');
-  for (const id of PAGES) $(id).classList.remove('pg', 'open');
+  closePages();
   wlLive(false); clearInterval(discTimer); if (!$('srch').classList.contains('open')) liveList(false);
 }
 $('homeBtn').addEventListener('click', e => { e.stopPropagation(); if (CELL) parent.postMessage({ pv: 'home' }, '*'); else showHome(); });
