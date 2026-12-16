@@ -588,6 +588,7 @@ function closePages() {
 function setTab(t: typeof tab) {
   tab = t; closeHomeMenu(); $('dock').classList.remove('cl');
   for (const b of document.querySelectorAll<HTMLElement>('#tabs [data-t]')) b.classList.toggle('on', b.dataset.t === t);
+  $('tabCur').innerHTML = document.querySelector(`#tabs [data-t="${t}"] svg`)?.outerHTML ?? '';
   closePages();
   for (const id of ['srch', 'tfS', 'eyeS', 'indS', 'indE', 'veil']) $(id).classList.remove('open');
   wlLive(false); clearInterval(discTimer);
@@ -597,7 +598,7 @@ function setTab(t: typeof tab) {
   else renderHome();
   paintBanner();
 }
-function paintBanner() { $('wlBan').hidden = !(tab === 'mk' && !store.get('wlban', false) && wl.lists.every(l => !l.items.length)); }
+function paintBanner() { const on = tab === 'mk' && !store.get('wlban', false) && wl.lists.every(l => !l.items.length); $('wlBan').hidden = !on; $('dock').classList.toggle('ban', on); }
 function showHome() { if (CELL) return; document.body.classList.add('homeon'); $('home').classList.add('open'); liveList(true); setTab(tab); paintMini(); }
 function hideHome() {
   document.body.classList.remove('homeon'); $('home').classList.remove('open');
@@ -607,7 +608,7 @@ function hideHome() {
 $('homeBtn').addEventListener('click', e => { e.stopPropagation(); if (CELL) parent.postMessage({ pv: 'home' }, '*'); else showHome(); });
 $('homeSearch').addEventListener('click', e => { e.stopPropagation(); openSheet('srch'); });
 $('homeBody').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (r) pick(r.dataset.s!); });
-$('tabs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-t]'); if (!b) return; if ($('dock').classList.contains('cl')) { $('dock').classList.remove('cl'); return; } if (b.dataset.t === tab && tab === 'mk') { $('homeBody').scrollTo({ top: 0, behavior: 'smooth' }); return; } setTab(b.dataset.t as typeof tab); });
+$('tabs').addEventListener('click', e => { if ($('dock').classList.contains('cl')) { $('dock').classList.remove('cl'); return; } const b = (e.target as HTMLElement).closest<HTMLElement>('[data-t]'); if (!b) return; if (b.dataset.t === tab && tab === 'mk') { $('homeBody').scrollTo({ top: 0, behavior: 'smooth' }); return; } setTab(b.dataset.t as typeof tab); });
 $('mini').addEventListener('click', () => { closeSheets(); hideHome(); });
 $('wlBan').addEventListener('click', () => { setTab('wl'); wlAdding = true; openSheet('srch'); });
 $('wlBanX').addEventListener('click', e => { e.stopPropagation(); store.set('wlban', true); paintBanner(); });

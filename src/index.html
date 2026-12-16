@@ -311,8 +311,8 @@ body.cell .main{border-radius:0}
 .mrow small{font-size:13px;color:var(--t-5);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mrow .mp{display:flex;flex-direction:column;align-items:flex-end;gap:3px;flex-shrink:0}.mrow .mp b{font-size:16px;font-weight:650;color:var(--t-hi)}.mrow .mp small{font-weight:600}
 .mrow small.up,.mini small.up{color:#26a69a}.mrow small.dn,.mini small.dn{color:#ef5350}
-.hdock{position:fixed;z-index:14;left:50%;transform:translateX(-50%);bottom:0;width:min(620px,100%);display:none;flex-direction:column;gap:8px;padding:0 12px calc(8px + env(safe-area-inset-bottom));pointer-events:none}
-body.homeon .hdock{display:flex}body.cell .hdock{display:none!important}.hdock>*{pointer-events:auto}
+.hdock{position:fixed;z-index:14;left:50%;transform:translateX(-50%);bottom:0;width:min(620px,100%);display:none;height:calc(138px + env(safe-area-inset-bottom));pointer-events:none}.hdock.ban{height:calc(208px + env(safe-area-inset-bottom))}
+body.homeon .hdock{display:block}body.cell .hdock{display:none!important}.hdock>*{pointer-events:auto}
 .glass{background:linear-gradient(180deg,rgba(80,84,96,.16),rgba(40,43,52,.18));border:1px solid rgba(255,255,255,.14);-webkit-backdrop-filter:blur(7px) saturate(160%);backdrop-filter:blur(7px) saturate(160%);box-shadow:0 8px 24px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.14),inset 0 -1px 0 rgba(255,255,255,.04)}
 .wlban{display:flex;align-items:center;gap:12px;padding:11px 10px 11px 12px;border-radius:20px;cursor:pointer;color:var(--t-hi)}.wlban[hidden]{display:none}
 .wbi{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#4f8cff,#7c5cff);color:#fff;flex-shrink:0}.wbi svg{width:20px;height:20px}
@@ -339,14 +339,20 @@ background:linear-gradient(180deg,rgba(44,47,56,.62),rgba(24,26,32,.7));border:1
 .hhead{position:relative}.hhead .hlogo,.hsmall{transition:opacity .18s}
 .hsmall{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:17px;font-weight:700;color:var(--t-hi);opacity:0;pointer-events:none;white-space:nowrap}
 .home.hsc .hsmall{opacity:1}.home.hsc .hlogo{opacity:0}
-.hdock .tabs,.hdock .mini{transition:width .22s ease,flex-basis .22s ease}
-.hdock.cl{flex-direction:row;align-items:center;gap:10px}
-.hdock.cl .wlban{display:none}
-.hdock.cl .tabs{order:-1;flex:none;width:60px;height:60px;padding:0;grid-template-columns:1fr;border-radius:50%}
-.hdock.cl .tabs button:not(.on){display:none}
-.hdock.cl .tabs button.on{background:none;box-shadow:none;font-size:0;gap:0;padding:0;justify-content:center;height:100%;border-radius:50%}
-.hdock.cl .tabs button.on svg{width:27px;height:27px}
-.hdock.cl .mini{flex:1;min-width:0}.hdock.cl .mini .mt{max-width:none;flex:1;flex-shrink:1}.hdock.cl .msp{flex:0 0 64px}
+/* the dock morphs smoothly (TradingView-style): every piece is placed absolutely and glides between the open and folded layouts */
+.hdock{--ease:cubic-bezier(.22,.9,.24,1)}
+.hdock>.tabs,.hdock>.mini,.hdock>.wlban{position:absolute;left:12px;right:12px;transition:left .42s var(--ease),right .42s var(--ease),bottom .42s var(--ease),height .42s var(--ease),border-radius .42s var(--ease),opacity .25s ease,transform .42s var(--ease)}
+.hdock>.tabs{bottom:calc(8px + env(safe-area-inset-bottom));height:62px}
+.hdock>.mini{bottom:calc(78px + env(safe-area-inset-bottom));height:54px}
+.hdock>.wlban{bottom:calc(140px + env(safe-area-inset-bottom));height:60px}
+.hdock .tabs button{transition:opacity .16s ease}
+.tcur{position:absolute;inset:0;display:grid;place-items:center;opacity:0;pointer-events:none;color:var(--t-hi);transition:opacity .2s ease}.tcur svg{width:27px;height:27px}
+.hdock.cl>.tabs{right:calc(100% - 74px);height:62px;border-radius:31px}
+.hdock.cl .tabs button{opacity:0;pointer-events:none}
+.hdock.cl .tcur{opacity:1;transition-delay:.12s}
+.hdock.cl>.mini{left:84px;bottom:calc(8px + env(safe-area-inset-bottom));height:62px}
+.hdock.cl>.wlban{opacity:0;transform:translateY(24px);pointer-events:none}
+.mini .mt{flex-shrink:1;max-width:none}.mini .msp{flex:1 1 40px}
 </style>
 </head>
 <body class="homeon">
@@ -388,7 +394,7 @@ background:linear-gradient(180deg,rgba(44,47,56,.62),rgba(24,26,32,.7));border:1
 <div class="hdock" id="dock">
   <div class="wlban glass" id="wlBan" role="button" tabindex="0" hidden><span class="wbi"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="m14 4 3 6.3 6.8.8-5 4.7 1.3 6.8L14 19.3 7.9 22.6l1.3-6.8-5-4.7 6.8-.8z"/></svg></span><span class="wbt"><b>Create your own watchlist</b><small>Keep the coins you follow in one place</small></span><button class="wbx" id="wlBanX" aria-label="Dismiss"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 9l10 10M19 9 9 19"/></svg></button></div>
   <button class="mini glass" id="mini" aria-label="Open chart"><span id="miniLogo"></span><span class="mt"><b id="miniSym"></b><small id="miniChg"></small></span><svg class="msp" id="miniSp" viewBox="0 0 120 36" preserveAspectRatio="none"></svg><svg class="mup" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 15 6-6 6 6"/></svg></button>
-  <nav class="tabs glass" id="tabs">
+  <nav class="tabs glass" id="tabs"><span class="tcur" id="tabCur"></span>
     <button data-t="mk"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21l6-7 4 4 9-10"/><path d="M17 8h6v6"/></svg>Markets</button>
     <button data-t="wl"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4.5" width="16" height="19" rx="2.5"/><path d="M10 10h8M10 14h8M10 18h5"/></svg>Watchlist</button>
     <button data-t="disc"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="14" cy="14" r="9.5"/><path d="m17.8 10.2-2.3 5.3-5.3 2.3 2.3-5.3z"/></svg>Discover</button>
