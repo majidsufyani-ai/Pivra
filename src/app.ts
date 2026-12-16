@@ -332,7 +332,7 @@ async function loadAll() {
     return Object.keys(list).map(sym => keyOf(src, sym));
   }));
   const keys = res.flatMap(r => r.status === 'fulfilled' ? r.value : []);
-  if (keys.length && homeOpen() && !$('homeBody').querySelector('.mrow')) setTimeout(renderHome, 0);
+  if (keys.length && homeOpen() && !$('homeList').querySelector('.mrow')) setTimeout(renderHome, 0);
   if (keys.length) { const first = !all.length; all = keys.sort((a, b) => vol(b) - vol(a)); if (first) setTimeout(eyePeers, 0); paintPrice(); if ($('srch').classList.contains('open')) { if ($('res').querySelector('[data-s]')) queueRows(); else renderRes(); } }
 }
 const POPULAR = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'TRX', 'AVAX', 'LINK', 'TON', 'SUI', 'DOT', 'LTC', 'SHIB', 'PEPE', 'NEAR', 'APT', 'ARB', 'OP'];
@@ -517,7 +517,7 @@ let homeSig = '', homeSet = '';
 function renderHome() {
   if (!homeOpen()) return;
   $('hSortLbl').textContent = hSortLabel();
-  const box = $('homeBody'), rows = sortRows(top100());
+  const box = $('homeList'), rows = sortRows(top100());
   if (!rows.length) { box.innerHTML = '<div class="empty">Loading markets…</div>'; homeSig = homeSet = ''; return; }
   const keys = rows.map(r => r[0]), sig = keys.join(), set = [...keys].sort().join();
   if (set !== homeSet) { homeSet = set; homeSig = sig; box.innerHTML = rows.map(mRow).join(''); return; }
@@ -586,7 +586,7 @@ function closePages() {
   for (const id of PAGES) { const el = $(id); if (!el.classList.contains('pg')) continue; el.style.transition = 'none'; el.classList.remove('pg', 'open'); void el.offsetHeight; setTimeout(() => { el.style.transition = ''; }, 60); }
 }
 function setTab(t: typeof tab) {
-  tab = t; closeHomeMenu();
+  tab = t; closeHomeMenu(); $('dock').classList.remove('cl');
   for (const b of document.querySelectorAll<HTMLElement>('#tabs [data-t]')) b.classList.toggle('on', b.dataset.t === t);
   closePages();
   for (const id of ['srch', 'tfS', 'eyeS', 'indS', 'indE', 'veil']) $(id).classList.remove('open');
@@ -607,11 +607,23 @@ function hideHome() {
 $('homeBtn').addEventListener('click', e => { e.stopPropagation(); if (CELL) parent.postMessage({ pv: 'home' }, '*'); else showHome(); });
 $('homeSearch').addEventListener('click', e => { e.stopPropagation(); openSheet('srch'); });
 $('homeBody').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (r) pick(r.dataset.s!); });
-$('tabs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-t]'); if (!b) return; if (b.dataset.t === tab && tab === 'mk') { $('homeBody').scrollTo({ top: 0, behavior: 'smooth' }); return; } setTab(b.dataset.t as typeof tab); });
+$('tabs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-t]'); if (!b) return; if ($('dock').classList.contains('cl')) { $('dock').classList.remove('cl'); return; } if (b.dataset.t === tab && tab === 'mk') { $('homeBody').scrollTo({ top: 0, behavior: 'smooth' }); return; } setTab(b.dataset.t as typeof tab); });
 $('mini').addEventListener('click', () => { closeSheets(); hideHome(); });
 $('wlBan').addEventListener('click', () => { setTab('wl'); wlAdding = true; openSheet('srch'); });
 $('wlBanX').addEventListener('click', e => { e.stopPropagation(); store.set('wlban', true); paintBanner(); });
 new ResizeObserver(() => document.documentElement.style.setProperty('--dockh', $('dock').offsetHeight + 'px')).observe($('dock'));
+// TradingView-style scrolling: going down folds the tab bar into one round button and puts the list's name in the header; going up opens it again
+function onListScroll(el: HTMLElement) {
+  let last = 0;
+  el.addEventListener('scroll', () => {
+    const y = el.scrollTop, dock = $('dock');
+    if (el.id === 'homeBody') $('home').classList.toggle('hsc', y > 44);
+    if (y > 60 && y > last + 4) dock.classList.add('cl');
+    else if (y < last - 6 || y < 20) dock.classList.remove('cl');
+    last = y;
+  }, { passive: true });
+}
+for (const id of ['homeBody', 'wlRes', 'discRes']) onListScroll($(id));
 // the app opens on the home screen (after the rest of the app has set up); live prices tick in place
 // several charts: their frames sit under the home screen; the home button in any of them comes back here
 var split: { openOnActive: (s: string) => void } | null = null;
