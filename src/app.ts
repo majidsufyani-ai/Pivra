@@ -324,7 +324,7 @@ async function loadAll() {
     return Object.keys(list).map(sym => keyOf(src, sym));
   }));
   const keys = res.flatMap(r => r.status === 'fulfilled' ? r.value : []);
-  if (keys.length && homeOpen() && !$('homeBody').querySelector('.row')) setTimeout(renderHome, 0);
+  if (keys.length && homeOpen() && !$('homeBody').querySelector('.mrow')) setTimeout(renderHome, 0);
   if (keys.length) { const first = !all.length; all = keys.sort((a, b) => vol(b) - vol(a)); if (first) setTimeout(eyePeers, 0); paintPrice(); if ($('srch').classList.contains('open')) { if ($('res').querySelector('[data-s]')) queueRows(); else renderRes(); } }
 }
 const POPULAR = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'TRX', 'AVAX', 'LINK', 'TON', 'SUI', 'DOT', 'LTC', 'SHIB', 'PEPE', 'NEAR', 'APT', 'ARB', 'OP'];
@@ -391,7 +391,12 @@ function renderRes() {
   $('res').innerHTML = list.length ? list.map(rowHtml).join('') : `<div class="empty">${all.length ? 'No results' : 'Loading markets…'}</div>`;
 }
 function openSheet(id: string) { const adding = wlAdding; closeSheets(); wlAdding = adding && id === 'srch'; $('srchTitle').textContent = wlAdding ? 'Add to ' + wlCur().name : 'Symbol search'; $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; dexQ = '\u0000'; setMkt(mkt); liveList(true); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
-function closeSheets() { for (const id of ['srch', 'tfS', 'setS', 'wlS', 'eyeS', 'indS', 'indE', 'discS', 'veil']) $(id).classList.remove('open'); liveList(false); wlLive(false); clearInterval(discTimer); }
+function closeSheets() {
+  // the Watchlist / Discover / Menu tabs reuse their sheets as full pages: those stay open under a sheet opened on top
+  const pg = (id: string) => $(id).classList.contains('pg');
+  for (const id of ['srch', 'tfS', 'setS', 'wlS', 'eyeS', 'indS', 'indE', 'discS', 'veil']) if (!pg(id)) $(id).classList.remove('open');
+  if (!$('home').classList.contains('open')) liveList(false); if (!pg('wlS')) wlLive(false); if (!pg('discS')) clearInterval(discTimer);
+}
 
 // ---------- live prices in the search list ----------
 // Binance: one stream with every pair's price each second; other exchanges: refreshed every few seconds while listed
@@ -451,58 +456,104 @@ function subTicker() {
 
 renderTfs(); load(); loadAll(); subTicker(); setInterval(loadAll, 60000);
 
-// ================= Markets home: the first screen (not a chart) — CEX and DEX tabs; tap a market to open its chart =================
-let homeTab: 'ex' | 'dex' = store.get<string>('home', 'ex') === 'dex' ? 'dex' : 'ex';
+// ================= Markets home: the first screen — top 100 coins by market cap, bottom tabs, mini chart player =================
 const homeOpen = () => $('home').classList.contains('open');
-function homeCard(s: string) {
-  const t = tickers[s], p = t && t.o ? (t.c - t.o) / t.o * 100 : 0;
-  return `<button class="hcard" data-s="${esc(s)}"><span class="n">${logo(nameOf(s))}${esc(nameOf(s))}</span><span class="p">${t ? fmtW(t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span></button>`;
-}
 // leveraged tokens (BTC3L, ETH5S, …UP/DOWN) and more stablecoins stay off the home lists
-const HOME_SKIP = /(\d+[LS]|UP|DOWN|BULL|BEAR)$|^(RLUSD|USDG|PYUSD|USDS|USD0|USDD|FRAX|LUSD|GUSD|EURC|USDQ)$/;
+const HOME_SKIP = /(\d+[LS]|UP|DOWN|BULL|BEAR)$|^(USDT|BUSD|RLUSD|USDG|PYUSD|USDS|USD0|USDD|FRAX|LUSD|GUSD|EURC|USDQ|USDTB|USDF|SUSDE|SUSDS|BSC-USD|XAUT)$/;
 /** one market per coin (the busiest), USDT pairs, no stablecoins */
 function cexCoins() {
   const seen = new Set<string>(), out: string[] = [];
   for (const s of all) { const b = nameOf(s), q = quoteOf(s); if (q !== 'USDT' || STABLE.has(b) || HOME_SKIP.test(b) || seen.has(b)) continue; seen.add(b); out.push(s); }
   return out;
 }
-let homeReq = 0;
-async function renderHome() {
+interface Top { s: string; n: string; m: number }
+/** coins ranked by market cap (CoinGecko, CoinLore as fallback); refreshed with the dominance data every 3 minutes */
+var topList: Top[] = store.get<Top[]>('top', []);
+function setTop(list: Top[]) { if (list.length < 50) return; topList = list; store.set('top', list); if (homeOpen() && tab === 'mk') renderHome(); }
+/** the top 100 coins that trade on our exchanges: [market key, coin name] */
+function top100(): [string, string][] {
+  const by = new Map<string, string>(); for (const s of cexCoins()) by.set(nameOf(s), s);
+  const out: [string, string][] = [], seen = new Set<string>();
+  if (topList.length) for (const c of topList) {
+    const k = by.get(c.s); if (!k || seen.has(c.s) || STABLE.has(c.s) || HOME_SKIP.test(c.s)) continue;
+    seen.add(c.s); out.push([k, c.n]); if (out.length >= 100) break;
+  }
+  else for (const k of cexCoins().slice(0, 100)) out.push([k, nameOf(k)]);
+  return out;
+}
+const fmtD = (d: number, c: number) => { const pp = c >= 1000 ? 2 : c >= 1 ? 3 : c >= 0.01 ? 5 : 8; return (d >= 0 ? '+' : '−') + Math.abs(d).toLocaleString('en-US', { maximumFractionDigits: pp, minimumFractionDigits: Math.min(pp, 2) }); };
+function chgHtml(k: string, today = false) {
+  const t = tickers[k]; if (!t || !t.o) return '';
+  const d = t.c - t.o, p = d / t.o * 100;
+  return today ? `${p >= 0 ? '+' : '−'}${Math.abs(p).toFixed(2)}% today` : `${fmtD(d, t.c)}&nbsp;&nbsp;${p >= 0 ? '+' : '−'}${Math.abs(p).toFixed(2)}%`;
+}
+const upCls = (k: string) => { const t = tickers[k]; return t && t.c < t.o ? 'dn' : 'up'; };
+function mRow([k, name]: [string, string]) {
+  const t = tickers[k];
+  return `<button class="mrow" data-s="${esc(k)}">${logo(nameOf(k))}<span class="mn"><b>${esc(nameOf(k))}</b><small>${esc(name)}</small></span><span class="mp"><b>${t ? fmtW(t.c) : '—'}</b><small class="${upCls(k)}">${chgHtml(k)}</small></span></button>`;
+}
+let homeSig = '';
+function renderHome() {
   if (!homeOpen()) return;
-  for (const b of document.querySelectorAll<HTMLElement>('#homeSeg [data-h]')) b.classList.toggle('on', b.dataset.h === homeTab);
-  const box = $('homeBody'), my = ++homeReq;
-  if (homeTab === 'ex') {
-    const coins = cexCoins(); if (!coins.length) { box.innerHTML = '<div class="empty">Loading markets…</div>'; return; }
-    const chg = (s: string) => { const t = tickers[s]; return t && t.o ? (t.c - t.o) / t.o : 0; };
-    const liquid = coins.filter(s => vol(s) >= 1e6);
-    const major = POPULAR.map(b => coins.find(s => nameOf(s) === b)).filter(Boolean).slice(0, 6) as string[];
-    const up = [...liquid].sort((a, z) => chg(z) - chg(a)).slice(0, 10), dn = [...liquid].sort((a, z) => chg(a) - chg(z)).slice(0, 10);
-    box.innerHTML = `<div class="hsec">Majors</div><div class="hcards">${major.map(homeCard).join('')}</div>`
-      + `<div class="hsec">Top volume</div>${coins.slice(0, 10).map(rowHtml).join('')}`
-      + `<div class="hsec">Top gainers · 24h</div>${up.map(rowHtml).join('')}`
-      + `<div class="hsec">Top losers · 24h</div>${dn.map(rowHtml).join('')}`;
-  } else {
-    if (!box.querySelector('.drow')) box.innerHTML = '<div class="empty">Loading on-chain markets…</div>';
-    try {
-      const list = await dexDiscover('trending', 'all', 'h24'); if (my !== homeReq || homeTab !== 'dex') return;
-      const w = disc.w; disc.w = 'h24';
-      const html = `<div class="hsec">🔥 Trending on-chain <button data-go="disc">See all</button></div>${list.slice(0, 15).map(discRow).join('')}`;
-      disc.w = w; box.innerHTML = html;
-    } catch { if (my === homeReq) box.innerHTML = '<div class="empty">Could not reach the on-chain data service — try again in a moment</div>'; }
+  const box = $('homeBody'), rows = top100();
+  if (!rows.length) { box.innerHTML = '<div class="empty">Loading markets…</div>'; homeSig = ''; return; }
+  const sig = rows.map(r => r[0]).join();
+  if (sig !== homeSig) { homeSig = sig; box.innerHTML = rows.map(mRow).join(''); return; }
+  // same list: update prices in place (no flicker, logos stay)
+  for (const el of box.querySelectorAll<HTMLElement>('.mrow')) {
+    const k = el.dataset.s!, t = tickers[k]; if (!t) continue;
+    const b = el.querySelector('.mp b')!, s = el.querySelector<HTMLElement>('.mp small')!, p = fmtW(t.c), c = chgHtml(k);
+    if (b.textContent !== p) b.textContent = p; if (s.innerHTML !== c) s.innerHTML = c; s.className = upCls(k);
   }
 }
-function showHome() { if (CELL) return; closeSheets(); $('home').classList.add('open'); renderHome(); }
-function hideHome() { $('home').classList.remove('open'); }
+// ---- mini player: the last chart, one tap away ----
+let miniKey = '';
+function paintMini() {
+  const k = state.symbol, t = tickers[k];
+  if (miniKey !== k) { miniKey = k; $('miniLogo').innerHTML = logo(nameOf(k), 'ic', imgOf(k)); }
+  $('miniSym').innerHTML = `${esc(nameOf(k))}${isDex(k) ? '' : esc(quoteOf(k))}<span>${t ? fmtW(t.c) : ''}</span>`;
+  const c = $('miniChg'); c.textContent = chgHtml(k, true); c.className = upCls(k);
+  const cl = chart.bars.slice(-60).map(b => b.c), sp = $('miniSp');
+  if (cl.length < 2) { sp.innerHTML = ''; return; }
+  const lo = Math.min(...cl), hi = Math.max(...cl), r = hi - lo || 1;
+  const pts = cl.map((v, i) => `${(i / (cl.length - 1) * 116 + 1).toFixed(1)},${(33 - (v - lo) / r * 29).toFixed(1)}`);
+  const col = upCls(k) === 'dn' ? '#ef5350' : '#26a69a', last = pts[pts.length - 1].split(',');
+  sp.innerHTML = `<defs><linearGradient id="mspg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".35"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>`
+    + `<path d="M1,36 L${pts.join(' L')} L117,36 Z" fill="url(#mspg)"/><polyline points="${pts.join(' ')}" fill="none" stroke="${col}" stroke-width="1.6" vector-effect="non-scaling-stroke"/><circle cx="${last[0]}" cy="${last[1]}" r="2.6" fill="${col}"/>`;
+}
+// ---- bottom tabs: Markets · Watchlist · Discover · Menu (the last three reuse their sheets as full pages) ----
+let tab: 'mk' | 'wl' | 'disc' | 'menu' = 'mk';
+const PAGES = ['wlS', 'discS', 'setS'];
+function setTab(t: typeof tab) {
+  tab = t;
+  for (const b of document.querySelectorAll<HTMLElement>('#tabs [data-t]')) b.classList.toggle('on', b.dataset.t === t);
+  for (const id of PAGES) $(id).classList.remove('pg', 'open');
+  for (const id of ['srch', 'tfS', 'eyeS', 'indS', 'indE', 'veil']) $(id).classList.remove('open');
+  wlLive(false); clearInterval(discTimer);
+  if (t === 'wl') { wlEdit = false; $('wlMenu').classList.remove('show'); $('wlForm').classList.remove('show'); $('wlS').classList.add('pg', 'open'); renderWl(); wlLive(true); }
+  else if (t === 'disc') { $('discS').classList.add('pg', 'open'); renderDexChips(); renderDisc(); discTimer = window.setInterval(() => renderDisc(true), 120000); }
+  else if (t === 'menu') { ($('bgShade') as HTMLInputElement).value = String(bgShade); $('bgVal').textContent = bgShade + '%'; renderLayout(); $('setS').classList.add('pg', 'open'); }
+  else renderHome();
+  paintBanner();
+}
+function paintBanner() { $('wlBan').hidden = !(tab === 'mk' && !store.get('wlban', false) && wl.lists.every(l => !l.items.length)); }
+function showHome() { if (CELL) return; document.body.classList.add('homeon'); $('home').classList.add('open'); liveList(true); setTab(tab); paintMini(); }
+function hideHome() {
+  document.body.classList.remove('homeon'); $('home').classList.remove('open');
+  for (const id of PAGES) $(id).classList.remove('pg', 'open');
+  wlLive(false); clearInterval(discTimer); if (!$('srch').classList.contains('open')) liveList(false);
+}
 $('homeBtn').addEventListener('click', e => { e.stopPropagation(); showHome(); });
-$('homeSeg').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-h]'); if (!b) return; homeTab = b.dataset.h as 'ex' | 'dex'; store.set('home', homeTab); $('homeBody').scrollTop = 0; renderHome(); });
-$('homeSearch').addEventListener('click', e => { e.stopPropagation(); setMkt(homeTab); openSheet('srch'); });
-$('homeBody').addEventListener('click', e => {
-  const el = e.target as HTMLElement;
-  if (el.closest('[data-go="disc"]')) { hideHome(); openDisc(); return; }
-  const r = el.closest<HTMLElement>('[data-s]'); if (!r) return; hideHome(); pick(r.dataset.s!);
-});
-// the app opens on the home screen; it refreshes itself when prices arrive
-showHome(); setInterval(() => { if (homeOpen() && homeTab === 'ex') renderHome(); }, 15000);
+$('homeSearch').addEventListener('click', e => { e.stopPropagation(); openSheet('srch'); });
+$('homeBody').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (r) pick(r.dataset.s!); });
+$('tabs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-t]'); if (!b) return; if (b.dataset.t === tab && tab === 'mk') { $('homeBody').scrollTo({ top: 0, behavior: 'smooth' }); return; } setTab(b.dataset.t as typeof tab); });
+$('mini').addEventListener('click', () => { closeSheets(); hideHome(); });
+$('wlBan').addEventListener('click', () => { setTab('wl'); wlAdding = true; openSheet('srch'); });
+$('wlBanX').addEventListener('click', e => { e.stopPropagation(); store.set('wlban', true); paintBanner(); });
+new ResizeObserver(() => document.documentElement.style.setProperty('--dockh', $('dock').offsetHeight + 'px')).observe($('dock'));
+// the app opens on the home screen (after the rest of the app has set up); live prices tick in place
+setTimeout(() => CELL ? hideHome() : showHome(), 0);
+setInterval(() => { if (!homeOpen()) return; paintMini(); if (tab === 'mk') renderHome(); else paintBanner(); }, 1500);
 
 // ---------- market cap axis ----------
 const USD_QUOTES = new Set(['USDT', 'USDC', 'FDUSD', 'TUSD', 'USD1', 'DAI']);
@@ -567,6 +618,7 @@ async function fromCoinGecko() {
   const j: any[] = await r.json();
   saveLogos(j.filter(c => !DUP.test(String(c.id)) && !DUP.test(String(c.name))).map(c => ({ sym: String(c.symbol), img: String(c.image || '') })));
   if (!store.get('logos2', false)) setTimeout(moreLogos, 15000);
+  setTop(j.filter(c => !DUP.test(String(c.id)) && !DUP.test(String(c.name))).map(c => ({ s: String(c.symbol).toUpperCase(), n: String(c.name), m: +c.market_cap || 0 })));
   return dominanceFrom(j.map(c => ({ key: String(c.id), sym: String(c.symbol), name: String(c.name), cap: +c.market_cap || 0 })));
 }
 /** once: logos for coins ranked 251–750 (most Binance listings) */
@@ -584,6 +636,7 @@ async function moreLogos() {
 async function fromCoinLore() {
   const pages = await Promise.all([0, 100].map(st => fetch(`https://api.coinlore.net/api/tickers/?start=${st}&limit=100`).then(r => r.json())));
   const list: Cap[] = pages.flatMap((p: any) => (p.data || []).map((c: any) => ({ key: String(c.nameid || c.symbol), sym: String(c.symbol), name: String(c.name), cap: +c.market_cap_usd || 0 })));
+  if (!topList.length) setTop(list.filter(c => !DUP.test(c.key) && !DUP.test(c.name)).sort((x, y) => y.cap - x.cap).map(c => ({ s: c.sym.toUpperCase(), n: c.name, m: c.cap })));
   return dominanceFrom(list);
 }
 var dom: Dom | null = store.get<Dom | null>('dom2', null);
