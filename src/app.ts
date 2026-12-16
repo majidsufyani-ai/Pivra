@@ -1323,9 +1323,7 @@ $('moreBtn').addEventListener('click', e => {
   if (m.classList.contains('open')) { closeCMenu(); return; }
   const inWl = wlCur().items.includes(state.symbol);
   const it = (id: string, ic: string, label: string) => `<button class="hmi" data-cm="${id}">${ic}<span class="grow">${label}</span></button>`;
-  m.innerHTML = it('ind', '<i class="fx" style="font-style:italic;font-weight:700;width:22px;text-align:center">ƒx</i>', 'Indicators')
-    + it('eye', MI.eye, 'Market Eye')
-    + it('star', MI.wl, inWl ? 'Remove from ' + esc(wlCur().name) : 'Add to ' + esc(wlCur().name))
+  m.innerHTML = it('star', MI.wl, inWl ? 'Remove from ' + esc(wlCur().name) : 'Add to ' + esc(wlCur().name))
     + `<div class="hmsep"></div>` + it('goto', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>', 'Go to date')
     + it('set', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>', 'Chart settings');
   m.style.bottom = (($('moreBtn').closest('.top') as HTMLElement)?.offsetHeight ?? 72) + 8 + 'px';
@@ -1339,6 +1337,10 @@ $('cMenu').addEventListener('click', e => {
   else if (c === 'goto') { const inp = $('gotoDate') as HTMLInputElement; try { (inp as any).showPicker(); } catch { inp.click(); } }
 });
 document.addEventListener('pointerdown', e => { if (!(e.target as HTMLElement).closest('#cMenu, #moreBtn')) closeCMenu(); }, true);
+$('indBtn2').addEventListener('click', e => { e.stopPropagation(); $('indBtn').click(); });
+$('eyeBtn2').addEventListener('click', e => { e.stopPropagation(); $('eyeBtn').click(); });
+// the bar's eye shows when Market Eye is on, like the old button in the legend
+new MutationObserver(() => $('eyeBtn2').classList.toggle('on', $('eyeBtn').classList.contains('on'))).observe($('eyeBtn'), { attributes: true, attributeFilter: ['class'] });
 $('indBtn').addEventListener('click', e => { e.stopPropagation(); ($('indQ') as HTMLInputElement).value = ''; renderInds(); openSheet('indS'); });
 $('indClose').addEventListener('click', () => closeSheets());
 $('indEClose').addEventListener('click', () => closeSheets());
