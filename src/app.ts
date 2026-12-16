@@ -698,7 +698,7 @@ function setTab(t: typeof tab) {
   for (const id of ['srch', 'tfS', 'eyeS', 'indS', 'indE', 'veil']) $(id).classList.remove('open');
   wlLive(false); clearInterval(discTimer);
   if (t === 'wl') { wlEdit = false; $('wlMenu').classList.remove('show'); $('wlForm').classList.remove('show'); $('wlS').classList.add('pg', 'open'); renderWl(); wlLive(true); }
-  else if (t === 'disc') { $('discS').classList.add('pg', 'open'); renderDexChips(); renderDisc(); discTimer = window.setInterval(() => renderDisc(true), 120000); }
+  else if (t === 'disc') { $('discS').classList.add('pg', 'open'); setExp(expView); }
   else if (t === 'menu') { paintThemes(); renderLayout(); $('setS').classList.add('pg', 'open'); }
   else { renderHome(); if (hListKind() === 'wl') wlLive(true); }
   paintBanner();
@@ -788,7 +788,7 @@ function onListScroll(el: HTMLElement) {
     last = y;
   }, { passive: true });
 }
-for (const id of ['homeBody', 'wlRes', 'discRes']) onListScroll($(id));
+for (const id of ['homeBody', 'wlRes', 'discRes', 'expRes']) onListScroll($(id));
 // the app opens on the home screen (after the rest of the app has set up); live prices tick in place
 // several charts: their frames sit under the home screen; the home button in any of them comes back here
 var split: { openOnActive: (s: string) => void } | null = null;
@@ -1023,7 +1023,62 @@ async function renderDisc(quiet = false) {
     if (quiet) box.scrollTop = y;
   } catch { if (my === discReq && !quiet) box.innerHTML = '<div class="empty">Could not reach the DEX data service — try again</div>'; }
 }
-function openDisc() { openSheet('discS'); renderDexChips(); renderDisc(); clearInterval(discTimer); discTimer = window.setInterval(() => renderDisc(true), 120000); }
+function openDisc() { openSheet('discS'); setExp(expView); }
+// ================= Explore: the market at a glance (cards, movers, trending on-chain); "On-chain" is the full DEX discovery =================
+let expView: 'mk' | 'oc' = store.get<string>('expv', 'mk') === 'oc' ? 'oc' : 'mk', expMove: 'up' | 'dn' | 'vol' = 'up', expReq = 0, expTrend: DexPool[] = [];
+const EXP_COINS = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP'];
+const expSpark = new Map<string, number[]>();
+function setExp(v: 'mk' | 'oc') {
+  expView = v; store.set('expv', v); clearInterval(discTimer);
+  for (const b of document.querySelectorAll<HTMLElement>('#expTabs [data-v]')) b.classList.toggle('on', b.dataset.v === v);
+  $('expRes').classList.toggle('off', v !== 'mk'); $('ocWrap').classList.toggle('off', v !== 'oc'); $('dock').classList.remove('cl');
+  requestAnimationFrame(() => { const b = document.querySelector<HTMLElement>(`#expTabs [data-v="${v}"]`), ul = document.querySelector<HTMLElement>('#expTabs .stab-ul'); if (b && ul) { ul.style.left = b.offsetLeft + 'px'; ul.style.width = b.offsetWidth + 'px'; } });
+  if (v === 'oc') { renderDexChips(); renderDisc(); discTimer = window.setInterval(() => renderDisc(true), 120000); }
+  else { renderExplore(); loadExpExtras(); discTimer = window.setInterval(() => { renderExplore(); loadExpExtras(); }, 60000); }
+}
+function sparkSvg(v: number[], up: boolean) {
+  if (v.length < 2) return '<svg></svg>';
+  const lo = Math.min(...v), hi = Math.max(...v), W = 128, H = 36, x = (i: number) => i / (v.length - 1) * W, y = (p: number) => H - 3 - (p - lo) / (hi - lo || 1) * (H - 6);
+  const d = v.map((p, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p).toFixed(1)).join(''), c = up ? '#26a69a' : '#ef5350';
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path d="${d}L${W} ${H}L0 ${H}Z" fill="${c}" opacity=".13"/><path d="${d}" fill="none" stroke="${c}" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+}
+/** sparklines for the cards (last 24 hourly closes) and the trending pools; cached, so a refresh costs little */
+async function loadExpExtras() {
+  const my = ++expReq;
+  await Promise.allSettled(EXP_COINS.map(async b => { const k = b + 'USDT'; const bars = await symBars(k, ['1h']); expSpark.set(k, bars.slice(-24).map(x => x.c)); }));
+  try { expTrend = (await dexDiscover('trending', 'all', 'h24', true)).slice(0, 5); } catch { /* the section stays hidden */ }
+  if (my === expReq && expView === 'mk' && $('discS').classList.contains('open')) renderExplore();
+}
+function renderExplore() {
+  const pct = (k: string) => { const t = tickers[k]; return t && t.o ? (t.c - t.o) / t.o * 100 : 0; };
+  const card = (title: string, ic: string, val: string, sub: string) => `<div class="xcard"><span class="xt">${ic}${title}</span><span class="xv">${val}</span>${sub}</div>`;
+  let cards = '';
+  if (dom) {
+    const bd = dom.caps.BTC ? dom.caps.BTC / dom.total * 100 : 0, ed = dom.caps.ETH ? dom.caps.ETH / dom.total * 100 : 0;
+    cards += card('Crypto market cap', '', '$' + (dom.total / 1e12).toFixed(2) + 'T', '<span class="xs">Top 125 coins</span>');
+    if (bd) cards += card('Dominance', '', `BTC ${bd.toFixed(1)}%`, `<span class="xs">ETH ${ed.toFixed(1)}% · others ${(100 - bd - ed).toFixed(1)}%</span>`);
+  }
+  for (const b of EXP_COINS) {
+    const k = b + 'USDT', t = tickers[k]; if (!t) continue; const p = pct(k), sp = expSpark.get(k) ?? [];
+    cards += `<button class="xcard" data-s="${k}"><span class="xt">${logo(b)}${b}</span><span class="xv">${fmtW(t.c)}</span><span class="xc ${p >= 0 ? 'up' : 'dn'}">${(p >= 0 ? '+' : '') + p.toFixed(2)}%</span>${sparkSvg(sp.length ? [...sp.slice(0, -1), t.c] : [], p >= 0)}</button>`;
+  }
+  const rows = top100().filter(([k]) => tickers[k]?.o);
+  const moved = expMove === 'vol' ? [...rows].sort((x, z) => vol(z[0]) - vol(x[0])) : [...rows].sort((x, z) => (expMove === 'up' ? -1 : 1) * (pct(x[0]) - pct(z[0])));
+  const box = $('expRes'), y = box.scrollTop;
+  box.innerHTML = (cards ? `<div class="xcards">${cards}</div>` : '')
+    + `<div class="xsec"><b>Movers</b></div><div class="xseg">${([['up', 'Gainers'], ['dn', 'Losers'], ['vol', 'Volume']] as const).map(([v, n]) => `<button data-mv="${v}" class="${expMove === v ? 'on' : ''}">${n}</button>`).join('')}</div>`
+    + (moved.length ? moved.slice(0, 10).map(mRow).join('') : '<div class="empty">Loading markets…</div>')
+    + (expTrend.length ? `<div class="xsec"><b>Trending on-chain</b><button data-see="oc">See all</button></div>` + expTrend.map(discRow).join('') : '');
+  box.scrollTop = y;
+}
+$('expTabs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (b && b.dataset.v !== expView) setExp(b.dataset.v as 'mk'); });
+$('expRes').addEventListener('click', e => {
+  const el = e.target as HTMLElement, mv = el.closest<HTMLElement>('[data-mv]');
+  if (mv) { expMove = mv.dataset.mv as 'up'; renderExplore(); return; }
+  if (el.closest('[data-see]')) { disc.k = 'trending'; disc.net = 'all'; setExp('oc'); return; }
+  const r = el.closest<HTMLElement>('[data-s]'); if (!r) return;
+  if (homeOpen() && !CELL) openSym(r.dataset.s!); else { pick(r.dataset.s!); closeSheets(); }
+});
 $('discBtn').addEventListener('click', e => { e.stopPropagation(); openDisc(); });
 $('discClose').addEventListener('click', () => closeSheets());
 $('discTabs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-k]'); if (b && b.dataset.k !== disc.k) { disc.k = b.dataset.k as DiscKind; $('discRes').scrollTop = 0; renderDisc(); } });
