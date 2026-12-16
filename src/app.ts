@@ -313,7 +313,53 @@ $('gotoDate').addEventListener('change', async e => {
 });
 $('tfBtn').addEventListener('click', () => openSheet('tfS'));
 $('tfClose').addEventListener('click', () => closeSheets());
-$('setBtn').addEventListener('click', () => { paintThemes(); openSheet('setS'); });
+$('setBtn').addEventListener('click', () => { $('setS').classList.remove('sub'); $('setTitle').textContent = 'Chart settings'; paintThemes(); openSheet('setS'); });
+// ---- Menu tab: account card + grouped settings; Layout/Theme open the chart settings, the rest are short pages ----
+const MI = {
+  lay: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 12h16M12 4v16"/></svg>',
+  th: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>',
+  eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  wl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="m12 3.5 2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>',
+  fl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 21V4M6 4h11l-2 4 2 4H6"/></svg>',
+  db: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6M5 12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8"/></svg>',
+  inf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>',
+};
+const CHEV = '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg>';
+function renderMenu() {
+  const it = (id: string, ic: string, col: string, label: string, val: string) => `<button class="mit" data-mi="${id}"><span class="mi" style="background:${col}">${ic}</span><span class="ml">${label}</span><span class="mv">${val}</span>${CHEV}</button>`;
+  const lay = document.querySelector('#layGrid .on')?.getAttribute('aria-label') ?? '1 chart';
+  const th = theme === 'black' ? 'Black' : theme === 'light' ? 'Light' : 'Dark', nf = Object.keys(flags).length;
+  $('menuV').innerHTML = `<div class="macct"><span class="mav">P</span><span><b>Guest</b><small>Your lists and settings are saved on this device</small></span></div>`
+    + `<div class="mgh">Charts</div><div class="mgrp">${it('lay', MI.lay, '#2962ff', 'Layout', esc(lay))}${it('th', MI.th, '#7b5cff', 'Theme', th)}${it('eye', MI.eye, '#00a389', 'Market Eye', eyeOpts.on ? 'On' : 'Off')}</div>`
+    + `<div class="mgh">Lists</div><div class="mgrp">${it('wl', MI.wl, '#f5a623', 'Watchlists', wl.lists.length + (wl.lists.length === 1 ? ' list' : ' lists'))}${it('fl', MI.fl, '#f23645', 'Flagged coins', nf ? String(nf) : 'None')}</div>`
+    + `<div class="mgh">About</div><div class="mgrp">${it('src', MI.db, '#5d6b82', 'Data sources', '')}${it('about', MI.inf, '#5d6b82', 'About Pivra', '')}</div>`;
+}
+function menuSub(s: '' | 'chart' | 'src' | 'about', focus = '') {
+  const S = $('setS'); S.classList.toggle('sub', !!s); S.dataset.sub = s;
+  $('setTitle').textContent = s === 'chart' ? 'Chart settings' : s === 'src' ? 'Data sources' : s === 'about' ? 'About Pivra' : 'Menu';
+  if (!s) { renderMenu(); $('menuV').scrollTop = 0; return; }
+  if (s === 'chart') { paintThemes(); renderLayout(); const el = focus ? $(focus) : null; const box = S.querySelector<HTMLElement>('.setb')!; box.scrollTop = el ? el.offsetTop - box.offsetTop - 8 : 0; return; }
+  $('menuSub').scrollTop = 0;
+  $('menuSub').innerHTML = s === 'src'
+    ? `<h4>Exchanges</h4><p>Prices, candles and volume come straight from each exchange's public market data: ${SOURCES.filter(x => x.id !== 'dex').map(x => x.name).join(', ')}.</p>`
+      + `<h4>On-chain</h4><p>DEX pools, prices and trades come from GeckoTerminal and DEX Screener.</p>`
+      + `<h4>Market cap and logos</h4><p>Rankings, market cap and dominance come from CoinGecko, with CoinLore and CoinPaprika as backups. Most coin logos are bundled with the app.</p>`
+      + `<p><small>Each exchange shows its own price, so the same coin can differ slightly from one exchange to another.</small></p>`
+    : `<h4>Pivra</h4><p>Crypto charts with our own chart engine — every exchange and every chain in one place.</p>`
+      + `<h4>Version</h4><p>${new Date(document.lastModified).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</p>`
+      + `<h4>Please note</h4><p>Prices, indicators and ratings are for information only and are not financial advice. Data can be delayed or wrong; check with your exchange before you trade.</p>`;
+}
+$('setBack').addEventListener('click', () => menuSub(''));
+$('eyeOn').addEventListener('change', () => { if (tab === 'menu' && !$('setS').classList.contains('sub')) setTimeout(renderMenu, 0); });
+$('menuV').addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-mi]'); if (!b) return;
+  const m = b.dataset.mi;
+  if (m === 'lay') menuSub('chart', 'setLay'); else if (m === 'th') menuSub('chart', 'setTh');
+  else if (m === 'eye') { eyeUi(); openSheet('eyeS'); }
+  else if (m === 'wl') setTab('wl');
+  else if (m === 'fl') { const f = FLAGS.find(x => Object.values(flags).includes(x[0])); if (!f) toast('Hold a coin in any list to flag it'); else { setTab('mk'); setHList('f:' + f[0]); } }
+  else if (m === 'src' || m === 'about') menuSub(m);
+});
 $('setClose').addEventListener('click', () => closeSheets());
 $('thGrid').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-th]'); if (!b) return; theme = b.dataset.th as Theme; store.set('theme', theme); applyTheme(theme); paintThemes(); });
 $('latest').addEventListener('click', () => chart.scrollToLatest());
@@ -699,7 +745,7 @@ function setTab(t: typeof tab) {
   wlLive(false); clearInterval(discTimer);
   if (t === 'wl') { wlEdit = false; $('wlMenu').classList.remove('show'); $('wlForm').classList.remove('show'); $('wlS').classList.add('pg', 'open'); renderWl(); wlLive(true); }
   else if (t === 'disc') { $('discS').classList.add('pg', 'open'); setExp(expView); }
-  else if (t === 'menu') { paintThemes(); renderLayout(); $('setS').classList.add('pg', 'open'); }
+  else if (t === 'menu') { paintThemes(); renderLayout(); $('setS').classList.add('pg', 'open'); menuSub(''); }
   else { renderHome(); if (hListKind() === 'wl') wlLive(true); }
   paintBanner();
 }

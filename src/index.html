@@ -100,6 +100,20 @@ svg{display:block}
 .ex-bybit{color:#f7a600!important}.ex-coinbase{color:#4f7dff!important}.ex-bitget{color:#1fc7d4!important}.ex-kucoin{color:#24ae8f!important}.ex-gate{color:#3f8cff!important}.ex-mexc{color:#2e9bff!important}.ex-okx{color:var(--t-hi)!important}.ex-binance{color:#f0b90b!important}
 .tfrow button.na{opacity:.35}
 .setb{padding:4px 18px 26px}
+.mback{grid-column:1;grid-row:1;display:none;align-items:center;gap:2px;color:#4f8cff;font-size:16px;font-weight:600;white-space:nowrap;justify-self:start}.mback svg{width:22px;height:22px}
+.setsheet.pg.sub .mback{display:flex}.setsheet.pg .dhead{grid-template-columns:90px 1fr 90px}
+.setsheet:not(.pg) #menuV,.setsheet:not(.pg) #menuSub,.setsheet.pg:not(.sub) .setb,.setsheet.pg:not(.sub) #menuSub,.setsheet.pg.sub #menuV,.setsheet.pg.sub[data-sub="chart"] #menuSub,.setsheet.pg.sub:not([data-sub="chart"]) .setb{display:none}
+.setsheet.pg .setb,.mnv,.mtext{flex:1;overflow-y:auto;overscroll-behavior:contain}
+.mnv{padding:4px 16px 24px}
+.macct{display:flex;align-items:center;gap:14px;padding:16px;border-radius:20px;background:var(--s-card);margin:6px 0 20px}
+.mav{width:54px;height:54px;border-radius:50%;background:linear-gradient(135deg,#2962ff,#7b5cff);display:grid;place-items:center;color:#fff;font-weight:800;font-size:23px;flex:none}
+.macct b{display:block;font-size:18px;color:var(--t-hi)}.macct small{color:var(--t-4);font-size:13.5px;line-height:1.4}
+.mgh{font-size:12.5px;font-weight:650;color:var(--t-4);padding:0 6px 8px;text-transform:uppercase;letter-spacing:.05em}
+.mgrp{border-radius:18px;background:var(--s-card);overflow:hidden;margin-bottom:20px}
+.mit{display:flex;align-items:center;gap:13px;width:100%;padding:13px 14px;text-align:left;font-size:16px;color:var(--t-hi)}.mit+.mit{border-top:1px solid var(--s-26)}.mit:active{background:var(--s-26)}
+.mit .mi{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;color:#fff;flex:none}.mit .mi svg{width:18px;height:18px}
+.mit .ml{flex:1}.mit .mv{color:var(--t-4);font-size:14.5px}.mit .chev{width:16px;height:16px;color:var(--t-5);flex:none}
+.mtext{padding:6px 20px 28px;color:var(--t-2);font-size:15px;line-height:1.65}.mtext h4{color:var(--t-hi);font-size:16px;margin:16px 0 4px}.mtext p{margin:0 0 6px}.mtext small{color:var(--t-4)}
 .setrow{display:flex;justify-content:space-between;font-size:15px;margin-bottom:14px}.setrow b{color:var(--t-4);font-weight:600}
 #bgShade{-webkit-appearance:none;appearance:none;width:100%;height:34px;border-radius:17px;background:linear-gradient(90deg,#ffffff,#161a25);border:1px solid var(--s-3a);outline:none}
 #bgShade::-webkit-slider-thumb{-webkit-appearance:none;width:30px;height:30px;border-radius:50%;background:#2962ff;border:3px solid #fff;box-shadow:0 2px 8px #0008}
@@ -481,10 +495,10 @@ html.th-light .chdown{background:rgba(255,255,255,.7);border-color:rgba(0,0,0,.0
 <div class="dchips dexchips" id="discDex"></div>
 <div class="dwin" id="discWin"><button data-w="m5">5M</button><button data-w="h1">1H</button><button data-w="h6">6H</button><button data-w="h24">24H</button></div>
 <div class="res" id="discRes"></div></div></div>
-<div class="dsheet dsmall setsheet" id="setS"><div class="dgrab"></div><div class="dhead"><b>Chart settings</b><button class="dx" id="setClose" aria-label="Close"><svg class="tic" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M7 7l14 14M21 7 7 21"/></svg></button></div>
-  <div class="setb"><div class="setrow"><span>Layout</span></div><div class="laygrid" id="layGrid"></div>
+<div class="dsheet dsmall setsheet" id="setS"><div class="dgrab"></div><div class="dhead"><button class="mback" id="setBack"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 7-7 7 7 7"/></svg>Menu</button><b id="setTitle">Chart settings</b><button class="dx" id="setClose" aria-label="Close"><svg class="tic" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M7 7l14 14M21 7 7 21"/></svg></button></div>
+  <div class="mnv" id="menuV"></div><div class="mtext" id="menuSub"></div><div class="setb"><div class="setrow" id="setLay"><span>Layout</span></div><div class="laygrid" id="layGrid"></div>
   <div id="layLinks"><label class="eyer"><span><b>Same coin on all charts</b><small>Changing the coin on one chart changes it on the others</small></span><input type="checkbox" id="laySym"><i class="sw"></i></label><label class="eyer"><span><b>Sync crosshair</b><small>The crosshair moves on every chart at the same time</small></span><input type="checkbox" id="layCross"><i class="sw"></i></label></div>
-  <div class="setrow" style="margin-top:18px"><span>Theme</span></div><div class="thgrid" id="thGrid"><button data-th="navy"><i style="background:#131722"></i>Dark</button><button data-th="black"><i style="background:#000"></i>Black</button><button data-th="light"><i style="background:#fff"></i>Light</button></div></div></div>
+  <div class="setrow" id="setTh" style="margin-top:18px"><span>Theme</span></div><div class="thgrid" id="thGrid"><button data-th="navy"><i style="background:#131722"></i>Dark</button><button data-th="black"><i style="background:#000"></i>Black</button><button data-th="light"><i style="background:#fff"></i>Light</button></div></div></div>
 <div class="dsheet wlsheet" id="wlS"><div class="dgrab"></div><div class="whead"><button class="wtitle" id="wlTitle"><b id="wlName">Watchlist</b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></button><button class="wbtn" id="wlEdit">Edit</button><button class="wbtn wplus" id="wlAdd" aria-label="Add symbol"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M14 7v14M7 14h14"/></svg></button><button class="dx" id="wlClose" aria-label="Close"><svg class="tic" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M7 7l14 14M21 7 7 21"/></svg></button>
   <div class="wmenu" id="wlMenu"></div><div class="wform" id="wlForm"><input id="wlInput" maxlength="40" autocomplete="off"><button id="wlCancel">Cancel</button><button id="wlOk" class="ok">Save</button></div></div>
   <div class="wcols"><span>Symbol</span><span>Last</span><span>Chg%</span></div><div class="res" id="wlRes"></div></div>
