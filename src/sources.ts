@@ -373,7 +373,7 @@ const CHAINS: Record<string, string> = { eth: 'Ethereum', solana: 'Solana', bsc:
 export const chainName = (net: string) => CHAINS[net] ?? net.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 export type Win = 'm5' | 'h1' | 'h6' | 'h24';
 export interface DexStats { chg: Record<Win, number>; vol: Record<Win, number>; buys: Record<Win, number>; sells: Record<Win, number>; created: number; fdv: number }
-export interface DexPool { key: string; net: string; addr: string; base: string; quote: string; name: string; img: string; dex: string; token: string; price: number; chg: number; vol: number; liq: number; mcap: number; st?: DexStats }
+export interface DexPool { key: string; net: string; addr: string; base: string; quote: string; name: string; img: string; dex: string; token: string; price: number; chg: number; vol: number; liq: number; mcap: number; st?: DexStats; dexId?: string }
 /** every pool seen (search, trending, opened), by key */
 export const DEX_POOLS: Record<string, DexPool> = {};
 function gtPools(j: any): DexPool[] {
@@ -389,6 +389,7 @@ function gtPools(j: any): DexPool[] {
       key: `DEX:${net}:${addr}`, net, addr, base: String(bt.symbol ?? nb ?? '?').toUpperCase(), quote: String(qt.symbol ?? (nq ?? '').split(' ')[0] ?? '').toUpperCase(),
       name: String(bt.name ?? ''), img: /^https:\/\//.test(img) ? img : '', dex: String(dx.name ?? r.dex?.data?.id ?? ''), token: String(bt.address ?? ''),
       price, chg: +(a.price_change_percentage?.h24 ?? 0) || 0, vol: +(a.volume_usd?.h24 ?? 0) || 0, liq: +a.reserve_in_usd || 0, mcap: +a.market_cap_usd || +a.fdv_usd || 0,
+      dexId: String(r.dex?.data?.id ?? ''),
     };
     const W: Win[] = ['m5', 'h1', 'h6', 'h24'], per = (o: any, f: (x: any) => number) => Object.fromEntries(W.map(w => [w, f(o?.[w]) || 0])) as Record<Win, number>;
     p.st = { chg: per(a.price_change_percentage, x => +x), vol: per(a.volume_usd, x => +x), buys: per(a.transactions, x => +x?.buys), sells: per(a.transactions, x => +x?.sells), created: Date.parse(a.pool_created_at ?? '') || 0, fdv: +a.fdv_usd || 0 };
@@ -466,11 +467,25 @@ async function gtFetchList(path: string, bg: boolean): Promise<DexPool[]> {
   const v = gtPools(await gtGet(`${GKT}${path}${path.includes('?') ? '&' : '?'}${GT_INC}`, bg)); discCache.set(path, { t: Date.now(), v }); return v;
 }
 const uniq = (a: DexPool[]) => { const s = new Set<string>(); return a.filter(p => !s.has(p.key) && (s.add(p.key), true)); };
-export async function dexDiscover(kind: DiscKind, net: string, win: Win, bg = false): Promise<DexPool[]> {
+/** the DEXs of a chain (Orca, Raydium, Pump.fun …), kept a day on the device so it costs one call per chain */
+export async function chainDexes(net: string): Promise<{ id: string; name: string }[]> {
+  const k = 'pivra_dexes_' + net;
+  try { const c = JSON.parse(localStorage.getItem(k) || 'null'); if (c && Date.now() - c.t < 864e5) return c.v; } catch { /* no storage */ }
+  const j = await gtGet(`${GKT}/networks/${net}/dexes?page=1`);
+  const v = (j?.data ?? []).map((d: any) => ({ id: String(d.id), name: String(d.attributes?.name ?? d.id) }));
+  try { localStorage.setItem(k, JSON.stringify({ t: Date.now(), v })); } catch { /* full */ }
+  return v;
+}
+export async function dexDiscover(kind: DiscKind, net: string, win: Win, bg = false, dexes: string[] = []): Promise<DexPool[]> {
   discBg = bg;
-  const base = net === 'all' ? '/networks' : `/networks/${net}`;
-  if (kind === 'new') return gtList(`${base}/new_pools?page=1`);
-  const pools = await gtList(`${base}/trending_pools?page=1`);
+  const base = net === 'all' ? '/networks' : `/networks/${net}`, only = net !== 'all' && dexes.length ? new Set(dexes) : null;
+  const pick = (a: DexPool[]) => only ? a.filter(p => only.has(p.dexId ?? '')) : a;
+  if (kind === 'new') return pick(await gtList(`${base}/new_pools?page=1`));
+  // a chain's list holds only 20 pools: for up to 3 chosen DEXs also take each DEX's own busiest pools (one call each, cached)
+  const extra = only && only.size <= 3
+    ? (await Promise.all([...only].map(d => gtList(`${base}/dexes/${d}/pools?sort=${kind === 'trending' ? 'h24_tx_count_desc' : 'h24_volume_usd_desc'}&page=1`).catch(() => [] as DexPool[])))).flat()
+    : [];
+  const pools = uniq([...pick(await gtList(`${base}/trending_pools?page=1`)), ...extra]);
   if (kind === 'trending') return pools;
   // gainers, losers and volume come from the same list, keeping only pools with real liquidity (filters out most scams)
   const ok = pools.filter(p => p.liq >= 10000), c = (p: DexPool) => p.st?.chg[win] ?? p.chg, v = (p: DexPool) => p.st?.vol[win] ?? p.vol;
