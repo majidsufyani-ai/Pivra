@@ -1209,7 +1209,7 @@ function symChartSvg() {
   const col = up ? '#26a69a' : '#ef5350', d = cl.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('');
   const base = symRange === '1D' ? (tickers[symKey]?.o ?? cl[0]) : cl[0], by = Math.max(top, Math.min(H - bot, Y(base)));
   const hiI = cl.indexOf(hi), loI = cl.indexOf(lo);
-  const lab = (i: number, v: number, below: boolean) => { const x = Math.max(28, Math.min(W - 28, X(i))); return `<text x="${x}" y="${below ? Y(v) + 15 : Y(v) - 7}" text-anchor="middle">${fmtW(v)}</text>`; };
+  const lab = (i: number, v: number, below: boolean) => { const x = Math.max(36, Math.min(W - 36, X(i))); return `<text x="${x}" y="${below ? Y(v) + 15 : Y(v) - 7}" text-anchor="middle">${fmtW(v)}</text>`; };
   let scrub = '';
   if (symScrub >= 0) { const x = X(symScrub), y = Y(cl[symScrub]); scrub = `<line x1="${x}" x2="${x}" y1="0" y2="${H}" class="sx"/><circle cx="${x}" cy="${y}" r="5" fill="${col}" stroke="var(--s-home)" stroke-width="2"/>`; }
   return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs><linearGradient id="symg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".28"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>`
@@ -1279,7 +1279,7 @@ function paintSymData() {
   const day = symRange === '1D' && symPts.length > 1 ? symPts : [];
   if (day.length) rows.push(["Day's range", `${fmtW(Math.min(...day.map(b => b.l)))} — ${fmtW(Math.max(...day.map(b => b.h)))}`]);
   const yr = symDaily.slice(-365); if (yr.length > 30) rows.push(['52-week range', `${fmtW(Math.min(...yr.map(b => b.l)))} — ${fmtW(Math.max(...yr.map(b => b.h)))}`]);
-  if (symDaily.length > 30) { const ath = Math.max(...symDaily.map(b => b.h)); rows.push(['High (in this history)', fmtW(ath) + ' ' + q]); }
+  if (symDaily.length > 30) { const ath = Math.max(...symDaily.map(b => b.h)), yrs = (symDaily[symDaily.length - 1].t - symDaily[0].t) / (365 * 864e5); rows.push([yrs >= 1.5 ? `Highest (${yrs.toFixed(1)} years)` : 'Highest (listed period)', fmtW(ath) + ' ' + q]); }
   const tr = techRating(symDaily);
   el.innerHTML = `<h3>Key data points</h3>${rows.map(([a, b]) => `<div class="kv"><span>${a}</span><b>${esc(b)}</b></div>`).join('') || '<div class="kv"><span>Loading…</span></div>'}`
     + (tr ? `<h3>Technicals</h3><div class="gwrap">${gaugeSvg(tr.score, tr.label)}<div class="gcount"><span class="dn">Sell ${tr.sell}</span><span>Neutral ${tr.neu}</span><span class="up">Buy ${tr.buy}</span></div><small class="gnote">Daily · moving averages and oscillators</small></div>` : '');
