@@ -643,7 +643,9 @@ export class Drawings implements Overlay {
     ctx.setLineDash([]); ctx.restore(); ctx.globalAlpha = 1;
     if (sel) {
       const r = this.touchUI ? 5 : 4;
-      for (const [x, y] of this.handlesOf(d, v)) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = '#0b0f14'; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = d.s.c; ctx.stroke(); }
+      // while placing, no ring at the crosshair: the blue crosshair already marks the point
+      const lp = d === this.draft ? d.pts[this.placed] : undefined, cx = lp ? { x: v.X(lp.t), y: v.Y(lp.p) } : null;
+      for (const [x, y] of this.handlesOf(d, v)) { if (cx && Math.abs(x - cx.x) < 1.5 && Math.abs(y - cx.y) < 1.5) continue; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = '#0b0f14'; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = d.s.c; ctx.stroke(); }
     }
   }
 
