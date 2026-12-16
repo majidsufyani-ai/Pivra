@@ -636,7 +636,7 @@ function hideHome(anim = true) {
 $('chDown').addEventListener('click', e => { e.stopPropagation(); showHome(); });
 $('homeBtn').addEventListener('click', e => { e.stopPropagation(); if (CELL) parent.postMessage({ pv: 'home' }, '*'); else showHome(); });
 $('homeSearch').addEventListener('click', e => { e.stopPropagation(); openSheet('srch'); });
-$('homeBody').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (r) pick(r.dataset.s!); });
+$('homeBody').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (r) goSym(r.dataset.s!); });
 $('tabs').addEventListener('click', e => { if ($('dock').classList.contains('cl')) { $('dock').classList.remove('cl'); return; } const b = (e.target as HTMLElement).closest<HTMLElement>('[data-t]'); if (!b) return; if (b.dataset.t === tab && tab === 'mk') { $('homeBody').scrollTo({ top: 0, behavior: 'smooth' }); return; } setTab(b.dataset.t as typeof tab); });
 $('mini').addEventListener('click', () => { closeSheets(); hideHome(); });
 $('wlBan').addEventListener('click', () => { setTab('wl'); wlAdding = true; openSheet('srch'); });
@@ -902,7 +902,7 @@ $('discDex').addEventListener('click', e => {
   renderDisc();
 });
 $('discWin').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-w]'); if (b && b.dataset.w !== disc.w) { disc.w = b.dataset.w as Win; renderDisc(true); } });
-$('discRes').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (!r) return; pick(r.dataset.s!); closeSheets(); });
+$('discRes').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (!r) return; goSym(r.dataset.s!); });
 $('wlClose').addEventListener('click', () => closeSheets());
 $('wlAdd').addEventListener('click', () => { wlAdding = true; openSheet('srch'); });
 $('wlEdit').addEventListener('click', () => { wlEdit = !wlEdit; renderWl(); });
@@ -925,7 +925,7 @@ $('wlRes').addEventListener('click', e => {
   const d = el.closest<HTMLElement>('[data-del]'); if (d) { wlDelete(d.dataset.del!); return; }
   if (wlEdit || Date.now() - swipedAt < 400) return;
   if (openSw) { closeSwipe(); return; }
-  const r = el.closest<HTMLElement>('[data-s]'); if (r) { pick(r.dataset.s!); closeSheets(); }
+  const r = el.closest<HTMLElement>('[data-s]'); if (r) goSym(r.dataset.s!);
 });
 // drag to reorder (edit mode): hold the ≡ handle and move
 {
@@ -1140,3 +1140,195 @@ $('laySym').addEventListener('change', e => { setLayout({ ...getLayout(), sym: (
 $('layCross').addEventListener('change', e => { setLayout({ ...getLayout(), cross: (e.target as HTMLInputElement).checked }); if (CELL) parent.postMessage({ pv: 'sync' }, '*'); });
 $('setBtn').addEventListener('click', renderLayout);
 renderLayout();
+
+// ================= Coin page: opens from the lists like a sheet (price, line chart by range, key data, technicals, other markets) =================
+type SymRange = '1D' | '1W' | '1M' | '3M' | 'YTD' | '1Y' | '5Y' | 'All';
+const SYM_RANGES: { id: SymRange; span: number; tfs: string[]; label: string }[] = [
+  { id: '1D', span: 864e5, tfs: ['5m', '15m', '1h'], label: 'today' },
+  { id: '1W', span: 7 * 864e5, tfs: ['1h', '4h'], label: 'past week' },
+  { id: '1M', span: 30 * 864e5, tfs: ['4h', '1h', '1d'], label: 'past month' },
+  { id: '3M', span: 91 * 864e5, tfs: ['1d'], label: 'past 3 months' },
+  { id: 'YTD', span: 0, tfs: ['1d'], label: 'year to date' },
+  { id: '1Y', span: 365 * 864e5, tfs: ['1d'], label: 'past year' },
+  { id: '5Y', span: 5 * 365 * 864e5, tfs: ['1w', '1d'], label: 'past 5 years' },
+  { id: 'All', span: Infinity, tfs: ['1w', '1d'], label: 'all time' },
+];
+const symBarCache = new Map<string, { t: number; b: Bar[] }>();
+async function symBars(k: string, tfs: string[]): Promise<Bar[]> {
+  const { src, sym } = parseSym(k);
+  const tf = tfs.find(t => canTf(src, t)) ?? tfs[tfs.length - 1];
+  const ck = k + '|' + tf, c = symBarCache.get(ck);
+  if (c && Date.now() - c.t < 60000) return c.b;
+  const b = await src.klines(sym, tf); symBarCache.set(ck, { t: Date.now(), b }); return b;
+}
+const coinName = (k: string) => isDex(k) ? (DEX_POOLS[k]?.base ?? nameOf(k)) : (topList.find(c => c.s === nameOf(k))?.n ?? nameOf(k));
+let symKey = '', symRange: SymRange = '1D', symPts: Bar[] = [], symScrub = -1, symTab: 'ov' | 'mk' = 'ov', symDaily: Bar[] = [], symReq = 0;
+const symStar = () => `<svg viewBox="0 0 28 28" fill="${wlCur().items.includes(symKey) ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="m14 4 3 6.3 6.8.8-5 4.7 1.3 6.8L14 19.3 7.9 22.6l1.3-6.8-5-4.7 6.8-.8z"/></svg>`;
+function openSym(k: string) {
+  if (sheetBusy) return;
+  symKey = k; symRange = '1D'; symTab = 'ov'; symPts = []; symDaily = []; symScrub = -1;
+  const s = $('symS'), d = $('symDim');
+  renderSymHead(); renderSymBody(); s.classList.add('open'); d.classList.add('open'); $('symBody').scrollTop = 0;
+  if (!calm()) {
+    s.animate([{ transform: 'translateY(100%)' }, { transform: 'translateY(0)' }], { duration: 440, easing: SHEET_EASE });
+    d.animate([{ opacity: 0 }, { opacity: .45 }], { duration: 440, easing: SHEET_EASE, fill: 'forwards' });
+  } else d.style.opacity = '.45';
+  loadSymRange(); loadSymDaily();
+}
+function closeSym(anim = true) {
+  const s = $('symS'), d = $('symDim'); if (!s.classList.contains('open')) return;
+  const done = () => { s.classList.remove('open'); d.classList.remove('open'); d.getAnimations().forEach(a => a.cancel()); d.style.opacity = ''; s.style.transform = ''; symKey = ''; };
+  if (!anim || calm()) { done(); return; }
+  const from = s.style.transform || 'translateY(0)';
+  s.animate([{ transform: from }, { transform: 'translateY(100%)' }], { duration: 320, easing: SHEET_EASE }).onfinish = done;
+  d.getAnimations().forEach(a => a.cancel()); d.animate([{ opacity: .45 }, { opacity: 0 }], { duration: 320, easing: SHEET_EASE, fill: 'forwards' });
+}
+/** the coin page's full chart button: the page steps aside and the chart rises */
+function symToChart() { const k = symKey; closeSym(false); pick(k); }
+function renderSymHead() {
+  const k = symKey, ex = isDex(k) ? `${DEX_POOLS[k]?.dex ?? 'DEX'} · ${chainName(parseSym(k).sym.split(':')[0])}` : exOf(k).name;
+  $('symHead').innerHTML = `${logo(nameOf(k), 'ic', imgOf(k))}<span class="nm"><b>${esc(coinName(k))}${isDex(k) ? '' : ` / ${esc(quoteOf(k))}`}</b><small>${esc(nameOf(k))}${isDex(k) ? '' : esc(quoteOf(k))} · ${esc(ex)}</small></span>`
+    + `<button class="symb" data-sa="star" aria-label="Watchlist">${symStar()}</button><button class="symb" data-sa="close" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>`;
+}
+function symPriceHtml() {
+  const k = symKey, t = tickers[k], r = SYM_RANGES.find(x => x.id === symRange)!;
+  let p = t?.c ?? symPts[symPts.length - 1]?.c ?? 0, base = 0, lbl = r.label;
+  if (symScrub >= 0 && symPts[symScrub]) { p = symPts[symScrub].c; base = symPts[0].c; lbl = new Date(symPts[symScrub].t).toLocaleString('en-US', { month: 'short', day: 'numeric', ...(symRange === '1D' || symRange === '1W' ? { hour: '2-digit', minute: '2-digit' } : { year: 'numeric' }) }); }
+  else if (symRange === '1D') base = t?.o ?? symPts[0]?.o ?? 0;
+  else base = symPts[0]?.c ?? 0;
+  const d = base ? p - base : 0, pc = base ? d / base * 100 : 0, cls = d < 0 ? 'dn' : 'up';
+  return `<div class="symprice"><b>${p ? fmtW(p) : '—'}</b><small>${isDex(k) ? 'USD' : esc(quoteOf(k))}</small></div>`
+    + `<div class="symchg ${cls}">${base ? `${fmtD(d, p)} (${d >= 0 ? '+' : '−'}${Math.abs(pc).toFixed(2)}%)` : ''} <span>${esc(lbl)}</span></div>`;
+}
+function symChartSvg() {
+  const pts = symPts, el = $('symChart'), W = el.clientWidth || 360, H = 230;
+  if (pts.length < 2) return `<div class="symload">${symPts === symFail ? 'Could not load the chart' : 'Loading…'}</div>`;
+  const cl = pts.map(b => b.c), lo = Math.min(...cl), hi = Math.max(...cl), r = hi - lo || 1, top = 18, bot = 22;
+  const X = (i: number) => i / (pts.length - 1) * W, Y = (v: number) => top + (1 - (v - lo) / r) * (H - top - bot);
+  const up = symRange === '1D' ? (tickers[symKey] ? tickers[symKey].c >= tickers[symKey].o : cl[cl.length - 1] >= cl[0]) : cl[cl.length - 1] >= cl[0];
+  const col = up ? '#26a69a' : '#ef5350', d = cl.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('');
+  const base = symRange === '1D' ? (tickers[symKey]?.o ?? cl[0]) : cl[0], by = Math.max(top, Math.min(H - bot, Y(base)));
+  const hiI = cl.indexOf(hi), loI = cl.indexOf(lo);
+  const lab = (i: number, v: number, below: boolean) => { const x = Math.max(28, Math.min(W - 28, X(i))); return `<text x="${x}" y="${below ? Y(v) + 15 : Y(v) - 7}" text-anchor="middle">${fmtW(v)}</text>`; };
+  let scrub = '';
+  if (symScrub >= 0) { const x = X(symScrub), y = Y(cl[symScrub]); scrub = `<line x1="${x}" x2="${x}" y1="0" y2="${H}" class="sx"/><circle cx="${x}" cy="${y}" r="5" fill="${col}" stroke="var(--s-home)" stroke-width="2"/>`; }
+  return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs><linearGradient id="symg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".28"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>`
+    + `<line x1="0" x2="${W}" y1="${by}" y2="${by}" class="sbase"/>`
+    + `<path d="${d}L${W},${H}L0,${H}Z" fill="url(#symg)"/><path d="${d}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>`
+    + `<g class="shl">${lab(hiI, hi, false)}${lab(loI, lo, true)}</g>${scrub}`
+    + (symScrub < 0 ? `<circle cx="${W}" cy="${Y(cl[cl.length - 1])}" r="4" fill="${col}"/>` : '') + `</svg>`;
+}
+const symFail: Bar[] = [];
+async function loadSymRange() {
+  const my = ++symReq, r = SYM_RANGES.find(x => x.id === symRange)!;
+  symPts = []; paintSymChart();
+  try {
+    const b = await symBars(symKey, r.tfs); if (my !== symReq) return;
+    const now = Date.now(), from = r.id === 'YTD' ? new Date(new Date().getFullYear(), 0, 1).getTime() : now - r.span;
+    symPts = b.filter(x => x.t >= from); if (symPts.length < 2) symPts = b.slice(-Math.min(b.length, 300));
+  } catch { if (my === symReq) symPts = symFail; }
+  if (my === symReq) { paintSymChart(); paintSymPrice(); if (symRange === '1D') paintSymData(); }
+}
+async function loadSymDaily() {
+  const k = symKey;
+  try { const b = await symBars(k, ['1d']); if (k !== symKey) return; symDaily = b; paintSymData(); } catch { /* the page works without it */ }
+}
+const paintSymChart = () => { const el = document.getElementById('symChart'); if (el) el.innerHTML = symChartSvg(); };
+const paintSymPrice = () => { const el = document.getElementById('symPx'); if (el) el.innerHTML = symPriceHtml(); };
+/** a TradingView-style rating from the daily candles: moving averages and oscillators vote buy / sell / neutral */
+function techRating(b: Bar[]) {
+  const c = b.map(x => x.c); if (c.length < 30) return null;
+  const last = c[c.length - 1]; let buy = 0, sell = 0, neu = 0;
+  const vote = (v: number) => { if (v > 0) buy++; else if (v < 0) sell++; else neu++; };
+  const sma = (n: number) => c.length >= n ? c.slice(-n).reduce((a, v) => a + v, 0) / n : NaN;
+  const ema = (n: number) => { if (c.length < n) return NaN; const k = 2 / (n + 1); let e = c.slice(0, n).reduce((a, v) => a + v, 0) / n; for (let i = n; i < c.length; i++) e = c[i] * k + e * (1 - k); return e; };
+  for (const n of [10, 20, 30, 50, 100, 200]) for (const m of [sma(n), ema(n)]) if (!isNaN(m)) vote(last > m ? 1 : last < m ? -1 : 0);
+  // RSI 14
+  let g = 0, l = 0; for (let i = c.length - 14; i < c.length; i++) { const d = c[i] - c[i - 1]; if (d > 0) g += d; else l -= d; }
+  const rsi = l === 0 ? 100 : 100 - 100 / (1 + g / l); vote(rsi < 30 ? 1 : rsi > 70 ? -1 : 0);
+  // MACD 12/26/9
+  const emaArr = (src: number[], n: number) => { const k = 2 / (n + 1), out: number[] = []; let e = src[0]; for (const v of src) { e = v * k + e * (1 - k); out.push(e); } return out; };
+  const e12 = emaArr(c, 12), e26 = emaArr(c, 26), macd = e12.map((v, i) => v - e26[i]), sig = emaArr(macd, 9);
+  vote(macd[macd.length - 1] > sig[sig.length - 1] ? 1 : -1);
+  // Stochastic %K 14
+  const w = b.slice(-14), hh = Math.max(...w.map(x => x.h)), ll = Math.min(...w.map(x => x.l)), k = hh > ll ? (last - ll) / (hh - ll) * 100 : 50;
+  vote(k < 20 ? 1 : k > 80 ? -1 : 0);
+  // Momentum 10
+  vote(Math.sign(last - c[c.length - 11]));
+  const n = buy + sell + neu, score = (buy - sell) / n;
+  const label = score <= -0.5 ? 'Strong sell' : score < -0.1 ? 'Sell' : score <= 0.1 ? 'Neutral' : score < 0.5 ? 'Buy' : 'Strong buy';
+  return { buy, sell, neu, score, label };
+}
+function gaugeSvg(score: number, label: string) {
+  const a = Math.PI * (1 - (score + 1) / 2), cx = 120, cy = 110, R = 86;
+  const nx = cx + Math.cos(a) * (R - 14), ny = cy - Math.sin(a) * (R - 14);
+  const arc = (a0: number, a1: number, col: string) => `<path d="M${cx + Math.cos(a0) * R},${cy - Math.sin(a0) * R} A${R},${R} 0 0 1 ${cx + Math.cos(a1) * R},${cy - Math.sin(a1) * R}" stroke="${col}" stroke-width="7" fill="none" stroke-linecap="round"/>`;
+  const col = score < -0.1 ? '#ef5350' : score > 0.1 ? '#26a69a' : 'var(--t-4)';
+  return `<svg viewBox="0 0 240 150" class="gauge">${arc(Math.PI, Math.PI * .62, '#ef5350')}${arc(Math.PI * .6, Math.PI * .4, 'var(--s-3a)')}${arc(Math.PI * .38, 0, '#26a69a')}`
+    + `<text x="16" y="138" class="gl">Strong sell</text><text x="224" y="138" text-anchor="end" class="gl">Strong buy</text><text x="${cx}" y="14" text-anchor="middle" class="gl">Neutral</text>`
+    + `<line x1="${cx}" y1="${cy}" x2="${nx}" y2="${ny}" stroke="var(--t-hi)" stroke-width="3" stroke-linecap="round"/><circle cx="${cx}" cy="${cy}" r="6" fill="var(--t-hi)"/>`
+    + `<text x="${cx}" y="142" text-anchor="middle" class="gv" fill="${col}">${label}</text></svg>`;
+}
+const fmtBig = (v: number) => v >= 1e12 ? (v / 1e12).toFixed(2) + 'T' : v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(2) + 'K' : v.toFixed(2);
+function paintSymData() {
+  const el = document.getElementById('symData'); if (!el || symTab !== 'ov') return;
+  const k = symKey, t = tickers[k], q = isDex(k) ? 'USD' : quoteOf(k), rows: [string, string][] = [];
+  const top = topList.findIndex(c => c.s === nameOf(k)), cap = top >= 0 ? topList[top].m : 0;
+  if (cap) rows.push(['Market cap', '$' + fmtBig(cap)], ['Rank', '#' + (top + 1)]);
+  if (t) rows.push(['Volume (24h)', fmtBig(t.v) + ' ' + q], ['Open (24h)', fmtW(t.o) + ' ' + q]);
+  const day = symRange === '1D' && symPts.length > 1 ? symPts : [];
+  if (day.length) rows.push(["Day's range", `${fmtW(Math.min(...day.map(b => b.l)))} — ${fmtW(Math.max(...day.map(b => b.h)))}`]);
+  const yr = symDaily.slice(-365); if (yr.length > 30) rows.push(['52-week range', `${fmtW(Math.min(...yr.map(b => b.l)))} — ${fmtW(Math.max(...yr.map(b => b.h)))}`]);
+  if (symDaily.length > 30) { const ath = Math.max(...symDaily.map(b => b.h)); rows.push(['High (in this history)', fmtW(ath) + ' ' + q]); }
+  const tr = techRating(symDaily);
+  el.innerHTML = `<h3>Key data points</h3>${rows.map(([a, b]) => `<div class="kv"><span>${a}</span><b>${esc(b)}</b></div>`).join('') || '<div class="kv"><span>Loading…</span></div>'}`
+    + (tr ? `<h3>Technicals</h3><div class="gwrap">${gaugeSvg(tr.score, tr.label)}<div class="gcount"><span class="dn">Sell ${tr.sell}</span><span>Neutral ${tr.neu}</span><span class="up">Buy ${tr.buy}</span></div><small class="gnote">Daily · moving averages and oscillators</small></div>` : '');
+}
+function symMarketsHtml() {
+  const base = nameOf(symKey);
+  const list = all.filter(s => nameOf(s) === base).sort((a, b) => vol(b) - vol(a)).slice(0, 30);
+  if (!list.length) return '<div class="empty">No other markets found</div>';
+  return list.map(s => { const t = tickers[s], p = t && t.o ? (t.c - t.o) / t.o * 100 : 0;
+    return `<button class="smr${s === symKey ? ' cur' : ''}" data-sm="${esc(s)}"><span class="ex ex-${exOf(s).id}">${exOf(s).name}</span><span class="q">${esc(base)}/${esc(quoteOf(s))}</span><span class="p">${t ? fmtW(t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span></button>`; }).join('');
+}
+function renderSymBody() {
+  $('symBody').innerHTML = `<div id="symPx">${symPriceHtml()}</div><div class="symchart" id="symChart"></div>`
+    + `<div class="symranges">${SYM_RANGES.map(r => `<button data-sr="${r.id}" class="${r.id === symRange ? 'on' : ''}">${r.id}</button>`).join('')}<button data-sa="full" class="symfull" aria-label="Full chart"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button></div>`
+    + `<button class="symopen" data-sa="full">Open chart</button>`
+    + `<div class="symtabs"><button data-st="ov" class="${symTab === 'ov' ? 'on' : ''}">Overview</button>${isDex(symKey) ? '' : `<button data-st="mk" class="${symTab === 'mk' ? 'on' : ''}">Markets</button>`}</div>`
+    + (symTab === 'ov' ? '<div id="symData"></div>' : `<div class="smlist">${symMarketsHtml()}</div>`);
+  paintSymChart(); paintSymData();
+}
+$('symS').addEventListener('click', e => {
+  const el = e.target as HTMLElement;
+  const sa = el.closest<HTMLElement>('[data-sa]')?.dataset.sa, sr = el.closest<HTMLElement>('[data-sr]')?.dataset.sr as SymRange | undefined;
+  const st = el.closest<HTMLElement>('[data-st]')?.dataset.st as 'ov' | 'mk' | undefined, sm = el.closest<HTMLElement>('[data-sm]')?.dataset.sm;
+  if (sa === 'close') closeSym();
+  else if (sa === 'full') symToChart();
+  else if (sa === 'star') { if (wlCur().items.includes(symKey)) { wlRemove(symKey); toast(`Removed from ${wlCur().name}`); } else wlAdd(symKey); renderSymHead(); paintBanner(); }
+  else if (sr && sr !== symRange) { symRange = sr; symScrub = -1; for (const b of document.querySelectorAll<HTMLElement>('#symS [data-sr]')) b.classList.toggle('on', b.dataset.sr === sr); paintSymPrice(); loadSymRange(); }
+  else if (st && st !== symTab) { symTab = st; renderSymBody(); }
+  else if (sm && sm !== symKey) { symKey = sm; symPts = []; symDaily = []; symTab = 'ov'; renderSymHead(); renderSymBody(); loadSymRange(); loadSymDaily(); $('symBody').scrollTop = 0; }
+});
+$('symDim').addEventListener('click', () => closeSym());
+// touch the line chart: the header shows the price and time under the finger
+{
+  const at = (e: PointerEvent) => { const el = $('symChart'), r = el.getBoundingClientRect(); return Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (symPts.length - 1)); };
+  let on = false;
+  $('symS').addEventListener('pointerdown', e => { if (!(e.target as HTMLElement).closest('#symChart') || symPts.length < 2) return; on = true; symScrub = at(e); paintSymChart(); paintSymPrice(); });
+  addEventListener('pointermove', e => { if (!on) return; const i = at(e); if (i !== symScrub) { symScrub = i; paintSymChart(); paintSymPrice(); } });
+  const end = () => { if (!on) return; on = false; symScrub = -1; paintSymChart(); paintSymPrice(); };
+  addEventListener('pointerup', end); addEventListener('pointercancel', end);
+}
+// pull the page down to close it (from the top bar, or anywhere once the content is scrolled to the top)
+{
+  const s = $('symS'); let y0 = 0, dy = 0, t0 = 0, drag = false;
+  s.addEventListener('touchstart', e => { if ((e.target as HTMLElement).closest('#symChart')) return; const head = (e.target as HTMLElement).closest('.symgrab,#symHead'); if (!head && $('symBody').scrollTop > 0) return; y0 = e.touches[0].clientY; dy = 0; t0 = Date.now(); drag = true; }, { passive: true });
+  s.addEventListener('touchmove', e => { if (!drag) return; dy = Math.max(0, e.touches[0].clientY - y0); if (dy > 4) { s.style.transform = `translateY(${dy}px)`; $('symDim').style.opacity = String(.45 * Math.max(0, 1 - dy / 500)); } }, { passive: true });
+  s.addEventListener('touchend', () => { if (!drag) return; drag = false; const fast = dy > 60 && Date.now() - t0 < 250;
+    if (dy > 140 || fast) closeSym(); else if (dy > 0) { s.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }], { duration: 260, easing: SHEET_EASE }); s.style.transform = ''; $('symDim').style.opacity = ''; } });
+}
+// live price while the page is open
+setInterval(() => { if (symKey && symScrub < 0) { paintSymPrice(); if (symRange === '1D' && symPts.length > 1 && tickers[symKey]) { const p = tickers[symKey].c, last = symPts[symPts.length - 1]; if (last.c !== p) { last.c = p; paintSymChart(); } } } }, 1500);
+/** tapping a coin in the markets, watchlist or discover pages opens its coin page; elsewhere it goes straight to the chart */
+function goSym(k: string) { if (homeOpen() && !CELL) openSym(k); else { pick(k); closeSheets(); } }
