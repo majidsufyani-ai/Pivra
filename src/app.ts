@@ -74,8 +74,12 @@ const chart = new Chart($('chart'));
 const hex = (c: string) => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
 const toHex = (a: number[]) => '#' + a.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
 const mixC = (a: string, b: string, t: number) => { const x = hex(a), y = hex(b); return toHex(x.map((v, i) => v + (y[i] - v) * t)); };
-function applyShade(pct: number) {
-  const t = pct / 100, bg = mixC('#ffffff', '#161a25', t);
+type Theme = 'navy' | 'black' | 'light';
+const THEME_BG: Record<Theme, string> = { navy: '#131722', black: '#000000', light: '#ffffff' };
+/** the app's look: dark navy, pure black or light (day); the chart takes the same background */
+function applyTheme(th: Theme) {
+  const bg = THEME_BG[th] ?? THEME_BG.navy;
+  document.documentElement.classList.toggle('th-black', th === 'black'); document.documentElement.classList.toggle('th-light', th === 'light');
   const [r, g, b] = hex(bg), lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255, light = lum > 0.5;
   const toward = light ? '#000000' : '#ffffff';
   chart.theme = {
@@ -90,8 +94,12 @@ function applyShade(pct: number) {
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg);
   chart.invalidate();
 }
-let bgShade = store.get<number>('bgshade', 100);
-applyShade(bgShade);
+// older saves had a white→dark slider: a light setting carries over as the light theme
+let theme: Theme = store.get<Theme | null>('theme', null) ?? (store.get<number>('bgshade', 100) < 50 ? 'light' : 'navy');
+applyTheme(theme);
+// every chart frame follows a theme change made anywhere
+addEventListener('storage', e => { if (e.key === sk('theme') && e.newValue) { try { theme = JSON.parse(e.newValue); applyTheme(theme); paintThemes(); } catch { /* ignore */ } } });
+function paintThemes() { for (const b of document.querySelectorAll<HTMLElement>('#thGrid [data-th]')) b.classList.toggle('on', b.dataset.th === theme); }
 (window as any).__chart = chart;
 const drawings = mountDrawingUI(chart, store, m => toast(m));
 // mobile (TradingView look): the chart is a rounded card, the glass buttons sit on black below it
@@ -303,9 +311,9 @@ $('gotoDate').addEventListener('change', async e => {
 });
 $('tfBtn').addEventListener('click', () => openSheet('tfS'));
 $('tfClose').addEventListener('click', () => closeSheets());
-$('setBtn').addEventListener('click', () => { ($('bgShade') as HTMLInputElement).value = String(bgShade); $('bgVal').textContent = bgShade + '%'; openSheet('setS'); });
+$('setBtn').addEventListener('click', () => { paintThemes(); openSheet('setS'); });
 $('setClose').addEventListener('click', () => closeSheets());
-$('bgShade').addEventListener('input', e => { bgShade = +(e.target as HTMLInputElement).value; $('bgVal').textContent = bgShade + '%'; applyShade(bgShade); store.set('bgshade', bgShade); });
+$('thGrid').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-th]'); if (!b) return; theme = b.dataset.th as Theme; store.set('theme', theme); applyTheme(theme); paintThemes(); });
 $('latest').addEventListener('click', () => chart.scrollToLatest());
 
 // search
@@ -585,7 +593,7 @@ function setTab(t: typeof tab) {
   wlLive(false); clearInterval(discTimer);
   if (t === 'wl') { wlEdit = false; $('wlMenu').classList.remove('show'); $('wlForm').classList.remove('show'); $('wlS').classList.add('pg', 'open'); renderWl(); wlLive(true); }
   else if (t === 'disc') { $('discS').classList.add('pg', 'open'); renderDexChips(); renderDisc(); discTimer = window.setInterval(() => renderDisc(true), 120000); }
-  else if (t === 'menu') { ($('bgShade') as HTMLInputElement).value = String(bgShade); $('bgVal').textContent = bgShade + '%'; renderLayout(); $('setS').classList.add('pg', 'open'); }
+  else if (t === 'menu') { paintThemes(); renderLayout(); $('setS').classList.add('pg', 'open'); }
   else renderHome();
   paintBanner();
 }
