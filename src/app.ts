@@ -324,6 +324,7 @@ async function loadAll() {
     return Object.keys(list).map(sym => keyOf(src, sym));
   }));
   const keys = res.flatMap(r => r.status === 'fulfilled' ? r.value : []);
+  if (keys.length && homeOpen() && !$('homeBody').querySelector('.row')) setTimeout(renderHome, 0);
   if (keys.length) { const first = !all.length; all = keys.sort((a, b) => vol(b) - vol(a)); if (first) setTimeout(eyePeers, 0); paintPrice(); if ($('srch').classList.contains('open')) { if ($('res').querySelector('[data-s]')) queueRows(); else renderRes(); } }
 }
 const POPULAR = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'TRX', 'AVAX', 'LINK', 'TON', 'SUI', 'DOT', 'LTC', 'SHIB', 'PEPE', 'NEAR', 'APT', 'ARB', 'OP'];
@@ -435,7 +436,7 @@ $('q').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Ente
 $('res').addEventListener('click', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (!r) return; if (wlAdding) { wlAdd(r.dataset.s!); wlAdding = false; openWl(); return; } pick(r.dataset.s!); closeSheets(); });
 $('veil').addEventListener('click', () => { if (document.querySelector('#dText.open,#dPick.open')) return; closeSheets(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); else if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); openSheet('srch'); } });
-function pick(s: string, remote = false) { if (s === state.symbol) return; if (CELL && !remote) parent.postMessage({ pv: 'sym', s }, '*'); saveTf(); setTimeout(wlStar, 0); setTimeout(eyePeers, 0); state.symbol = s; store.set('symbol', s); if (tfBy[s] && parseTf(tfBy[s])) { state.tf = tfBy[s]; store.set('tf', state.tf); } drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
+function pick(s: string, remote = false) { hideHome(); if (s === state.symbol) return; if (CELL && !remote) parent.postMessage({ pv: 'sym', s }, '*'); saveTf(); setTimeout(wlStar, 0); setTimeout(eyePeers, 0); state.symbol = s; store.set('symbol', s); if (tfBy[s] && parseTf(tfBy[s])) { state.tf = tfBy[s]; store.set('tf', state.tf); } drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
 function subTicker() {
   if (stopTick) stopTick();
   const key = state.symbol, { src, sym } = cur();
@@ -449,6 +450,57 @@ function subTicker() {
 }
 
 renderTfs(); load(); loadAll(); subTicker(); setInterval(loadAll, 60000);
+
+// ================= Markets home: the first screen (not a chart) — CEX and DEX tabs; tap a market to open its chart =================
+let homeTab: 'ex' | 'dex' = store.get<string>('home', 'ex') === 'dex' ? 'dex' : 'ex';
+const homeOpen = () => $('home').classList.contains('open');
+function homeCard(s: string) {
+  const t = tickers[s], p = t && t.o ? (t.c - t.o) / t.o * 100 : 0;
+  return `<button class="hcard" data-s="${esc(s)}"><span class="n">${logo(nameOf(s))}${esc(nameOf(s))}</span><span class="p">${t ? fmtW(t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span></button>`;
+}
+/** one market per coin (the busiest), USDT pairs, no stablecoins */
+function cexCoins() {
+  const seen = new Set<string>(), out: string[] = [];
+  for (const s of all) { const b = nameOf(s), q = quoteOf(s); if (q !== 'USDT' || STABLE.has(b) || seen.has(b)) continue; seen.add(b); out.push(s); }
+  return out;
+}
+let homeReq = 0;
+async function renderHome() {
+  if (!homeOpen()) return;
+  for (const b of document.querySelectorAll<HTMLElement>('#homeSeg [data-h]')) b.classList.toggle('on', b.dataset.h === homeTab);
+  const box = $('homeBody'), my = ++homeReq;
+  if (homeTab === 'ex') {
+    const coins = cexCoins(); if (!coins.length) { box.innerHTML = '<div class="empty">Loading markets…</div>'; return; }
+    const chg = (s: string) => { const t = tickers[s]; return t && t.o ? (t.c - t.o) / t.o : 0; };
+    const liquid = coins.filter(s => vol(s) >= 1e6);
+    const major = POPULAR.map(b => coins.find(s => nameOf(s) === b)).filter(Boolean).slice(0, 6) as string[];
+    const up = [...liquid].sort((a, z) => chg(z) - chg(a)).slice(0, 10), dn = [...liquid].sort((a, z) => chg(a) - chg(z)).slice(0, 10);
+    box.innerHTML = `<div class="hsec">Majors</div><div class="hcards">${major.map(homeCard).join('')}</div>`
+      + `<div class="hsec">Top volume</div>${coins.slice(0, 10).map(rowHtml).join('')}`
+      + `<div class="hsec">Top gainers · 24h</div>${up.map(rowHtml).join('')}`
+      + `<div class="hsec">Top losers · 24h</div>${dn.map(rowHtml).join('')}`;
+  } else {
+    if (!box.querySelector('.drow')) box.innerHTML = '<div class="empty">Loading on-chain markets…</div>';
+    try {
+      const list = await dexDiscover('trending', 'all', 'h24'); if (my !== homeReq || homeTab !== 'dex') return;
+      const w = disc.w; disc.w = 'h24';
+      const html = `<div class="hsec">🔥 Trending on-chain <button data-go="disc">See all</button></div>${list.slice(0, 15).map(discRow).join('')}`;
+      disc.w = w; box.innerHTML = html;
+    } catch { if (my === homeReq) box.innerHTML = '<div class="empty">Could not reach the on-chain data service — try again in a moment</div>'; }
+  }
+}
+function showHome() { if (CELL) return; closeSheets(); $('home').classList.add('open'); renderHome(); }
+function hideHome() { $('home').classList.remove('open'); }
+$('homeBtn').addEventListener('click', e => { e.stopPropagation(); showHome(); });
+$('homeSeg').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-h]'); if (!b) return; homeTab = b.dataset.h as 'ex' | 'dex'; store.set('home', homeTab); $('homeBody').scrollTop = 0; renderHome(); });
+$('homeSearch').addEventListener('click', e => { e.stopPropagation(); setMkt(homeTab); openSheet('srch'); });
+$('homeBody').addEventListener('click', e => {
+  const el = e.target as HTMLElement;
+  if (el.closest('[data-go="disc"]')) { hideHome(); openDisc(); return; }
+  const r = el.closest<HTMLElement>('[data-s]'); if (!r) return; hideHome(); pick(r.dataset.s!);
+});
+// the app opens on the home screen; it refreshes itself when prices arrive
+showHome(); setInterval(() => { if (homeOpen() && homeTab === 'ex') renderHome(); }, 15000);
 
 // ---------- market cap axis ----------
 const USD_QUOTES = new Set(['USDT', 'USDC', 'FDUSD', 'TUSD', 'USD1', 'DAI']);
