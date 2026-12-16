@@ -53,7 +53,7 @@ export function mountGrid(onMsg: (m: any, from: number) => boolean) {
   const frames: HTMLIFrameElement[] = [];
   for (let k = 1; k <= L.n; k++) {
     const f = document.createElement('iframe');
-    f.src = `${location.pathname}?cell=${k}`; f.title = `Chart ${k}`;
+    f.src = `${location.pathname}?cell=${k}&b=${encodeURIComponent(document.lastModified)}`; // the page's own date: frames never run an older cached build f.title = `Chart ${k}`;
     if (L.areas) f.style.gridArea = 'abcdef'[k - 1];
     g.appendChild(f); frames.push(f);
   }
