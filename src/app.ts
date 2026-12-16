@@ -476,6 +476,8 @@ function top100(): [string, string][] {
   const out: [string, string][] = [], seen = new Set<string>();
   if (topList.length) for (const c of topList) {
     const k = by.get(c.s); if (!k || seen.has(c.s) || STABLE.has(c.s) || HOME_SKIP.test(c.s)) continue;
+    // dollar-pegged tokens (stablecoins and yield dollars) stay off the list
+    const px = tickers[k]?.c ?? 0; if (px > 0.9 && px < 1.3 && (/usd|dollar|stables|euro/i.test(c.n) || /^(GHO|U|USAT|USDY)$/.test(c.s))) continue;
     seen.add(c.s); out.push([k, c.n]); if (out.length >= 100) break;
   }
   else for (const k of cexCoins().slice(0, 100)) out.push([k, nameOf(k)]);
