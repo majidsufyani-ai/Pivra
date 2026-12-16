@@ -458,10 +458,12 @@ function homeCard(s: string) {
   const t = tickers[s], p = t && t.o ? (t.c - t.o) / t.o * 100 : 0;
   return `<button class="hcard" data-s="${esc(s)}"><span class="n">${logo(nameOf(s))}${esc(nameOf(s))}</span><span class="p">${t ? fmtW(t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span></button>`;
 }
+// leveraged tokens (BTC3L, ETH5S, …UP/DOWN) and more stablecoins stay off the home lists
+const HOME_SKIP = /(\d+[LS]|UP|DOWN|BULL|BEAR)$|^(RLUSD|USDG|PYUSD|USDS|USD0|USDD|FRAX|LUSD|GUSD|EURC|USDQ)$/;
 /** one market per coin (the busiest), USDT pairs, no stablecoins */
 function cexCoins() {
   const seen = new Set<string>(), out: string[] = [];
-  for (const s of all) { const b = nameOf(s), q = quoteOf(s); if (q !== 'USDT' || STABLE.has(b) || seen.has(b)) continue; seen.add(b); out.push(s); }
+  for (const s of all) { const b = nameOf(s), q = quoteOf(s); if (q !== 'USDT' || STABLE.has(b) || HOME_SKIP.test(b) || seen.has(b)) continue; seen.add(b); out.push(s); }
   return out;
 }
 let homeReq = 0;
