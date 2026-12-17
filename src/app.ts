@@ -1495,8 +1495,8 @@ function closeCMenu() { $('cMenu').classList.remove('open'); }
 // ---- Compare symbol (TradingView-style): other coins drawn on the price chart, all starting from the first candle on screen ----
 var cmpAdding = false;
 const CMP_COL = ['#f7931a', '#2962ff', '#e91e63', '#00bcd4', '#9c27b0'];
-interface Cmp { k: string; col: string; byT: Map<number, number>; tf: string; busy: boolean }
-const cmps: Cmp[] = store.get<string[]>('cmp', []).map((k, i) => ({ k, col: CMP_COL[i % CMP_COL.length], byT: new Map(), tf: '', busy: false }));
+interface Cmp { k: string; col: string; byT: Map<number, number>; tf: string; busy: boolean; minT: number; done: boolean }
+const cmps: Cmp[] = store.get<string[]>('cmp', []).map((k, i) => ({ k, col: CMP_COL[i % CMP_COL.length], byT: new Map(), tf: '', busy: false, minT: Infinity, done: false }));
 const cmpSave = () => store.set('cmp', cmps.map(c => c.k));
 async function cmpLoad(c: Cmp, force = false) {
   if (c.busy || (!force && c.tf === state.tf && c.byT.size)) return;
@@ -1504,16 +1504,40 @@ async function cmpLoad(c: Cmp, force = false) {
   try {
     const { src, sym } = parseSym(c.k), bars = await loadBars(src, sym, tf);
     if (tf !== state.tf) return;
-    c.byT = new Map(bars.map(b => [b.t, b.c])); c.tf = tf; chart.invalidate(); paintCmp();
+    c.byT = new Map(bars.map(b => [b.t, b.c])); c.tf = tf; c.minT = bars.length ? bars[0].t : Infinity; c.done = !bars.length;
+    // go back as far as the chart itself goes, so both lines start at the same candle
+    const need = chart.bars[0]?.t ?? Infinity;
+    for (let n = 0; n < 12 && !c.done && c.minT > need; n++) {
+      const more = await loadBars(src, sym, tf, c.minT - 1).catch(() => [] as Bar[]); if (tf !== state.tf) return;
+      const older = more.filter(b => b.t < c.minT);
+      if (!older.length) { c.done = true; break; }
+      for (const b of older) c.byT.set(b.t, b.c); c.minT = older[0].t;
+    }
+    chart.invalidate(); paintCmp();
   } catch { if (!c.byT.size) toast(`Could not load ${nameOf(c.k)} on ${tfLabel(tf)}`); }
   finally { c.busy = false; }
 }
 const cmpAll = (force = false) => { for (const c of cmps) void cmpLoad(c, force); };
+/** the chart was scrolled further back than a compared coin's history: fetch more of it */
+async function cmpMore(c: Cmp) {
+  if (c.busy || c.done || c.tf !== state.tf) return;
+  c.busy = true; const tf = state.tf;
+  try {
+    const { src, sym } = parseSym(c.k), need = chart.bars[0]?.t ?? Infinity;
+    for (let n = 0; n < 12 && c.minT > need; n++) {
+      const more = await loadBars(src, sym, tf, c.minT - 1).catch(() => [] as Bar[]); if (tf !== state.tf) return;
+      const older = more.filter(b => b.t < c.minT);
+      if (!older.length) { c.done = true; break; }
+      for (const b of older) c.byT.set(b.t, b.c); c.minT = older[0].t;
+    }
+    chart.invalidate();
+  } finally { c.busy = false; }
+}
 function addCmp(k: string) {
   if (k === state.symbol) { toast('That is the symbol on the chart'); return; }
   if (cmps.some(c => c.k === k)) return;
   const used = new Set(cmps.map(c => c.col));
-  const c: Cmp = { k, col: CMP_COL.find(x => !used.has(x)) ?? CMP_COL[cmps.length % CMP_COL.length], byT: new Map(), tf: '', busy: false };
+  const c: Cmp = { k, col: CMP_COL.find(x => !used.has(x)) ?? CMP_COL[cmps.length % CMP_COL.length], byT: new Map(), tf: '', busy: false, minT: Infinity, done: false };
   cmps.push(c); cmpSave(); paintCmp(); void cmpLoad(c);
 }
 function rmCmp(k: string) { const i = cmps.findIndex(c => c.k === k); if (i < 0) return; cmps.splice(i, 1); cmpSave(); paintCmp(); chart.invalidate(); }
@@ -1539,6 +1563,7 @@ chart.mains.push(ctx => {
   const [from, to] = cmpView();
   ctx.lineWidth = 1.6; ctx.lineJoin = 'round';
   for (const c of cmps) {
+    if (chart.bars[from] && chart.bars[from].t < c.minT && !c.done && c.byT.size) void cmpMore(c);
     const s = cmpSeries(c, from, to); if (s.length < 2) continue;
     ctx.strokeStyle = c.col; ctx.beginPath();
     s.forEach((p, n) => { const x = chart.indexToX(p.i), y = chart.py(p.v); if (n) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
@@ -1554,13 +1579,16 @@ function paintCmp() {
   const [from, to] = chart.bars.length ? cmpView() : [0, -1];
   const pct = (a: number, z: number) => { const p = (z / a - 1) * 100; return `${p >= 0 ? '+' : '−'}${Math.abs(p).toFixed(2)}%`; };
   const b = chart.bars, rows: string[] = [];
-  for (const c of cmps) {
+  // every change is measured from the same candle: the first one on screen that all compared coins have
+  const series = cmps.map(c => c.k === state.symbol ? [] : cmpSeries(c, from, to));
+  const start = Math.max(from, ...series.filter(s => s.length).map(s => s[0].i));
+  for (const [n, c] of cmps.entries()) {
     if (c.k === state.symbol) continue;
-    const s = cmpSeries(c, from, to);
+    const s = series[n].filter(p => p.i >= start);
     const txt = s.length > 1 ? pct(s[0].v, s[s.length - 1].v) : c.byT.size ? '' : 'loading…';
     rows.push(`<span class="cmpi" style="--c:${c.col}"><i></i><b>${esc(nameOf(c.k))}</b>${txt ? `<em>${txt}</em>` : ''}<button data-cmprm="${esc(c.k)}" aria-label="Remove ${esc(nameOf(c.k))}">${svgX}</button></span>`);
   }
-  const mine = b[from] && b[to] && to > from ? `<span class="cmpi me"><b>${esc(nameOf(state.symbol))}</b><em>${pct(b[from].c, b[to].c)}</em></span>` : '';
+  const mine = b[start] && b[to] && to > start ? `<span class="cmpi me"><b>${esc(nameOf(state.symbol))}</b><em>${pct(b[start].c, b[to].c)}</em></span>` : '';
   const html = mine + rows.join('');
   if (html !== cmpSig) { cmpSig = html; el.innerHTML = html; }
 }
