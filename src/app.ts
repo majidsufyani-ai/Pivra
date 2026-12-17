@@ -1110,6 +1110,18 @@ const supplies: Record<string, number | null> = {};
 const compact = (v: number) => v >= 1e12 ? (v / 1e12).toFixed(2) + 'T' : v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v.toLocaleString('en-US', { maximumFractionDigits: 0 });
 const supplyOf = (sym: string) => { if (sym.startsWith('DEX:')) { const p = DEX_POOLS[sym]; return p && p.mcap && p.price ? p.mcap / p.price : null; } const m = meta[sym]; return m ? supplies[m.base] ?? null : null; };
 let toastT = 0;
+const CPY_IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+// tap anything with data-copy to copy it (contract addresses)
+document.addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-copy]'); if (!b) return;
+  e.stopPropagation(); e.preventDefault();
+  const v = b.dataset.copy!, done = () => toast('Contract copied');
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(v).then(done, () => fallbackCopy(v, done)); else fallbackCopy(v, done);
+}, true);
+function fallbackCopy(v: string, done: () => void) {
+  const t = document.createElement('textarea'); t.value = v; t.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(t); t.select();
+  try { document.execCommand('copy'); done(); } catch { toast(v); } t.remove();
+}
 function toast(msg: string) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = window.setTimeout(() => t.classList.remove('show'), 2600); }
 
 /** Circulating supply from CoinGecko, with CoinPaprika as a fallback */
@@ -2369,7 +2381,7 @@ function paintSymData() {
   if (symDaily.length > 30) { const ath = Math.max(...symDaily.map(b => b.h)), yrs = (symDaily[symDaily.length - 1].t - symDaily[0].t) / (365 * 864e5); rows.push([yrs >= 1.5 ? `Highest (${yrs.toFixed(1)} years)` : 'Highest (listed period)', fmtW(ath) + ' ' + q]); }
   const tr = techRating(symDaily);
   if (isDex(k)) dexRows(k, rows);
-  el.innerHTML = (isDex(k) ? sfCardHtml(k) : '') + `<h3>Key data points</h3>${rows.map(([a, b]) => `<div class="kv"><span>${a}</span><b>${esc(b)}</b></div>`).join('') || '<div class="kv"><span>Loading…</span></div>'}`
+  el.innerHTML = (isDex(k) ? sfCardHtml(k) : '') + `<h3>Key data points</h3>${rows.map(([a, b]) => a === 'Contract' && isDex(k) && DEX_POOLS[k] ? `<div class="kv"><span>${a}</span><button class="cpy" data-copy="${esc(DEX_POOLS[k].token || DEX_POOLS[k].addr)}" aria-label="Copy contract">${esc(b)}${CPY_IC}</button></div>` : `<div class="kv"><span>${a}</span><b>${esc(b)}</b></div>`).join('') || '<div class="kv"><span>Loading…</span></div>'}`
     + (tr ? `<h3>Technicals</h3><div class="gwrap">${gaugeSvg(tr.score, tr.label)}<div class="gcount"><span class="dn">Sell ${tr.sell}</span><span>Neutral ${tr.neu}</span><span class="up">Buy ${tr.buy}</span></div><small class="gnote">Daily · moving averages and oscillators</small></div>` : '');
 }
 function symMarketsHtml() {
@@ -2659,9 +2671,10 @@ $('sfHide').addEventListener('click', e => { e.stopPropagation(); hideRisky = !h
 // the chart: badge beside the coin's name, tap to see the details
 function paintLgSafe() {
   const el = $('lgSafe'), k = state.symbol, p = isDex(k) ? DEX_POOLS[k] : undefined;
-  el.innerHTML = p && p.token && canCheck(p.net) ? sfBadge(p.net, p.token, true) : '';
+  const html = (p && p.token && canCheck(p.net) ? sfBadge(p.net, p.token, true) : '') + (p ? `<button class="cpy lgcpy" data-copy="${esc(p.token || p.addr)}" aria-label="Copy contract" title="Copy contract">${CPY_IC}</button>` : '');
+  if (el.innerHTML !== html) el.innerHTML = html;
 }
-$('lgSafe').addEventListener('click', e => { e.stopPropagation(); const k = state.symbol; if (!isDex(k)) return; openSym(k); symTab = 'sf'; renderSymBody(); });
+$('lgSafe').addEventListener('click', e => { e.stopPropagation(); if ((e.target as HTMLElement).closest('[data-copy]')) return; const k = state.symbol; if (!isDex(k)) return; openSym(k); symTab = 'sf'; renderSymBody(); });
 setInterval(paintLgSafe, 3000); paintLgSafe();
 
 function sfCardHtml(k: string) {
