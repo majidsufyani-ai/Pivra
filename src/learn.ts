@@ -202,13 +202,13 @@ export function findPatterns(b: Bar[], only = 0): { i: number; p: Pattern }[] {
 export const TOPICS: { id: string; name: string; desc: string; ready: boolean }[] = [
   { id: 'candles', name: 'Candlestick patterns', desc: 'Read what buyers and sellers did in each candle — 15 classic patterns', ready: true },
   { id: 'sr', name: 'Support & resistance', desc: 'Where price tends to stop, bounce and break', ready: true },
-  { id: 'trend', name: 'Trends & trendlines', desc: 'Higher highs, lower lows and how to draw a trendline', ready: false },
-  { id: 'ind', name: 'Indicators', desc: 'What each indicator measures and how traders use it', ready: false },
-  { id: 'fib', name: 'Fibonacci', desc: 'Retracements and extensions, and where they work', ready: false },
-  { id: 'chartpat', name: 'Chart patterns', desc: 'Head & shoulders, triangles, flags, double tops and bottoms', ready: false },
-  { id: 'elliott', name: 'Elliott waves', desc: 'The five-wave impulse and the three-wave correction', ready: false },
-  { id: 'time', name: 'Time analysis', desc: 'Cycles, sessions and timing a move', ready: false },
-  { id: 'risk', name: 'Risk management', desc: 'Position size, stop-loss and risk-to-reward', ready: false },
+  { id: 'trend', name: 'Trends & trendlines', desc: 'Higher highs, lower lows and how to draw a trendline', ready: true },
+  { id: 'ind', name: 'Indicators', desc: 'What each indicator measures and how traders use it', ready: true },
+  { id: 'fib', name: 'Fibonacci', desc: 'Retracements and extensions, and where they work', ready: true },
+  { id: 'chartpat', name: 'Chart patterns', desc: 'Head & shoulders, triangles, flags, double tops and bottoms', ready: true },
+  { id: 'elliott', name: 'Elliott waves', desc: 'The five-wave impulse and the three-wave correction', ready: true },
+  { id: 'time', name: 'Time analysis', desc: 'Cycles, sessions and timing a move', ready: true },
+  { id: 'risk', name: 'Risk management', desc: 'Position size, stop-loss and risk-to-reward', ready: true },
 ];
 export const KIND_TXT: Record<Kind, string> = { bull: 'Bullish reversal', bear: 'Bearish reversal', neutral: 'Indecision' };
 export const CANDLE_INTRO = 'Each candle shows four prices for its time period: open, high, low and close. The thick part (the body) runs from the open to the close — green when the close is higher, red when it is lower. The thin lines (the wicks) show how far the price went beyond the body. Patterns are small stories of who won the fight during those candles.';

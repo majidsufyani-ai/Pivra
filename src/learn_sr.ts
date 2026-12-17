@@ -6,15 +6,25 @@ import type { Out, Ln, Mk, Zone } from './indicators';
 /** something drawn on a lesson scene once candle `at` has appeared */
 export type Note =
   | { t: 'line'; at: number; v: number; from: number; to?: number; col: string; label: string; dash?: boolean }
-  | { t: 'zone'; at: number; lo: number; hi: number; from: number; col: string; label: string }
-  | { t: 'mark'; at: number; i: number; v: number; col: string; text: string; up: boolean };
-export interface SRScene { bars: Bar[]; notes: Note[]; pauses: number[] }
+  | { t: 'zone'; at: number; lo: number; hi: number; from: number; to?: number; col: string; label: string }
+  | { t: 'mark'; at: number; i: number; v: number; col: string; text: string; up: boolean }
+  /** straight line between two candles (trendlines, necklines, wave legs); `ext` carries it on to the right edge */
+  | { t: 'seg'; at: number; i1: number; v1: number; i2: number; v2: number; col: string; label?: string; dash?: boolean; ext?: boolean; w?: number }
+  /** a series drawn along with the candles (moving averages, bands) */
+  | { t: 'poly'; at: number; vals: number[]; col: string; label?: string; w?: number; dash?: boolean }
+  /** text label at a price, no arrow (wave numbers) */
+  | { t: 'lbl'; at: number; i: number; v: number; col: string; text: string; up: boolean }
+  /** shaded time range behind the candles (sessions, cycles) */
+  | { t: 'vband'; at: number; from: number; to: number; col: string; label?: string }
+  /** an indicator in its own panel under the price (RSI, MACD) */
+  | { t: 'osc'; at: number; vals: number[]; col: string; lo?: number; hi?: number; levels?: number[]; label?: string; hist?: boolean; vals2?: number[]; col2?: string; colors?: string[] };
+export interface SRScene { bars: Bar[]; notes: Note[]; pauses: number[]; noCandles?: boolean }
 export interface SRLesson { id: string; name: string; sum: string; secs: [string, string][]; scene: () => SRScene }
 
 const G = '#0a9f77', R = '#e5384c', P = '#5b4bff', O = '#f59e0b', GR = '#8a90a0';
 
 /** candles walking from price to price: legs = [target, candles]; `wick` lets single candles poke beyond a level */
-function walk(start: number, legs: [number, number][], seed = 3): Bar[] {
+export function walk(start: number, legs: [number, number][], seed = 3): Bar[] {
   let s = seed; const rnd = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
   const out: Bar[] = []; let px = start;
   for (const [to, n] of legs) for (let k = 0; k < n; k++) {
@@ -24,9 +34,9 @@ function walk(start: number, legs: [number, number][], seed = 3): Bar[] {
   return out;
 }
 /** make candle i touch a price with its wick (and close back) */
-function touch(b: Bar[], i: number, v: number) { const x = b[i]; if (v < x.l) x.l = v; if (v > x.h) x.h = v; }
+export function touch(b: Bar[], i: number, v: number) { const x = b[i]; if (v < x.l) x.l = v; if (v > x.h) x.h = v; }
 /** the candles whose low (or high) comes within `tol` of a price */
-function touches(b: Bar[], v: number, tol: number, low: boolean) { const r: number[] = []; b.forEach((x, i) => { if (Math.abs((low ? x.l : x.h) - v) <= tol && (!r.length || i - r[r.length - 1] > 2)) r.push(i); }); return r; }
+export function touches(b: Bar[], v: number, tol: number, low: boolean) { const r: number[] = []; b.forEach((x, i) => { if (Math.abs((low ? x.l : x.h) - v) <= tol && (!r.length || i - r[r.length - 1] > 2)) r.push(i); }); return r; }
 
 export const SR_INTRO = 'Prices remember. Levels where buyers stepped in before (support) or sellers stepped in before (resistance) tend to matter again, because traders watch them and place orders there.';
 
@@ -145,38 +155,86 @@ export function drawSR(cv: HTMLCanvasElement, sc: SRScene, upto: number, text = 
   if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const ctx = cv.getContext('2d')!; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
   const b = sc.bars, n = b.length; let lo = Infinity, hi = -Infinity;
-  for (const x of b) { lo = Math.min(lo, x.l); hi = Math.max(hi, x.h); }
-  for (const t of sc.notes) { if (t.t === 'line') { lo = Math.min(lo, t.v); hi = Math.max(hi, t.v); } if (t.t === 'zone') { lo = Math.min(lo, t.lo); hi = Math.max(hi, t.hi); } }
-  const pad = (hi - lo) * 0.16, top = 16, bot = H - 12, Y = (v: number) => top + (hi + pad - v) / (hi - lo + 2 * pad) * (bot - top);
+  const take = (v: number) => { if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } };
+  if (!sc.noCandles) for (const x of b) { take(x.l); take(x.h); }
+  for (const t of sc.notes) {
+    if (t.t === 'line') take(t.v); else if (t.t === 'zone') { take(t.lo); take(t.hi); }
+    else if (t.t === 'seg') { take(t.v1); take(t.v2); } else if (t.t === 'poly') t.vals.forEach(take);
+  }
+  const osc = sc.notes.filter(t => t.t === 'osc') as Extract<Note, { t: 'osc' }>[];
+  const pad = (hi - lo) * 0.16, top = 34, bot = osc.length ? H * 0.64 : H - 12;
+  const Y = (v: number) => top + (hi + pad - v) / (hi - lo + 2 * pad) * (bot - top);
   const sp = (W - 8) / (n + 1), X = (i: number) => 4 + sp * (i + 1), bw = Math.max(3, sp * 0.6);
   ctx.font = '600 11px Manrope, system-ui, sans-serif';
   const bg = getComputedStyle(cv).getPropertyValue('--s-card').trim() || '#ffffff';
   const texts: [string, number, number, string, CanvasTextAlign][] = [];
   const put = (s: string, x: number, y: number, col: string, al: CanvasTextAlign) => texts.push([s, x, y, col, al]);
+  const seen = (at: number) => at <= upto;
   for (const t of sc.notes) {
-    if (t.at > upto) continue;
-    if (t.t === 'zone') {
-      ctx.fillStyle = t.col + '26'; ctx.fillRect(X(t.from) - sp / 2, Y(t.hi), W, Y(t.lo) - Y(t.hi));
-      put(t.label, 8, Y(t.lo) + 14, t.col, 'left');
+    if (!seen(t.at)) continue;
+    if (t.t === 'vband') {
+      ctx.fillStyle = t.col + '1f'; ctx.fillRect(X(t.from) - sp / 2, 0, X(t.to) - X(t.from) + sp, bot);
+      if (t.label) put(t.label, X(t.from) - sp / 2 + 3, bot - 4, t.col, 'left');
+    } else if (t.t === 'zone') {
+      const x2 = t.to != null ? X(t.to) + sp / 2 : W;
+      ctx.fillStyle = t.col + '26'; ctx.fillRect(X(t.from) - sp / 2, Y(t.hi), x2 - X(t.from) + sp / 2, Y(t.lo) - Y(t.hi));
+      if (t.label) put(t.label, Math.max(8, X(t.from)), Y(t.lo) - Y(t.hi) > 22 ? Y(t.hi) + 14 : Y(t.lo) + 14, t.col, 'left');
     } else if (t.t === 'line') {
       const x1 = X(t.from) - sp / 2, x2 = t.to != null ? X(t.to) + sp / 2 : W; ctx.strokeStyle = t.col; ctx.lineWidth = 1.6; ctx.setLineDash(t.dash ? [6, 4] : []);
       ctx.beginPath(); ctx.moveTo(x1, Y(t.v)); ctx.lineTo(x2, Y(t.v)); ctx.stroke(); ctx.setLineDash([]);
-      put(t.label, Math.max(6, x1 + 4), Y(t.v) - 6, t.col, 'left');
+      if (t.label) put(t.label, Math.max(6, x1 + 4), Y(t.v) - 6, t.col, 'left');
     }
   }
-  for (let i = 0; i <= Math.min(upto, n - 1); i++) {
+  if (!sc.noCandles) for (let i = 0; i <= Math.min(upto, n - 1); i++) {
     const x = b[i], c = x.c >= x.o ? G : R, cx = X(i);
     ctx.strokeStyle = c; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(cx, Y(x.h)); ctx.lineTo(cx, Y(x.l)); ctx.stroke();
     const yt = Y(Math.max(x.o, x.c)), yb = Y(Math.min(x.o, x.c)); ctx.fillStyle = c; ctx.fillRect(cx - bw / 2, yt, bw, Math.max(1.2, yb - yt));
   }
   for (const t of sc.notes) {
-    if (t.t !== 'mark' || t.at > upto) continue;
-    const cx = X(t.i), y = Y(t.v) + (t.up ? 10 : -10), a = 4;
-    ctx.fillStyle = t.col; ctx.beginPath();
-    if (t.up) { ctx.moveTo(cx, y - a); ctx.lineTo(cx + a, y + a); ctx.lineTo(cx - a, y + a); } else { ctx.moveTo(cx, y + a); ctx.lineTo(cx + a, y - a); ctx.lineTo(cx - a, y - a); }
-    ctx.fill();
-    if (t.text) put(t.text, cx, t.up ? y + a + 13 : y - a - 6, t.col, cx > W * 0.7 ? 'right' : cx < W * 0.3 ? 'left' : 'center');
+    if (!seen(t.at)) continue;
+    if (t.t === 'poly') {
+      ctx.strokeStyle = t.col; ctx.lineWidth = t.w ?? 1.8; ctx.setLineDash(t.dash ? [5, 4] : []); ctx.beginPath(); let on = false, li = -1;
+      for (let i = 0; i <= Math.min(upto, t.vals.length - 1); i++) { const v = t.vals[i]; if (!isFinite(v)) { on = false; continue; } on ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v)); on = true; li = i; }
+      ctx.stroke(); ctx.setLineDash([]);
+      if (t.label && li >= 0) put(t.label, X(li), Y(t.vals[li]) - 7, t.col, 'right');
+    } else if (t.t === 'seg') {
+      let x2 = X(t.i2), y2 = Y(t.v2);
+      if (t.ext) { const k = (t.v2 - t.v1) / Math.max(1, t.i2 - t.i1); x2 = X(n - 1) + sp / 2; y2 = Y(t.v1 + k * (n - 1 + 0.5 - t.i1)); }
+      ctx.strokeStyle = t.col; ctx.lineWidth = t.w ?? 1.8; ctx.setLineDash(t.dash ? [6, 4] : []);
+      ctx.beginPath(); ctx.moveTo(X(t.i1), Y(t.v1)); ctx.lineTo(x2, y2); ctx.stroke(); ctx.setLineDash([]);
+      if (t.label) put(t.label, (X(t.i1) + x2) / 2, (Y(t.v1) + y2) / 2 - 8, t.col, 'center');
+    }
   }
+  for (const t of sc.notes) {
+    if (!seen(t.at)) continue;
+    if (t.t === 'mark') {
+      const cx = X(t.i), y = Y(t.v) + (t.up ? 10 : -10), a = 4;
+      ctx.fillStyle = t.col; ctx.beginPath();
+      if (t.up) { ctx.moveTo(cx, y - a); ctx.lineTo(cx + a, y + a); ctx.lineTo(cx - a, y + a); } else { ctx.moveTo(cx, y + a); ctx.lineTo(cx + a, y - a); ctx.lineTo(cx - a, y - a); }
+      ctx.fill();
+      if (t.text) put(t.text, cx, t.up ? y + a + 13 : y - a - 6, t.col, cx > W * 0.7 ? 'right' : cx < W * 0.3 ? 'left' : 'center');
+    } else if (t.t === 'lbl') {
+      const cx = X(t.i), y = Y(t.v) + (t.up ? 16 : -8);
+      ctx.save(); ctx.font = '700 12px Manrope, system-ui, sans-serif'; ctx.fillStyle = t.col; ctx.textAlign = 'center'; ctx.fillText(t.text, cx, y); ctx.restore();
+    }
+  }
+  // indicator panel
+  if (osc.length) {
+    const pt = H * 0.68, pb = H - 8;
+    ctx.strokeStyle = GR + '55'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, pt - 2); ctx.lineTo(W, pt - 2); ctx.stroke();
+    for (const o of osc) {
+      if (!seen(o.at)) continue;
+      const all = [...o.vals, ...(o.vals2 ?? [])].filter(isFinite);
+      const olo = o.lo ?? Math.min(...all, 0), ohi = o.hi ?? Math.max(...all, 0), OY = (v: number) => pt + (ohi - v) / ((ohi - olo) || 1) * (pb - pt);
+      for (const l of o.levels ?? []) { ctx.strokeStyle = GR + '88'; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(0, OY(l)); ctx.lineTo(W, OY(l)); ctx.stroke(); ctx.setLineDash([]); ctx.fillStyle = GR; ctx.textAlign = 'right'; ctx.font = '10px Manrope, system-ui, sans-serif'; ctx.fillText(String(l), W - 2, OY(l) - 2); }
+      if (o.hist) for (let i = 0; i <= Math.min(upto, o.vals.length - 1); i++) { const v = o.vals[i]; if (!isFinite(v)) continue; ctx.fillStyle = (o.colors?.[i] ?? (v >= 0 ? G : R)) + 'aa'; const y0 = OY(0), y1 = OY(v); ctx.fillRect(X(i) - bw / 2, Math.min(y0, y1), bw, Math.abs(y1 - y0)); }
+      const draw = (vals: number[], col: string) => { ctx.strokeStyle = col; ctx.lineWidth = 1.6; ctx.beginPath(); let on = false; for (let i = 0; i <= Math.min(upto, vals.length - 1); i++) { const v = vals[i]; if (!isFinite(v)) { on = false; continue; } on ? ctx.lineTo(X(i), OY(v)) : ctx.moveTo(X(i), OY(v)); on = true; } ctx.stroke(); };
+      if (!o.hist) draw(o.vals, o.col);
+      if (o.vals2) draw(o.vals2, o.col2 ?? O);
+      if (o.label) put(o.label, 6, pb - 4, o.col, 'left');
+    }
+  }
+  ctx.font = '600 11px Manrope, system-ui, sans-serif';
   if (text) for (const [s, x0, y, col, al] of texts) {
     const w = ctx.measureText(s).width; let x = al === 'right' ? x0 - w : al === 'center' ? x0 - w / 2 : x0;
     x = Math.max(4, Math.min(W - w - 4, x));

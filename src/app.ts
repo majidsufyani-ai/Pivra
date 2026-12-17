@@ -3,6 +3,7 @@ import { mountDrawingUI } from './drawui';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
 import { Indicators, DEFS, DEF, divergences, hexA, type Inst, type Def, type Out } from './indicators';
 import { backtest, type BTResult } from './backtest';
+import { LESSON_SETS } from './learn_topics';
 import { SR_LESSONS, SR_INTRO, SR_TRY, SR_MODES, SR_TRY_TOAST, drawSR, srView, type SRScene } from './learn_sr';
 import { PATTERNS, scene, findPatterns, verdict, drawScene, TOPICS, KIND_TXT, CANDLE_INTRO, LESSON_NOTE, type Pattern } from './learn';
 import { Flow, Liquidations, FearGreed, cum as flowCum, money as flowMoney } from './flow';
@@ -1195,30 +1196,34 @@ let cdlStats = { yes: 0, no: 0 };
   queueMicrotask(() => { for (const x of [...inds.list]) if (x.id === 'srlv') inds.remove(x.u); });
 }
 let learnTok = 0;
+const SETS = (): Record<string, { title: string; intro: string; lessons: typeof SR_LESSONS }> => ({ sr: { title: 'Support & resistance', intro: SR_INTRO, lessons: SR_LESSONS }, ...LESSON_SETS });
 const isDarkUi = () => theme !== 'light';
 function learnView(v: string) {
   const tok = ++learnTok, body = $('learnBody'); body.scrollTop = 0;
-  const back = $('learnBack'); back.hidden = v === 'home'; back.dataset.to = v === 'candles' || v === 'sr' ? 'home' : v.startsWith('s:') ? 'sr' : 'candles';
+  const back = $('learnBack'); back.hidden = v === 'home'; back.dataset.to = v.startsWith('L:') ? v.split(':')[1] : v.startsWith('p:') ? 'candles' : 'home';
+  const sets = SETS();
   if (v === 'home') {
     $('learnTitle').textContent = 'Learn';
     body.innerHTML = `<p class="lintro">Learn technical analysis step by step — every example is drawn live on Pivra's own charts.</p>`
-      + TOPICS.map(t => `<button class="ltopic${t.ready ? '' : ' soon'}" ${t.ready ? `data-lv="${t.id}"` : 'disabled'}><span class="lt"><b>${t.name}</b><small>${t.desc}</small></span>${t.ready ? `<em>${t.id === 'sr' ? SR_LESSONS.length : PATTERNS.length} lessons</em>` : '<em class="sn">Soon</em>'}</button>`).join('');
+      + TOPICS.map(t => `<button class="ltopic${t.ready ? '' : ' soon'}" ${t.ready ? `data-lv="${t.id}"` : 'disabled'}><span class="lt"><b>${t.name}</b><small>${t.desc}</small></span>${t.ready ? `<em>${sets[t.id]?.lessons.length ?? PATTERNS.length} lessons</em>` : '<em class="sn">Soon</em>'}</button>`).join('');
     return;
   }
-  if (v === 'sr') {
-    $('learnTitle').textContent = 'Support & resistance';
-    body.innerHTML = `<p class="lintro">${SR_INTRO}</p><div class="lgrid">`
-      + SR_LESSONS.map((l, k) => `<button class="lcard" data-lv="s:${k}"><canvas></canvas><b>${k + 1}. ${l.name}</b><small class="k-neutral">${l.sum}</small></button>`).join('') + '</div>';
-    body.querySelectorAll<HTMLCanvasElement>('.lcard canvas').forEach((cv, k) => { const sc = SR_LESSONS[k].scene(); drawSR(cv, sc, sc.bars.length, false); });
+  if (sets[v]) {
+    const st = sets[v];
+    $('learnTitle').textContent = st.title;
+    body.innerHTML = `<p class="lintro">${st.intro}</p><div class="lgrid">`
+      + st.lessons.map((l, k) => `<button class="lcard" data-lv="L:${v}:${k}"><canvas></canvas><b>${k + 1}. ${l.name}</b><small class="k-neutral">${l.sum}</small></button>`).join('') + '</div>';
+    body.querySelectorAll<HTMLCanvasElement>('.lcard canvas').forEach((cv, k) => { const sc = st.lessons[k].scene(); drawSR(cv, sc, sc.bars.length, false); });
     return;
   }
-  if (v.startsWith('s:')) {
-    const k = +v.slice(2), l = SR_LESSONS[k]; if (!l) return;
+  if (v.startsWith('L:')) {
+    const [, id, ks] = v.split(':'), st = sets[id], k = +ks, l = st?.lessons[k]; if (!l) return;
+    const ls = st.lessons;
     $('learnTitle').textContent = l.name;
     body.innerHTML = `<div class="lscene"><canvas id="lcv"></canvas><button class="lreplay" id="lReplay" aria-label="Replay"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/></svg></button></div>`
-      + `<div class="lkind k-neutral">Lesson ${k + 1} of ${SR_LESSONS.length} · ${l.sum}</div>`
+      + `<div class="lkind k-neutral">Lesson ${k + 1} of ${ls.length} · ${l.sum}</div>`
       + l.secs.map(([h, p]) => `<section class="lsec"><h4>${h}</h4><p>${p}</p></section>`).join('')
-      + `<div class="lnav">${k > 0 ? `<button data-lv="s:${k - 1}">‹ ${SR_LESSONS[k - 1].name}</button>` : '<span></span>'}${k < SR_LESSONS.length - 1 ? `<button data-lv="s:${k + 1}">${SR_LESSONS[k + 1].name} ›</button>` : ''}</div>`;
+      + `<div class="lnav">${k > 0 ? `<button data-lv="L:${id}:${k - 1}">‹ ${ls[k - 1].name}</button>` : '<span></span>'}${k < ls.length - 1 ? `<button data-lv="L:${id}:${k + 1}">${ls[k + 1].name} ›</button>` : ''}</div>`;
     const sc = l.scene(); playSR(sc, tok);
     $('lReplay').addEventListener('click', () => playSR(sc, ++learnTok));
     return;
