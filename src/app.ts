@@ -1,6 +1,7 @@
 import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
 import { TOOL } from './drawings';
+import { dexIcon } from './dexicon';
 import { checkSafety, safetyOf, onSafety, canCheck, shortAddr, type Report as SfReport } from './safety';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
 import { Indicators, DEFS, DEF, divergences, hexA, type Inst, type Def, type Out } from './indicators';
@@ -510,7 +511,7 @@ const money = (v: number) => '$' + (v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >=
 function dexRow(p: DexPool) {
   tickers[p.key] = dexTicker(p); pairOf[p.key] = { base: p.base, quote: 'USD' };
   const t = tickers[p.key], c = p.chg;
-  return `<button class="row dexrow" data-s="${esc(p.key)}"><span class="n">${logo(p.base, 'ic', p.img)}<span class="dn2"><span>${esc(p.base)}<span class="q">/USD</span></span><small>${sfBadge(p.net, p.token, true)} <b class="ch">${esc(chainName(p.net))}</b>${esc(p.dex)} · ${esc(p.quote)} pool · Liq ${money(p.liq)} · ${esc(short(p.addr))}</small></span></span><span class="p">${p.price ? fmtW(t.c) : '—'}</span><span class="c ${c >= 0 ? 'up' : 'dn'}">${(c >= 0 ? '+' : '') + c.toFixed(2)}%</span>${addBtn(p.key)}</button>`;
+  return `<button class="row dexrow" data-s="${esc(p.key)}"><span class="n">${logo(p.base, 'ic', p.img)}<span class="dn2"><span>${esc(p.base)}<span class="q">/USD</span></span><small>${sfBadge(p.net, p.token, true)} <b class="ch">${esc(chainName(p.net))}</b>${dexIcon(p.dexId, p.dex)}${esc(p.dex)} · ${esc(p.quote)} pool · Liq ${money(p.liq)} · ${esc(short(p.addr))}</small></span></span><span class="p">${p.price ? fmtW(t.c) : '—'}</span><span class="c ${c >= 0 ? 'up' : 'dn'}">${(c >= 0 ? '+' : '') + c.toFixed(2)}%</span>${addBtn(p.key)}</button>`;
 }
 let dexQ = '', dexT = 0, dexReq = 0;
 function renderDex(force = false) {
@@ -1241,7 +1242,7 @@ function wlStar() {
 function wlRow(k: string) {
   const t = tickers[k], p = t && t.o ? (t.c - t.o) / t.o * 100 : 0, dp = DEX_POOLS[k];
   const badge = isDex(k) ? `<b class="ch">${esc(chainName(parseSym(k).sym.split(':')[0]))}</b>` : `<span class="ex ex-${exOf(k).id}">${exOf(k).name}</span>`;
-  const sub = isDex(k) && dp ? `<small>${esc(dp.dex)} · ${esc(short(dp.addr))}</small>` : '';
+  const sub = isDex(k) && dp ? `<small>${dexIcon(dp.dexId, dp.dex)}${esc(dp.dex)} · ${esc(short(dp.addr))}</small>` : '';
   const right = wlEdit ? `<span class="wdel" data-del="${esc(k)}" aria-label="Remove">${svgX}</span><span class="wgrip" aria-label="Drag to reorder">${gripSvg}</span>`
     : `<span class="p">${t ? pxOf(k, t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span>`;
   return `<div class="wsw">${wlEdit ? '' : `<button class="wdelbg" data-del="${esc(k)}"><span>Delete</span></button>`}<button class="row wrow${isDex(k) ? ' dexrow' : ''}${k === state.symbol ? ' cur' : ''}" data-s="${esc(k)}"><span class="n">${logo(nameOf(k), 'ic', imgOf(k))}<span class="dn2"><span>${esc(nameOf(k))}${quoteOf(k) ? `<span class="q">/${esc(quoteOf(k))}</span>` : ''} ${badge}</span>${sub}</span></span>${right}</button></div>`;
@@ -1344,7 +1345,7 @@ function discRow(p: DexPool, i: number) {
   const w = disc.w, st = p.st, c = st ? st.chg[w] : p.chg, v = st ? st.vol[w] : p.vol, age = st ? ageOf(st.created) : '';
   const tx = st ? `<span class="by">${st.buys[w].toLocaleString('en-US')}</span>/<span class="sl">${st.sells[w].toLocaleString('en-US')}</span>` : '';
   return `<button class="drow" data-s="${esc(p.key)}"><span class="rk">${i + 1}</span><span class="mid"><span class="t1">${logo(p.base, 'ic', p.img)}<span>${esc(p.base)}<span class="q">/${esc(p.quote || 'USD')}</span></span><span class="ch">${esc(chainName(p.net))}</span>${age ? `<span class="age">${age}</span>` : ''}${sfBadge(p.net, p.token, i < 30)}</span>`
-    + `<span class="t2">${p.dex ? esc(p.dex) + ' · ' : ''}Vol <b>${money(v)}</b> · Liq <b>${money(p.liq)}</b> · MC <b>${p.mcap ? money(p.mcap) : '—'}</b>${tx ? ' · Txns ' + tx : ''}</span></span>`
+    + `<span class="t2">${p.dex ? dexIcon(p.dexId, p.dex) + esc(p.dex) + ' · ' : ''}Vol <b>${money(v)}</b> · Liq <b>${money(p.liq)}</b> · MC <b>${p.mcap ? money(p.mcap) : '—'}</b>${tx ? ' · Txns ' + tx : ''}</span></span>`
     + `<span class="rt"><span class="pr">${p.price ? '$' + fmtW(p.price) : '—'}</span><span class="pc ${c >= 0 ? 'up' : 'dn'}">${pctTxt(c)}</span></span></button>`;
 }
 function discMarks() {
