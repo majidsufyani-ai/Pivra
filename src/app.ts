@@ -582,6 +582,7 @@ addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); else i
 function pick(s: string, remote = false) { hideHome(); if (split && !remote) split.openOnActive(s); if (s === state.symbol) return; if (CELL && !remote) parent.postMessage({ pv: 'sym', s }, '*'); saveTf(); setTimeout(wlStar, 0); setTimeout(eyePeers, 0); state.symbol = s; store.set('symbol', s); if (tfBy[s] && parseTf(tfBy[s])) { state.tf = tfBy[s]; store.set('tf', state.tf); } drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
 function subTicker() {
   if (stopTick) stopTick();
+  lastTrade = { p: 0, t: 0 };   // the previous symbol's last trade must not leak into the new one
   const key = state.symbol, { src, sym } = cur();
   stopTick = src.streamTicker(sym, t => {
     tickers[key] = { c: Date.now() - lastTrade.t < 3000 && lastTrade.p ? lastTrade.p : t.c, o: t.o, v: t.v }; if (key !== state.symbol) return;
