@@ -29,6 +29,8 @@ export interface Def {
   valueText?: (k: number, i: number, v: Float64Array[]) => string;
   /** keep the inputs out of the name in the legend */
   hideInputs?: boolean;
+  /** volume profile of the candles on screen, drawn from the right edge (inputs: rows, width %, value area %) */
+  vp?: boolean;
 }
 /** a line drawn between two points of a pane series, with a tag (divergences) */
 export interface Seg { i1: number; v1: number; i2: number; v2: number; col: string; tag: string; up: boolean }
@@ -455,6 +457,10 @@ export const DEFS: Def[] = [
   { id: 'vwap', name: 'VWAP', short: 'VWAP', desc: 'Volume-weighted average price, resets every day (UTC)', pane: false,
     inputs: [], lines: ['VWAP'], colors: ['#2196f3'],
     calc: b => { const o = nan(b.length); let day = -1, pv = 0, vv = 0; b.forEach((x, i) => { const d = Math.floor(x.t / 864e5); if (d !== day) { day = d; pv = 0; vv = 0; } const tp = (x.h + x.l + x.c) / 3; pv += tp * x.v; vv += x.v; o[i] = vv ? pv / vv : tp; }); return [o]; } },
+  { id: 'vpvr', name: 'Volume Profile (visible range)', short: 'VP', desc: 'How much traded at each price on the screen — the longest bar (POC) and the 70% value area show real support and resistance', pane: false, vp: true, hideInputs: true,
+    inputs: [{ k: 'rows', label: 'Rows', def: 40, min: 10, max: 150, step: 1 }, { k: 'w', label: 'Width %', def: 30, min: 10, max: 80, step: 5 }, { k: 'va', label: 'Value area %', def: 70, min: 50, max: 95, step: 5 }],
+    lines: ['Up volume', 'Down volume', 'Point of control'], colors: ['#26a69a', '#ef5350', '#ffb300'],
+    calc: () => [] },
   { id: 'volume', name: 'Volume', short: 'Vol', desc: 'Traded volume per candle with its moving average', pane: true,
     inputs: [{ k: 'len', label: 'MA length', def: 20, min: 1, max: 500, step: 1 }], lines: ['Volume', 'Volume MA'], colors: ['#26a69a', '#2962ff'], bars: 0,
     calc: (b, [len]) => { const v = Float64Array.from(b, x => x.v); return [v, sma(v, len)]; } },
@@ -746,6 +752,7 @@ export class Indicators {
     for (const x of this.list) {
       const d = DEF[x.id]; if (x.hide || (d.pane && !x.id.startsWith('ps_'))) continue;
       const v = this.values(x), end = Math.ceil(ch.xToIndex(pw)) + 1, X = (i: number) => ch.indexToX(i), Y = (y: number) => ch.py(y);
+      if (d.vp) { this.drawVP(ctx, x, Math.max(0, Math.floor(ch.xToIndex(0))), Math.min(ch.bars.length - 1, Math.floor(ch.xToIndex(pw)))); continue; }
       // a script in its own window still puts its buy/sell marks on the price chart
       if (!d.pane) {
       if (d.fill) fillBetween(ctx, v[d.fill[0]], v[d.fill[1]], from, to, X, Y, hexA(x.col[d.fill[0]], 0.07));
@@ -779,6 +786,52 @@ export class Indicators {
         }
       }
     }
+  }
+
+  /** last computed profile (for the legend) */
+  vpInfo = new Map<string, { poc: number; vah: number; val: number }>();
+  private drawVP(ctx: CanvasRenderingContext2D, x: Inst, from: number, to: number) {
+    const ch = this.chart, b = ch.bars; if (to - from < 2) return;
+    const [rowsIn, wPct, vaPct] = x.inp, rows = Math.round(rowsIn);
+    let lo = Infinity, hi = -Infinity;
+    for (let i = from; i <= to; i++) { if (b[i].l < lo) lo = b[i].l; if (b[i].h > hi) hi = b[i].h; }
+    if (!(hi > lo)) return;
+    const step = (hi - lo) / rows, up = new Float64Array(rows), dn = new Float64Array(rows);
+    for (let i = from; i <= to; i++) {
+      const c = b[i], vol = c.v; if (!(vol > 0)) continue;
+      const tgt = c.c >= c.o ? up : dn, span = c.h - c.l;
+      const r0 = Math.min(rows - 1, Math.floor((c.l - lo) / step)), r1 = Math.min(rows - 1, Math.floor((c.h - lo) / step));
+      if (span <= 0 || r0 === r1) { tgt[r0] += vol; continue; }
+      // spread the candle's volume over the rows it covers, by how much of its range falls in each
+      for (let r = r0; r <= r1; r++) { const a = Math.max(c.l, lo + r * step), z = Math.min(c.h, lo + (r + 1) * step); if (z > a) tgt[r] += vol * (z - a) / span; }
+    }
+    const tot = new Float64Array(rows); let max = 0, poc = 0, all = 0;
+    for (let r = 0; r < rows; r++) { tot[r] = up[r] + dn[r]; all += tot[r]; if (tot[r] > max) { max = tot[r]; poc = r; } }
+    if (!max) return;
+    // value area: grow from the POC toward the busier neighbour until it holds va% of the volume
+    let a = poc, z = poc, inVa = tot[poc]; const goal = all * vaPct / 100;
+    while (inVa < goal && (a > 0 || z < rows - 1)) {
+      const below = a > 0 ? tot[a - 1] : -1, above = z < rows - 1 ? tot[z + 1] : -1;
+      if (above >= below) inVa += tot[++z]; else inVa += tot[--a];
+    }
+    const pw = ch.plotWidth, W = pw * wPct / 100, Y = (p: number) => ch.py(p);
+    for (let r = 0; r < rows; r++) {
+      if (!tot[r]) continue;
+      const y1 = Y(lo + (r + 1) * step), y2 = Y(lo + r * step), h = Math.max(1, y2 - y1 - 1), inside = r >= a && r <= z;
+      const wu = W * up[r] / max, wd = W * dn[r] / max, al = inside ? 0.42 : 0.18;
+      ctx.fillStyle = hexA(x.col[0], al); ctx.fillRect(pw - wu - wd, y1, wu, h);
+      ctx.fillStyle = hexA(x.col[1], al); ctx.fillRect(pw - wd, y1, wd, h);
+    }
+    const pocP = lo + (poc + 0.5) * step, vah = lo + (z + 1) * step, val = lo + a * step;
+    this.vpInfo.set(x.u, { poc: pocP, vah, val });
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = x.col[2]; ctx.beginPath(); const yp = Math.round(Y(pocP)) + 0.5; ctx.moveTo(0, yp); ctx.lineTo(pw, yp); ctx.stroke();
+    ctx.setLineDash([3, 4]); ctx.strokeStyle = hexA(x.col[2], 0.55); ctx.beginPath();
+    for (const p of [vah, val]) { const yy = Math.round(Y(p)) + 0.5; ctx.moveTo(0, yy); ctx.lineTo(pw, yy); }
+    ctx.stroke(); ctx.setLineDash([]);
+    ctx.font = '10px Inter, system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+    ctx.fillStyle = x.col[2]; ctx.fillText('POC', 4, yp - 2);
+    ctx.fillStyle = hexA(x.col[2], 0.8); ctx.fillText('VAH', 4, Y(vah) - 2); ctx.textBaseline = 'top'; ctx.fillText('VAL', 4, Y(val) + 2);
   }
 
   private pane(x: Inst): Pane {
