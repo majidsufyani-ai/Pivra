@@ -381,6 +381,8 @@ let all: string[] = [];
 const nameOf = (k: string) => meta[k]?.base ?? pairOf[k]?.base ?? splitPair(parseSym(k).sym).base;
 const quoteOf = (k: string) => meta[k]?.quote ?? pairOf[k]?.quote ?? splitPair(parseSym(k).sym).quote;
 const exOf = (k: string) => parseSym(k).src;
+/** price text for any symbol: market indices show $T or % */
+const pxOf = (k: string, v: number) => !k.startsWith('IDX:') ? fmtW(v) : isCapIndex(k.slice(4)) ? '$' + (v * IDX_SCALE / 1e12).toFixed(3) + 'T' : v.toFixed(2) + '%';
 const fmtW = (v: number) => { const pp = v >= 1000 ? 2 : v >= 1 ? 3 : v >= 0.01 ? 5 : 8; return v.toLocaleString('en-US', { maximumFractionDigits: pp, minimumFractionDigits: Math.min(pp, 2) }); };
 async function loadAll() {
   const res = await Promise.allSettled(SOURCES.map(async src => {
@@ -416,7 +418,7 @@ const TICK_SVG = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" str
 function addBtn(k: string) { const on = wlCur().items.includes(k); return `<span class="addb${on ? ' on' : ''}" data-plus="${esc(k)}" role="button" aria-label="${on ? 'In' : 'Add to'} ${esc(wlCur().name)}">${on ? TICK_SVG : PLUS_SVG}</span>`; }
 function rowHtml(s: string) {
   const t = tickers[s]; const p = t && t.o ? (t.c - t.o) / t.o * 100 : 0;
-  const ix = s.startsWith('IDX:'), px = !t ? '—' : ix && isCapIndex(s.slice(4)) ? '$' + (t.c * IDX_SCALE / 1e12).toFixed(3) + 'T' : ix ? t.c.toFixed(2) + '%' : fmtW(t.c);
+  const ix = s.startsWith('IDX:'), px = t ? pxOf(s, t.c) : '—';
   return `<button class="row" data-s="${esc(s)}"><span class="n">${logo(nameOf(s))}${esc(nameOf(s))}${quoteOf(s) ? `<span class="q">/${esc(quoteOf(s))}</span>` : ''}<span class="ex ex-${exOf(s).id}">${ix ? 'Index' : exOf(s).name}</span></span><span class="p">${px}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span>${addBtn(s)}</button>`;
 }
 // ---------- EX / DEX: centralized exchanges and on-chain pools are searched separately, never mixed ----------
@@ -552,7 +554,7 @@ function updateRows() {
   for (const row of document.querySelectorAll<HTMLElement>('#res [data-s], #wlRes [data-s]')) {
     const t = tickers[row.dataset.s!]; if (!t) continue;
     const pe = row.querySelector<HTMLElement>('.p')!, ce = row.querySelector<HTMLElement>('.c')!;
-    const txt = fmtW(t.c); if (pe.textContent === txt) continue;
+    const txt = pxOf(row.dataset.s!, t.c); if (pe.textContent === txt) continue;
     const prev = parseFloat((pe.textContent || '').replace(/,/g, ''));
     pe.textContent = txt;
     const p = t.o ? (t.c - t.o) / t.o * 100 : 0; ce.textContent = (p >= 0 ? '+' : '') + p.toFixed(2) + '%'; ce.className = 'c ' + (p >= 0 ? 'up' : 'dn');
@@ -640,7 +642,7 @@ function chgHtml(k: string, today = false) {
 const upCls = (k: string) => { const t = tickers[k]; return t && t.c < t.o ? 'dn' : 'up'; };
 function mRow([k, name]: [string, string]) {
   const t = tickers[k], f = flags[k];
-  return `<button class="mrow" data-s="${esc(k)}">${f ? `<i class="flag" style="background:${FLAGS.find(x => x[0] === f)?.[2]}"></i>` : ''}${logo(nameOf(k), 'ic', imgOf(k))}<span class="mn"><b>${esc(nameOf(k))}</b><small>${esc(name)}</small></span><span class="mp"><b>${t ? fmtW(t.c) : '—'}</b><small class="${upCls(k)}">${chgHtml(k)}</small></span></button>`;
+  return `<button class="mrow" data-s="${esc(k)}">${f ? `<i class="flag" style="background:${FLAGS.find(x => x[0] === f)?.[2]}"></i>` : ''}${logo(nameOf(k), 'ic', imgOf(k))}<span class="mn"><b>${esc(nameOf(k))}</b><small>${esc(name)}</small></span><span class="mp"><b>${t ? pxOf(k, t.c) : '—'}</b><small class="${upCls(k)}">${chgHtml(k)}</small></span></button>`;
 }
 // ---- sorting the home list (three-dots menu) ----
 type HSortK = 'mcap' | 'sym' | 'price' | 'chg' | 'pct' | 'vol';
@@ -747,7 +749,7 @@ function renderHome() {
   // update prices in place
   for (const el of box.querySelectorAll<HTMLElement>('.mrow')) {
     const k = el.dataset.s!, t = tickers[k]; if (!t) continue;
-    const b = el.querySelector('.mp b')!, s = el.querySelector<HTMLElement>('.mp small')!, p = fmtW(t.c), c = chgHtml(k);
+    const b = el.querySelector('.mp b')!, s = el.querySelector<HTMLElement>('.mp small')!, p = pxOf(k, t.c), c = chgHtml(k);
     if (b.textContent !== p) b.textContent = p; if (s.innerHTML !== c) s.innerHTML = c; s.className = upCls(k);
   }
 }
@@ -796,7 +798,7 @@ let miniKey = '';
 function paintMini() {
   const k = state.symbol, t = tickers[k];
   if (miniKey !== k) { miniKey = k; $('miniLogo').innerHTML = logo(nameOf(k), 'ic', imgOf(k)); }
-  $('miniSym').innerHTML = `${esc(nameOf(k))}${isDex(k) ? '' : esc(quoteOf(k))}<span>${t ? fmtW(t.c) : ''}</span>`;
+  $('miniSym').innerHTML = `${esc(nameOf(k))}${isDex(k) ? '' : esc(quoteOf(k))}<span>${t ? pxOf(k, t.c) : ''}</span>`;
   const c = $('miniChg'); c.textContent = chgHtml(k, true); c.className = upCls(k);
   const cl = chart.bars.slice(-60).map(b => b.c), sp = $('miniSp');
   if (cl.length < 2) { sp.innerHTML = ''; return; }
@@ -1112,7 +1114,7 @@ function wlRow(k: string) {
   const badge = isDex(k) ? `<b class="ch">${esc(chainName(parseSym(k).sym.split(':')[0]))}</b>` : `<span class="ex ex-${exOf(k).id}">${exOf(k).name}</span>`;
   const sub = isDex(k) && dp ? `<small>${esc(dp.dex)} · ${esc(short(dp.addr))}</small>` : '';
   const right = wlEdit ? `<span class="wdel" data-del="${esc(k)}" aria-label="Remove">${svgX}</span><span class="wgrip" aria-label="Drag to reorder">${gripSvg}</span>`
-    : `<span class="p">${t ? fmtW(t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span>`;
+    : `<span class="p">${t ? pxOf(k, t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span>`;
   return `<div class="wsw">${wlEdit ? '' : `<button class="wdelbg" data-del="${esc(k)}"><span>Delete</span></button>`}<button class="row wrow${isDex(k) ? ' dexrow' : ''}${k === state.symbol ? ' cur' : ''}" data-s="${esc(k)}"><span class="n">${logo(nameOf(k), 'ic', imgOf(k))}<span class="dn2"><span>${esc(nameOf(k))}<span class="q">/${esc(quoteOf(k))}</span> ${badge}</span>${sub}</span></span>${right}</button></div>`;
 }
 const svgX = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 9l10 10M19 9 9 19"/></svg>';
