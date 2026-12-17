@@ -212,7 +212,7 @@ export const TOPICS: { id: string; name: string; desc: string; ready: boolean }[
 ];
 export const KIND_TXT: Record<Kind, string> = { bull: 'Bullish reversal', bear: 'Bearish reversal', neutral: 'Indecision' };
 export const CANDLE_INTRO = 'Each candle shows four prices for its time period: open, high, low and close. The thick part (the body) runs from the open to the close — green when the close is higher, red when it is lower. The thin lines (the wicks) show how far the price went beyond the body. Patterns are small stories of who won the fight during those candles.';
-export const LESSON_NOTE = 'On the chart, ✓ means the next candle confirmed the pattern and ✗ means it did not — an unconfirmed pattern is a warning that failed, so the old move simply continued. No pattern works every time. Use them together with the trend, support and resistance, and volume — and always with a plan for when you are wrong.';
+export const LESSON_NOTE = 'A pattern counts only when the next candle confirms it. An unconfirmed pattern is a warning that failed, so the old move simply continues. No pattern works every time. Use them together with the trend, support and resistance, and volume — and always with a plan for when you are wrong.';
 
 // ---------- drawing a scene on a canvas ----------
 export interface SceneOpts { upto: number; hl: boolean; arrow: boolean; dark: boolean }

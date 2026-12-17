@@ -1182,7 +1182,8 @@ let cdlStats = { yes: 0, no: 0 };
       return out;
     },
   };
-  DEFS.push(d); DEF[d.id] = d;
+  DEF[d.id] = d; // not offered in the list: lessons stay reading-only
+  queueMicrotask(() => { for (const x of [...inds.list]) if (x.id === 'cdl') inds.remove(x.u); });
   const s: Def = {
     id: 'srlv', name: 'Support & Resistance (auto)', short: 'S/R', desc: 'Draws the key support and resistance levels: price areas where the chart turned at least twice', pane: false, hideInputs: true,
     inputs: [{ k: 'side', label: 'Turning point strength (candles each side)', def: 4, min: 2, max: 20, step: 1 }, { k: 'max', label: 'Number of levels', def: 6, min: 1, max: 15, step: 1 }, { k: 'mode', label: 'Show', def: 1, min: 1, max: 6, step: 1 }],
@@ -1235,7 +1236,7 @@ function learnView(v: string) {
     + `<div class="lkind k-${p.kind}">${KIND_TXT[p.kind]} · ${p.n} candle${p.n > 1 ? 's' : ''}</div>`
     + `<section class="lsec"><h4>What it looks like</h4><p>${p.look}</p></section><section class="lsec"><h4>What it means</h4><p>${p.means}</p></section>`
     + `<section class="lsec"><h4>How to confirm it</h4><p>${p.confirm}</p></section><section class="lsec warn"><h4>Common mistake</h4><p>${p.mistake}</p></section>`
-    + `<p class="lnote">${LESSON_NOTE}</p><button class="ltry" data-try="${k}">Find ${p.name} on the chart</button>`
+    + `<p class="lnote">${LESSON_NOTE}</p>`
     + `<div class="lnav">${k > 0 ? `<button data-lv="p:${k - 1}">‹ ${PATTERNS[k - 1].name}</button>` : '<span></span>'}${k < PATTERNS.length - 1 ? `<button data-lv="p:${k + 1}">${PATTERNS[k + 1].name} ›</button>` : ''}</div>`;
   playScene(p, tok);
   $('lReplay').addEventListener('click', () => playScene(p, ++learnTok));
