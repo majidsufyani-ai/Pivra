@@ -416,7 +416,8 @@ const TICK_SVG = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" str
 function addBtn(k: string) { const on = wlCur().items.includes(k); return `<span class="addb${on ? ' on' : ''}" data-plus="${esc(k)}" role="button" aria-label="${on ? 'In' : 'Add to'} ${esc(wlCur().name)}">${on ? TICK_SVG : PLUS_SVG}</span>`; }
 function rowHtml(s: string) {
   const t = tickers[s]; const p = t && t.o ? (t.c - t.o) / t.o * 100 : 0;
-  return `<button class="row" data-s="${esc(s)}"><span class="n">${logo(nameOf(s))}${esc(nameOf(s))}<span class="q">/${esc(quoteOf(s))}</span><span class="ex ex-${exOf(s).id}">${exOf(s).name}</span></span><span class="p">${t ? fmtW(t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span>${addBtn(s)}</button>`;
+  const ix = s.startsWith('IDX:'), px = !t ? '—' : ix && isCapIndex(s.slice(4)) ? '$' + (t.c * IDX_SCALE / 1e12).toFixed(3) + 'T' : ix ? t.c.toFixed(2) + '%' : fmtW(t.c);
+  return `<button class="row" data-s="${esc(s)}"><span class="n">${logo(nameOf(s))}${esc(nameOf(s))}${quoteOf(s) ? `<span class="q">/${esc(quoteOf(s))}</span>` : ''}<span class="ex ex-${exOf(s).id}">${ix ? 'Index' : exOf(s).name}</span></span><span class="p">${px}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span>${addBtn(s)}</button>`;
 }
 // ---------- EX / DEX: centralized exchanges and on-chain pools are searched separately, never mixed ----------
 let mkt: 'ex' | 'dex' = store.get<string>('mkt', 'ex') === 'dex' ? 'dex' : 'ex';
@@ -500,17 +501,18 @@ function renderRes() {
     const pop = POPULAR.map(b => b + 'USDT').filter(s => !all.length || all.includes(s));
     const popSet = new Set(pop);
     const top = all.filter(s => exOf(s).id === 'binance' && quoteOf(s) === 'USDT' && !popSet.has(s) && !STABLE.has(nameOf(s))).slice(0, 40);
-    $('res').innerHTML = head('Popular') + pop.map(rowHtml).join('') + (top.length ? head('Most traded today') + top.map(rowHtml).join('') : '');
+    $('res').innerHTML = (sf.ex === 'all' || sf.ex === 'idx' ? head('Market indices') + IDX_KEYS.map(rowHtml).join('') : '') + head('Popular') + pop.map(rowHtml).join('') + (top.length ? head('Most traded today') + top.map(rowHtml).join('') : '');
     return;
   }
   const score = (s: string) => {
     const base = nameOf(s), quote = quoteOf(s);
-    let sc = base === q || base + quote === q ? 0 : base.startsWith(q) ? 2 : 4;
+    const nb = base.replace(/[^A-Z0-9]/g, ''); let sc = nb === q || nb + quote === q ? 0 : nb.startsWith(q) ? 2 : 4;
     if (quote !== 'USDT') sc += 1;
     return sc;
   };
   const exRank = (k: string) => SOURCES.indexOf(exOf(k));
-  const list = all.filter(s => okF(s) && (parseSym(s).sym.startsWith(q) || nameOf(s).startsWith(q)))
+  const norm = (x: string) => x.replace(/[^A-Z0-9]/g, '');
+  const list = all.filter(s => okF(s) && (norm(parseSym(s).sym).startsWith(q) || norm(nameOf(s)).startsWith(q)))
     .sort((a, b) => score(a) - score(b) || (nameOf(a) + quoteOf(a)).localeCompare(nameOf(b) + quoteOf(b)) || exRank(a) - exRank(b)).slice(0, 80);
   $('res').innerHTML = list.length ? list.map(rowHtml).join('') : `<div class="empty">${all.length ? 'No results' : 'Loading markets…'}</div>`;
 }
@@ -701,6 +703,7 @@ function unmountOc() {
 }
 /** the market at a glance above the Top 100: total market cap, dominance and the big coins with a 24h sparkline */
 let hCardsSig = '', hCardsAt = 0;
+{ const b = $('hCards'); b.addEventListener('pointerdown', () => { b.dataset.hold = '1'; }); const up = () => setTimeout(() => { delete b.dataset.hold; }, 500); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); }
 function paintHCards(on: boolean) {
   const box = $('hCards'); box.hidden = !on; if (!on) return;
   if (Date.now() - hCardsAt > 60000) { hCardsAt = Date.now(); void loadExpExtras().then(() => paintHCards(hListKind() === 'top' && homeOpen())); }
@@ -716,7 +719,7 @@ function paintHCards(on: boolean) {
     cards += `<button class="xcard" data-s="${k}"><span class="xt">${logo(b)}${b}</span><span class="xv">${fmtW(t.c)}</span><span class="xc ${p >= 0 ? 'up' : 'dn'}">${(p >= 0 ? '+' : '') + p.toFixed(2)}%</span>${sparkSvg(sp.length ? [...sp.slice(0, -1), t.c] : [], p >= 0)}</button>`;
   }
   const html = cards ? `<div class="xcards">${cards}</div>` : '';
-  if (html !== hCardsSig) { hCardsSig = html; const x = box.querySelector('.xcards')?.scrollLeft ?? 0; box.innerHTML = html; const n = box.querySelector('.xcards'); if (n) n.scrollLeft = x; }
+  if (html !== hCardsSig && !box.dataset.hold) { hCardsSig = html; const x = box.querySelector('.xcards')?.scrollLeft ?? 0; box.innerHTML = html; const n = box.querySelector('.xcards'); if (n) n.scrollLeft = x; }
 }
 let homeSig = '', homeSet = '';
 function renderHome() {
