@@ -398,7 +398,7 @@ const GT_TF: Record<string, [string, number]> = { '1m': ['minute', 1], '5m': ['m
 const CHAINS: Record<string, string> = { eth: 'Ethereum', solana: 'Solana', bsc: 'BNB Chain', base: 'Base', arbitrum: 'Arbitrum', polygon_pos: 'Polygon', avax: 'Avalanche', optimism: 'Optimism', ton: 'TON', tron: 'Tron', 'sui-network': 'Sui', blast: 'Blast', linea: 'Linea', zksync: 'zkSync', sonic: 'Sonic', hyperevm: 'HyperEVM', abstract: 'Abstract', unichain: 'Unichain' };
 export const chainName = (net: string) => CHAINS[net] ?? net.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 export type Win = 'm5' | 'h1' | 'h6' | 'h24';
-export interface DexStats { chg: Record<Win, number>; vol: Record<Win, number>; buys: Record<Win, number>; sells: Record<Win, number>; created: number; fdv: number }
+export interface DexStats { chg: Record<Win, number>; vol: Record<Win, number>; buys: Record<Win, number>; sells: Record<Win, number>; buyers?: Record<Win, number>; sellers?: Record<Win, number>; created: number; fdv: number }
 export interface DexPool { key: string; net: string; addr: string; base: string; quote: string; name: string; img: string; dex: string; token: string; price: number; chg: number; vol: number; liq: number; mcap: number; st?: DexStats; dexId?: string }
 /** every pool seen (search, trending, opened), by key */
 export const DEX_POOLS: Record<string, DexPool> = {};
@@ -418,7 +418,7 @@ function gtPools(j: any): DexPool[] {
       dexId: String(r.dex?.data?.id ?? ''),
     };
     const W: Win[] = ['m5', 'h1', 'h6', 'h24'], per = (o: any, f: (x: any) => number) => Object.fromEntries(W.map(w => [w, f(o?.[w]) || 0])) as Record<Win, number>;
-    p.st = { chg: per(a.price_change_percentage, x => +x), vol: per(a.volume_usd, x => +x), buys: per(a.transactions, x => +x?.buys), sells: per(a.transactions, x => +x?.sells), created: Date.parse(a.pool_created_at ?? '') || 0, fdv: +a.fdv_usd || 0 };
+    p.st = { chg: per(a.price_change_percentage, x => +x), vol: per(a.volume_usd, x => +x), buys: per(a.transactions, x => +x?.buys), sells: per(a.transactions, x => +x?.sells), buyers: per(a.transactions, x => +x?.buyers), sellers: per(a.transactions, x => +x?.sellers), created: Date.parse(a.pool_created_at ?? '') || 0, fdv: +a.fdv_usd || 0 };
     if (net && addr) DEX_POOLS[p.key] = p;
     return p;
   }).filter((p: DexPool) => p.net && p.addr);
@@ -478,6 +478,13 @@ export async function dexPrices(syms: string[]): Promise<Record<string, Tick>> {
   return out;
 }
 export const dexTicker = (p: DexPool): Tick => ({ c: p.price, o: p.price / (1 + p.chg / 100), v: p.vol });
+export interface DexTrade { t: number; buy: boolean; usd: number; amt: number; price: number; who: string; tx: string }
+/** the latest trades of a pool (newest first) */
+export async function dexTrades(net: string, addr: string): Promise<DexTrade[]> {
+  const j = await gtGet(`${GKT}/networks/${net}/pools/${addr}/trades`);
+  return (j?.data ?? []).map((d: any) => { const a = d.attributes ?? {}, buy = a.kind === 'buy';
+    return { t: Date.parse(a.block_timestamp ?? '') || 0, buy, usd: +a.volume_in_usd || 0, amt: +(buy ? a.to_token_amount : a.from_token_amount) || 0, price: +(buy ? a.price_to_in_usd : a.price_from_in_usd) || 0, who: String(a.tx_from_address ?? ''), tx: String(a.tx_hash ?? '') }; });
+}
 export async function dexTrending(): Promise<DexPool[]> { return gtPools(await gtGet(`${GKT}/networks/trending_pools?${GT_INC}&page=1`)); }
 // ---------- Discover: trending, new, gainers, losers, top volume (cached a minute — the free API allows ~30 calls a minute) ----------
 export type DiscKind = 'trending' | 'new' | 'gainers' | 'losers' | 'volume';
@@ -512,7 +519,14 @@ export async function dexDiscover(kind: DiscKind, net: string, win: Win, bg = fa
     ? (await Promise.all([...only].map(d => gtList(`${base}/dexes/${d}/pools?sort=${kind === 'trending' ? 'h24_tx_count_desc' : 'h24_volume_usd_desc'}&page=1`).catch(() => [] as DexPool[])))).flat()
     : [];
   const pools = uniq([...pick(await gtList(`${base}/trending_pools?page=1`)), ...extra]);
-  if (kind === 'trending') return pools;
+  if (kind === 'trending') {
+    // Pivra's trending cannot be bought: ranked by how many different wallets trade it and real volume;
+    // pools with almost no liquidity, or volume far beyond their liquidity (wash trading), are left out
+    const v = (p: DexPool) => p.st?.vol[win] ?? p.vol;
+    const traders = (p: DexPool) => { const st = p.st; if (!st) return 0; const u = (st.buyers?.[win] ?? 0) + (st.sellers?.[win] ?? 0); return u || (st.buys[win] + st.sells[win]) * 0.5; };
+    const score = (p: DexPool) => traders(p) * Math.log10(10 + v(p));
+    return pools.filter(p => p.liq >= 5000 && (p.st?.vol.h24 ?? p.vol) <= p.liq * 80).sort((a, z) => score(z) - score(a));
+  }
   // gainers, losers and volume come from the same list, keeping only pools with real liquidity (filters out most scams)
   const ok = pools.filter(p => p.liq >= 10000), c = (p: DexPool) => p.st?.chg[win] ?? p.chg, v = (p: DexPool) => p.st?.vol[win] ?? p.vol;
   if (kind === 'gainers') return ok.filter(p => c(p) > 0).sort((a, z) => c(z) - c(a));

@@ -250,7 +250,7 @@ body.cell .main{border-radius:0}
 .dtabs,.dchips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:0 14px 8px;flex-shrink:0}.dtabs::-webkit-scrollbar,.dchips::-webkit-scrollbar{display:none}
 .dtabs button{flex-shrink:0;padding:8px 13px;border-radius:10px;background:var(--s-26);color:var(--t-3);font-weight:650;font-size:13.5px}.dtabs button.on{background:var(--t-hi);color:var(--s-home)}
 .dchips button{flex-shrink:0;padding:5px 11px;border-radius:999px;border:1px solid var(--s-33);color:var(--t-4);font-size:12.5px;font-weight:600}.dchips button.on{border-color:var(--t-hi);color:var(--t-hi);background:var(--s-2c)}
-.dwin{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:0 14px 8px;padding:3px;border-radius:10px;background:var(--s-26);flex-shrink:0}.dwin button{padding:5px 0;border-radius:8px;font-size:12.5px;font-weight:700;color:var(--t-4)}.dwin button.on{background:#3a3e46;color:#fff}
+.dwin{display:grid;grid-template-columns:repeat(4,1fr) auto;gap:4px;margin:0 14px 8px;padding:3px;border-radius:10px;background:var(--s-26);flex-shrink:0}.dwin button{padding:5px 0;border-radius:8px;font-size:12.5px;font-weight:700;color:var(--t-4)}.dwin button.on{background:#3a3e46;color:#fff}
 .discsheet .res{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:0 8px 20px}
 .drow{display:grid;grid-template-columns:22px 1fr auto;gap:8px;align-items:center;width:100%;text-align:left;padding:10px 8px;border-radius:12px;font-variant-numeric:tabular-nums}.drow:active{background:var(--s-26)}
 .drow .rk{color:#6b6f78;font-size:11.5px;font-weight:700;text-align:center}
@@ -678,6 +678,28 @@ body.cell:not(.slim) #ctBtn,body.cell:not(.slim) #rpBtn{display:none}
 .scrow .rsi{font-weight:700}.scrow .rsi.os{color:#089981}.scrow .rsi.ob{color:#f23645}
 .scrnote{font-size:12.5px;color:var(--t-5,var(--mute));padding:6px 16px 12px}
 @media(max-width:600px){.scrhd,.scrow{grid-template-columns:minmax(0,1.5fr) 1fr .8fr .6fr}.scrhd span:nth-child(4),.scrow>span:nth-child(4),.scrhd span:nth-child(6),.scrow>span:nth-child(6){display:none}}
+
+/* on-chain safety */
+.sfb{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:9px;font-size:11px;font-weight:700;white-space:nowrap;vertical-align:middle;flex:none}
+.sfb svg{width:11px;height:11px}
+.sf-safe{background:rgba(8,153,129,.14);color:#089981}.sf-warn{background:rgba(255,152,0,.16);color:#e08600}.sf-danger{background:rgba(242,54,69,.14);color:#f23645}.sf-unknown,.sf-wait{background:rgba(120,123,134,.14);color:var(--mute)}
+#lgSafe{pointer-events:auto;cursor:pointer;margin-left:6px}
+.sfhide{display:inline-flex!important;align-items:center;gap:5px;width:auto!important;padding:0 10px!important}.sfhide svg{width:15px;height:15px}.sfhide.on{background:#089981!important;color:#fff!important}
+body.hiderisky .drow:has(.sf-danger),body.hiderisky .dexrow:has(.sf-danger){display:none!important}
+.sfcard{display:flex;align-items:center;gap:14px;padding:14px;border-radius:16px;background:var(--s-card);margin:6px 0 10px;cursor:pointer}
+.sfring{width:56px;height:56px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:18px;font-weight:800}
+.sfcard b{display:block;font-size:16px}.sfcard small{display:block;font-size:12.5px;color:var(--t-5,var(--mute));margin-top:2px}
+.sflist{display:flex;flex-direction:column;gap:2px}
+.sfrow{display:flex;align-items:center;gap:10px;padding:9px 4px;font-size:14px;border-bottom:1px solid var(--line)}
+.sfrow i{width:22px;height:22px;flex:none;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:12px;font-weight:800;color:#fff}
+.sfrow i.ok{background:#089981}.sfrow i.w{background:#ff9800}.sfrow i.no{background:#f23645}
+.sfnote{font-size:12px;color:var(--t-5,var(--mute));padding:10px 2px}
+.trrow,.hdrow{display:grid;grid-template-columns:62px 1fr 1fr 1fr;gap:8px;align-items:center;padding:8px 4px;font-size:13px;font-variant-numeric:tabular-nums;border-bottom:1px solid var(--line)}
+.trrow span:not(:first-child),.hdrow span:not(:first-child){text-align:right}
+.trrow.b .k{color:#089981;font-weight:700}.trrow.s .k{color:#f23645;font-weight:700}.trrow.whale{background:rgba(123,108,255,.08)}
+.trhd{font-size:11.5px;font-weight:700;color:var(--t-5,var(--mute))}
+.trsum{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0 10px}.trsum div{padding:10px 12px;border-radius:12px;background:var(--s-card);font-size:12px;color:var(--t-5,var(--mute))}.trsum b{display:block;font-size:16px;color:var(--t-hi,var(--ink))}
+.hdrow{grid-template-columns:28px 1fr 90px 1fr}.hdbar{display:block;height:6px;border-radius:3px;background:rgba(123,108,255,.18);overflow:hidden}.hdbar i{display:block;height:100%;background:var(--pa)}
 </style>
 </head>
 <body class="homeon">
@@ -703,7 +725,7 @@ body.cell:not(.slim) #ctBtn,body.cell:not(.slim) #rpBtn{display:none}
   <div id="chart"></div>
   <div class="load" id="load">Loading…</div>
   <div class="legend">
-    <div class="lg1"><span id="lgLogo"></span><span class="s" id="lgSym">—</span><button class="lgstar" id="lgStar" aria-label="Add to watchlist"><svg viewBox="0 0 28 28"><path d="m14 4 3 6.3 6.8.8-5 4.7 1.3 6.8L14 19.3 7.9 22.6l1.3-6.8-5-4.7 6.8-.8z"/></svg></button><span class="m" id="lgTf"></span><span class="m" id="lgEx">· Binance</span><b id="lgLast">—</b><span id="lgChg" style="font-size:12px"></span><span class="m" id="lgMcap"></span></div>
+    <div class="lg1"><span id="lgLogo"></span><span class="s" id="lgSym">—</span><button class="lgstar" id="lgStar" aria-label="Add to watchlist"><svg viewBox="0 0 28 28"><path d="m14 4 3 6.3 6.8.8-5 4.7 1.3 6.8L14 19.3 7.9 22.6l1.3-6.8-5-4.7 6.8-.8z"/></svg></button><span class="m" id="lgTf"></span><span class="m" id="lgEx">· Binance</span><span id="lgSafe"></span><b id="lgLast">—</b><span id="lgChg" style="font-size:12px"></span><span class="m" id="lgMcap"></span></div>
     <div class="lg2" id="lgOhlc"></div>
     <div class="lg2 dom" id="lgDom"></div>
     <div class="lg2 cmpl" id="lgCmp"></div>
@@ -737,7 +759,7 @@ body.cell:not(.slim) #ctBtn,body.cell:not(.slim) #rpBtn{display:none}
 <div class="stabs" id="expTabs"><button data-v="mk">Markets</button><button data-v="oc">On-chain</button><i class="stab-ul"></i></div><div class="res exres" id="expRes"></div><div class="ocwrap" id="ocWrap"><div class="dtabs" id="discTabs"><button data-k="trending">🔥 Trending</button><button data-k="new">New pairs</button><button data-k="gainers">Gainers</button><button data-k="losers">Losers</button><button data-k="volume">Top volume</button></div>
 <div class="dchips" id="discNets"></div>
 <div class="dchips dexchips" id="discDex"></div>
-<div class="dwin" id="discWin"><button data-w="m5">5M</button><button data-w="h1">1H</button><button data-w="h6">6H</button><button data-w="h24">24H</button></div>
+<div class="dwin" id="discWin"><button data-w="m5">5M</button><button data-w="h1">1H</button><button data-w="h6">6H</button><button data-w="h24">24H</button><button class="sfhide" id="sfHide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>Hide risky</button></div>
 <div class="res" id="discRes"></div></div></div>
 <div class="dsheet dsmall setsheet" id="setS"><div class="dgrab"></div><div class="dhead"><button class="mback" id="setBack"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 7-7 7 7 7"/></svg>Menu</button><b id="setTitle">Chart settings</b><button class="dx" id="setClose" aria-label="Close"><svg class="tic" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M7 7l14 14M21 7 7 21"/></svg></button></div>
   <div class="mnv" id="menuV"></div><div class="mtext" id="menuSub"></div><div class="setb"><div class="setrow" id="setLay"><span>Layout</span></div><div class="laygrid" id="layGrid"></div>
