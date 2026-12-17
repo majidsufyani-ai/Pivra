@@ -77,7 +77,7 @@ const hex = (c: string) => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
 const toHex = (a: number[]) => '#' + a.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
 const mixC = (a: string, b: string, t: number) => { const x = hex(a), y = hex(b); return toHex(x.map((v, i) => v + (y[i] - v) * t)); };
 type Theme = 'navy' | 'black' | 'light';
-const THEME_BG: Record<Theme, string> = { navy: '#141416', black: '#000000', light: '#ffffff' };
+const THEME_BG: Record<Theme, string> = { navy: '#131722', black: '#000000', light: '#ffffff' };
 /** the app's look: dark navy, pure black or light (day); the chart takes the same background */
 function applyTheme(th: Theme) {
   const bg = THEME_BG[th] ?? THEME_BG.navy;
@@ -87,12 +87,12 @@ function applyTheme(th: Theme) {
   chart.theme = {
     ...chart.theme, bg,
     grid: mixC(bg, toward, light ? 0.07 : 0.06), axisLine: mixC(bg, toward, light ? 0.16 : 0.12),
-    text: light ? '#434651' : '#aaa59d',
-    cross: light ? 'rgba(19,23,34,.45)' : 'rgba(178,181,190,.55)', crossLabel: light ? '#131722' : '#3a3a40', crossLabelText: light ? '#ffffff' : '#f4f2ee',
+    text: light ? '#434651' : '#b2b5be',
+    cross: light ? 'rgba(19,23,34,.45)' : 'rgba(178,181,190,.55)', crossLabel: light ? '#131722' : '#363a45', crossLabelText: light ? '#ffffff' : '#e8edf3',
   };
   const rs = document.documentElement.style;
   rs.setProperty('--bg', bg); rs.setProperty('--panel', mixC(bg, toward, 0.03)); rs.setProperty('--panel2', mixC(bg, toward, 0.08));
-  rs.setProperty('--line', mixC(bg, toward, 0.14)); rs.setProperty('--ink', light ? '#131722' : '#f4f2ee'); rs.setProperty('--mute', light ? '#6a6d78' : '#9a968f');
+  rs.setProperty('--line', mixC(bg, toward, 0.14)); rs.setProperty('--ink', light ? '#131722' : '#e8edf3'); rs.setProperty('--mute', light ? '#6a6d78' : '#8a94a3');
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg);
   chart.invalidate();
 }
@@ -330,7 +330,7 @@ function renderMenu() {
   const lay = document.querySelector('#layGrid .on')?.getAttribute('aria-label') ?? '1 chart';
   const th = theme === 'black' ? 'Black' : theme === 'light' ? 'Light' : 'Dark', nf = Object.keys(flags).length;
   $('menuV').innerHTML = `<div class="macct"><span class="mav">P</span><span><b>Guest</b><small>Your lists and settings are saved on this device</small></span></div>`
-    + `<div class="mgh">Charts</div><div class="mgrp">${it('lay', MI.lay, '#f5a524', 'Layout', esc(lay))}${it('th', MI.th, '#7b5cff', 'Theme', th)}${it('eye', MI.eye, '#00a389', 'Market Eye', eyeOpts.on ? 'On' : 'Off')}</div>`
+    + `<div class="mgh">Charts</div><div class="mgrp">${it('lay', MI.lay, '#2962ff', 'Layout', esc(lay))}${it('th', MI.th, '#7b5cff', 'Theme', th)}${it('eye', MI.eye, '#00a389', 'Market Eye', eyeOpts.on ? 'On' : 'Off')}</div>`
     + `<div class="mgh">Lists</div><div class="mgrp">${it('wl', MI.wl, '#f5a623', 'Watchlists', wl.lists.length + (wl.lists.length === 1 ? ' list' : ' lists'))}${it('fl', MI.fl, '#f23645', 'Flagged coins', nf ? String(nf) : 'None')}</div>`
     + `<div class="mgh">About</div><div class="mgrp">${it('src', MI.db, '#5d6b82', 'Data sources', '')}${it('about', MI.inf, '#5d6b82', 'About Pivra', '')}</div>`;
 }
@@ -725,7 +725,7 @@ function paintMini() {
   if (cl.length < 2) { sp.innerHTML = ''; return; }
   const lo = Math.min(...cl), hi = Math.max(...cl), r = hi - lo || 1;
   const pts = cl.map((v, i) => `${(i / (cl.length - 1) * 116 + 1).toFixed(1)},${(33 - (v - lo) / r * 29).toFixed(1)}`);
-  const col = upCls(k) === 'dn' ? '#f0615a' : '#3cc58a', last = pts[pts.length - 1].split(',');
+  const col = upCls(k) === 'dn' ? '#ef5350' : '#26a69a', last = pts[pts.length - 1].split(',');
   sp.innerHTML = `<defs><linearGradient id="mspg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".35"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>`
     + `<path d="M1,36 L${pts.join(' L')} L117,36 Z" fill="url(#mspg)"/><polyline points="${pts.join(' ')}" fill="none" stroke="${col}" stroke-width="1.6" vector-effect="non-scaling-stroke"/><circle cx="${last[0]}" cy="${last[1]}" r="2.6" fill="${col}"/>`;
 }
@@ -1085,7 +1085,7 @@ function setExp(v: 'mk' | 'oc') {
 function sparkSvg(v: number[], up: boolean) {
   if (v.length < 2) return '<svg></svg>';
   const lo = Math.min(...v), hi = Math.max(...v), W = 128, H = 36, x = (i: number) => i / (v.length - 1) * W, y = (p: number) => H - 3 - (p - lo) / (hi - lo || 1) * (H - 6);
-  const d = v.map((p, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p).toFixed(1)).join(''), c = up ? '#3cc58a' : '#f0615a';
+  const d = v.map((p, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p).toFixed(1)).join(''), c = up ? '#26a69a' : '#ef5350';
   return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path d="${d}L${W} ${H}L0 ${H}Z" fill="${c}" opacity=".13"/><path d="${d}" fill="none" stroke="${c}" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
 }
 /** sparklines for the cards (last 24 hourly closes) and the trending pools; cached, so a refresh costs little */
@@ -1467,7 +1467,7 @@ function symChartSvg() {
   const cl = pts.map(b => b.c), lo = Math.min(...cl), hi = Math.max(...cl), r = hi - lo || 1, top = 18, bot = 22;
   const X = (i: number) => i / (pts.length - 1) * W, Y = (v: number) => top + (1 - (v - lo) / r) * (H - top - bot);
   const up = symRange === '1D' ? (tickers[symKey] ? tickers[symKey].c >= tickers[symKey].o : cl[cl.length - 1] >= cl[0]) : cl[cl.length - 1] >= cl[0];
-  const col = up ? '#3cc58a' : '#f0615a', d = cl.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('');
+  const col = up ? '#26a69a' : '#ef5350', d = cl.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('');
   const base = symRange === '1D' ? (tickers[symKey]?.o ?? cl[0]) : cl[0], by = Math.max(top, Math.min(H - bot, Y(base)));
   const hiI = cl.indexOf(hi), loI = cl.indexOf(lo);
   const lab = (i: number, v: number, below: boolean) => { const x = Math.max(36, Math.min(W - 36, X(i))); return `<text x="${x}" y="${below ? Y(v) + 15 : Y(v) - 7}" text-anchor="middle">${fmtW(v)}</text>`; };
@@ -1524,8 +1524,8 @@ function gaugeSvg(score: number, label: string) {
   const a = Math.PI * (1 - (score + 1) / 2), cx = 120, cy = 110, R = 86;
   const nx = cx + Math.cos(a) * (R - 14), ny = cy - Math.sin(a) * (R - 14);
   const arc = (a0: number, a1: number, col: string) => `<path d="M${cx + Math.cos(a0) * R},${cy - Math.sin(a0) * R} A${R},${R} 0 0 1 ${cx + Math.cos(a1) * R},${cy - Math.sin(a1) * R}" stroke="${col}" stroke-width="7" fill="none" stroke-linecap="round"/>`;
-  const col = score < -0.1 ? '#f0615a' : score > 0.1 ? '#3cc58a' : 'var(--t-4)';
-  return `<svg viewBox="0 0 240 150" class="gauge">${arc(Math.PI, Math.PI * .62, '#f0615a')}${arc(Math.PI * .6, Math.PI * .4, 'var(--s-3a)')}${arc(Math.PI * .38, 0, '#3cc58a')}`
+  const col = score < -0.1 ? '#ef5350' : score > 0.1 ? '#26a69a' : 'var(--t-4)';
+  return `<svg viewBox="0 0 240 150" class="gauge">${arc(Math.PI, Math.PI * .62, '#ef5350')}${arc(Math.PI * .6, Math.PI * .4, 'var(--s-3a)')}${arc(Math.PI * .38, 0, '#26a69a')}`
     + `<text x="16" y="138" class="gl">Strong sell</text><text x="224" y="138" text-anchor="end" class="gl">Strong buy</text><text x="${cx}" y="14" text-anchor="middle" class="gl">Neutral</text>`
     + `<line x1="${cx}" y1="${cy}" x2="${nx}" y2="${ny}" stroke="var(--t-hi)" stroke-width="3" stroke-linecap="round"/><circle cx="${cx}" cy="${cy}" r="6" fill="var(--t-hi)"/>`
     + `<text x="${cx}" y="142" text-anchor="middle" class="gv" fill="${col}">${label}</text></svg>`;
