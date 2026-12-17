@@ -201,7 +201,7 @@ export function findPatterns(b: Bar[], only = 0): { i: number; p: Pattern }[] {
 // ---------- the Learn page: topics ----------
 export const TOPICS: { id: string; name: string; desc: string; ready: boolean }[] = [
   { id: 'candles', name: 'Candlestick patterns', desc: 'Read what buyers and sellers did in each candle — 15 classic patterns', ready: true },
-  { id: 'sr', name: 'Support & resistance', desc: 'Where price tends to stop, bounce and break', ready: false },
+  { id: 'sr', name: 'Support & resistance', desc: 'Where price tends to stop, bounce and break', ready: true },
   { id: 'trend', name: 'Trends & trendlines', desc: 'Higher highs, lower lows and how to draw a trendline', ready: false },
   { id: 'ind', name: 'Indicators', desc: 'What each indicator measures and how traders use it', ready: false },
   { id: 'fib', name: 'Fibonacci', desc: 'Retracements and extensions, and where they work', ready: false },

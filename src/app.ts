@@ -3,6 +3,7 @@ import { mountDrawingUI } from './drawui';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
 import { Indicators, DEFS, DEF, divergences, hexA, type Inst, type Def, type Out } from './indicators';
 import { backtest, type BTResult } from './backtest';
+import { SR_LESSONS, SR_INTRO, SR_TRY, drawSR, findLevels, type SRScene } from './learn_sr';
 import { PATTERNS, scene, findPatterns, verdict, drawScene, TOPICS, KIND_TXT, CANDLE_INTRO, LESSON_NOTE, type Pattern } from './learn';
 import { Flow, Liquidations, FearGreed, cum as flowCum, money as flowMoney } from './flow';
 import { compile, run, guessPane, PSError, COLORS as PS_COLORS, type PSProgram, type PSRunOpts } from './pscript';
@@ -1182,16 +1183,47 @@ let cdlStats = { yes: 0, no: 0 };
     },
   };
   DEFS.push(d); DEF[d.id] = d;
+  const s: Def = {
+    id: 'srlv', name: 'Support & Resistance (auto)', short: 'S/R', desc: 'Draws the key support and resistance levels: price areas where the chart turned at least twice', pane: false, hideInputs: true,
+    inputs: [{ k: 'side', label: 'Turning point strength (candles each side)', def: 4, min: 2, max: 20, step: 1 }, { k: 'max', label: 'Number of levels', def: 6, min: 1, max: 15, step: 1 }],
+    lines: ['Support', 'Resistance'], colors: ['#089981', '#f23645'],
+    tag: () => 'Support & resistance',
+    calc(b, [side, max]) {
+      const out: Out = [], n = b.length, last = b[n - 1]?.c ?? 0;
+      out.lns = findLevels(b, Math.round(side), Math.round(max)).map(l => ({ i1: l.first, v1: l.v, i2: n - 1 + 12, v2: l.v, col: l.v <= last ? '#089981' : '#f23645', w: 1.2 + Math.min(1.6, (l.touches - 2) * 0.4), label: `${l.v <= last ? 'Support' : 'Resistance'} · ${l.touches} touches` }));
+      return out;
+    },
+  };
+  DEFS.push(s); DEF[s.id] = s;
 }
 let learnTok = 0;
 const isDarkUi = () => theme !== 'light';
 function learnView(v: string) {
   const tok = ++learnTok, body = $('learnBody'); body.scrollTop = 0;
-  const back = $('learnBack'); back.hidden = v === 'home'; back.dataset.to = v === 'candles' ? 'home' : 'candles';
+  const back = $('learnBack'); back.hidden = v === 'home'; back.dataset.to = v === 'candles' || v === 'sr' ? 'home' : v.startsWith('s:') ? 'sr' : 'candles';
   if (v === 'home') {
     $('learnTitle').textContent = 'Learn';
     body.innerHTML = `<p class="lintro">Learn technical analysis step by step — every example is drawn live on Pivra's own charts.</p>`
-      + TOPICS.map(t => `<button class="ltopic${t.ready ? '' : ' soon'}" ${t.ready ? `data-lv="${t.id}"` : 'disabled'}><span class="lt"><b>${t.name}</b><small>${t.desc}</small></span>${t.ready ? `<em>${PATTERNS.length} lessons</em>` : '<em class="sn">Soon</em>'}</button>`).join('');
+      + TOPICS.map(t => `<button class="ltopic${t.ready ? '' : ' soon'}" ${t.ready ? `data-lv="${t.id}"` : 'disabled'}><span class="lt"><b>${t.name}</b><small>${t.desc}</small></span>${t.ready ? `<em>${t.id === 'sr' ? SR_LESSONS.length : PATTERNS.length} lessons</em>` : '<em class="sn">Soon</em>'}</button>`).join('');
+    return;
+  }
+  if (v === 'sr') {
+    $('learnTitle').textContent = 'Support & resistance';
+    body.innerHTML = `<p class="lintro">${SR_INTRO}</p><div class="lgrid">`
+      + SR_LESSONS.map((l, k) => `<button class="lcard" data-lv="s:${k}"><canvas></canvas><b>${k + 1}. ${l.name}</b><small class="k-neutral">${l.sum}</small></button>`).join('') + '</div>';
+    body.querySelectorAll<HTMLCanvasElement>('.lcard canvas').forEach((cv, k) => { const sc = SR_LESSONS[k].scene(); drawSR(cv, sc, sc.bars.length); });
+    return;
+  }
+  if (v.startsWith('s:')) {
+    const k = +v.slice(2), l = SR_LESSONS[k]; if (!l) return;
+    $('learnTitle').textContent = l.name;
+    body.innerHTML = `<div class="lscene"><canvas id="lcv"></canvas><button class="lreplay" id="lReplay" aria-label="Replay"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/></svg></button></div>`
+      + `<div class="lkind k-neutral">Lesson ${k + 1} of ${SR_LESSONS.length} · ${l.sum}</div>`
+      + l.secs.map(([h, p]) => `<section class="lsec"><h4>${h}</h4><p>${p}</p></section>`).join('')
+      + `<button class="ltry" data-trysr="1">${SR_TRY}</button>`
+      + `<div class="lnav">${k > 0 ? `<button data-lv="s:${k - 1}">‹ ${SR_LESSONS[k - 1].name}</button>` : '<span></span>'}${k < SR_LESSONS.length - 1 ? `<button data-lv="s:${k + 1}">${SR_LESSONS[k + 1].name} ›</button>` : ''}</div>`;
+    const sc = l.scene(); playSR(sc, tok);
+    $('lReplay').addEventListener('click', () => playSR(sc, ++learnTok));
     return;
   }
   if (v === 'candles') {
@@ -1224,6 +1256,17 @@ function playScene(p: Pattern, tok: number) {
   };
   step();
 }
+function playSR(sc: SRScene, tok: number) {
+  const cv = document.getElementById('lcv') as HTMLCanvasElement | null; if (!cv) return;
+  const end = sc.bars.length - 1; let i = 0;
+  const step = () => { if (tok !== learnTok || !cv.isConnected) return; drawSR(cv, sc, i); if (i >= end) return; const w = sc.pauses.includes(i) ? 1300 : 260; i++; setTimeout(step, w); };
+  step();
+}
+function trySR() {
+  setTab('mk'); hideHome();
+  if (!inds.list.some(x => x.id === 'srlv')) inds.add('srlv');
+  toast('Key support and resistance levels are drawn on the chart');
+}
 function tryPattern(k: number) {
   setTab('mk'); hideHome();
   for (const x of [...inds.list]) if (x.id === 'cdl') inds.remove(x.u);
@@ -1232,6 +1275,7 @@ function tryPattern(k: number) {
 }
 $('learnBody').addEventListener('click', e => {
   const el = e.target as HTMLElement, t = el.closest<HTMLElement>('[data-try]'); if (t) { tryPattern(+t.dataset.try!); return; }
+  if (el.closest('[data-trysr]')) { trySR(); return; }
   const v = el.closest<HTMLElement>('[data-lv]'); if (v) learnView(v.dataset.lv!);
 });
 $('learnBack').addEventListener('click', () => learnView($('learnBack').dataset.to || 'home'));
