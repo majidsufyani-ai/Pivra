@@ -15,7 +15,7 @@ import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone, isContainer
 import { dOpen, parseTf as psParseTf, bucketStart as psBucket, SRC } from './sources';
 import { idxSetup, makeIndexSource, INDEX_LIST, isCapIndex, IDX_SCALE } from './indices';
 import { dexTrades, type DexTrade } from './sources';
-import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, dexDiscover, dexPrices, chainDexes, type DexPool, type DiscKind, type Win } from './sources';
+import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, dexDiscover, dexPrices, chainDexes, onDiscFresh, type DexPool, type DiscKind, type Win } from './sources';
 
 let lastErr = '';
 const $ = (id: string) => document.getElementById(id)!;
@@ -1377,6 +1377,7 @@ async function renderDisc(quiet = false) {
     if (quiet) box.scrollTop = y;
   } catch { if (my === discReq && !quiet) box.innerHTML = '<div class="empty">Could not reach the DEX data service — try again</div>'; }
 }
+onDiscFresh(() => { if (expView === 'oc') renderDisc(true); });
 function openDisc() { openSheet('discS'); setExp(expView); }
 // ================= Learn: lessons with scenes drawn by our own renderer =================
 const CDL_COL = { bull: '#089981', bear: '#f23645', neutral: '#ff9800' } as const;

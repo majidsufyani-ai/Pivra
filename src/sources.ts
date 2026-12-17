@@ -493,14 +493,40 @@ export async function dexTrending(): Promise<DexPool[]> { return gtPools(await g
 export type DiscKind = 'trending' | 'new' | 'gainers' | 'losers' | 'volume';
 const discCache = new Map<string, { t: number; v: DexPool[] }>();
 let discBg = false;
+// lists are also kept on the device, so a reload shows the last list at once while a fresh one loads
+const LS_DISC = 'pivra_gl_';
+let discFresh: (() => void) | null = null;
+/** called after a list shown from the device's copy has been replaced by a fresh one */
+export function onDiscFresh(cb: () => void) { discFresh = cb; }
+function discFromDisk(path: string): { t: number; v: DexPool[] } | null {
+  try { const c = JSON.parse(localStorage.getItem(LS_DISC + path) || 'null'); if (!c || Date.now() - c.t > 6 * 3600e3) return null; return { t: c.t, v: gtPools(c.raw) }; } catch { return null; }
+}
+function discToDisk(path: string, raw: any) {
+  try {
+    localStorage.setItem(LS_DISC + path, JSON.stringify({ t: Date.now(), raw }));
+    const keys = Object.keys(localStorage).filter(k => k.startsWith(LS_DISC));
+    if (keys.length > 14) keys.map(k => { try { return [k, JSON.parse(localStorage.getItem(k) || '{}').t || 0] as [string, number]; } catch { return [k, 0] as [string, number]; } })
+      .sort((a, z) => a[1] - z[1]).slice(0, keys.length - 14).forEach(([k]) => localStorage.removeItem(k));
+  } catch { /* storage full or off */ }
+}
 async function gtList(path: string): Promise<DexPool[]> {
-  const hit = discCache.get(path);
-  if (hit) { if (Date.now() - hit.t > 300000 && !discLoading.has(path)) { discLoading.add(path); gtFetchList(path, true).catch(() => {}).finally(() => discLoading.delete(path)); } return hit.v; }
+  let hit = discCache.get(path);
+  if (!hit) { const d = discFromDisk(path); if (d) { discCache.set(path, d); hit = d; } }
+  if (hit) {
+    const age = Date.now() - hit.t;
+    if (age > 60000 && !discLoading.has(path)) {
+      discLoading.add(path);
+      // an old copy from the device is refreshed at once; the regular 2-minute refresh waits behind what the user taps
+      gtFetchList(path, age < 300000).then(() => discFresh?.()).catch(() => {}).finally(() => discLoading.delete(path));
+    }
+    return hit.v;
+  }
   return gtFetchList(path, discBg);
 }
 const discLoading = new Set<string>();
 async function gtFetchList(path: string, bg: boolean): Promise<DexPool[]> {
-  const v = gtPools(await gtGet(`${GKT}${path}${path.includes('?') ? '&' : '?'}${GT_INC}`, bg)); discCache.set(path, { t: Date.now(), v }); return v;
+  const raw = await gtGet(`${GKT}${path}${path.includes('?') ? '&' : '?'}${GT_INC}`, bg);
+  const v = gtPools(raw); discCache.set(path, { t: Date.now(), v }); discToDisk(path, raw); return v;
 }
 const uniq = (a: DexPool[]) => { const s = new Set<string>(); return a.filter(p => !s.has(p.key) && (s.add(p.key), true)); };
 /** the DEXs of a chain (Orca, Raydium, Pump.fun …), kept a day on the device so it costs one call per chain */

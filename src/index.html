@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="pivra-build" content="__BUILD__">
-<script>(function(){try{var me="__BUILD__";function chk(){fetch(location.pathname+"?b="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){var m=t.match(/name="pivra-build" content="([^"]+)"/);if(m&&m[1]!==me&&m[1]!=="__BUILD__"){var k="pivra_upd_"+m[1];if(!sessionStorage.getItem(k)){sessionStorage.setItem(k,"1");location.reload();}}}).catch(function(){})}window.addEventListener("load",function(){setTimeout(chk,1500)});document.addEventListener("visibilitychange",function(){if(!document.hidden)chk()});}catch(e){}})();</script>
+<script>(function(){try{var me="__BUILD__";function chk(){fetch(location.pathname+"?b="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){var m=t.match(/name="pivra-build" content="([^"]+)"/);if(m&&+m[1]>+me){var k="pivra_upd_"+m[1];if(!sessionStorage.getItem(k)){sessionStorage.setItem(k,"1");location.reload();}}}).catch(function(){})}window.addEventListener("load",function(){setTimeout(chk,1500)});document.addEventListener("visibilitychange",function(){if(!document.hidden)chk()});}catch(e){}})();</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
 <title>Pivra</title>
 <link rel="icon" type="image/svg+xml" href="brand/pivra.svg"><link rel="apple-touch-icon" href="brand/apple-touch-icon.png">
