@@ -31,6 +31,10 @@ export interface Def {
   hideInputs?: boolean;
   /** volume profile of the candles on screen, drawn from the right edge (inputs: rows, width %, value area %) */
   vp?: boolean;
+  /** series drawn as columns coloured by sign (green above 0, red below) */
+  cols?: number[];
+  /** own drawing on the price chart (live liquidation bubbles) */
+  paint?: (ctx: CanvasRenderingContext2D, ch: Chart, col: string[], inp: number[]) => void;
 }
 /** a line drawn between two points of a pane series, with a tag (divergences) */
 export interface Seg { i1: number; v1: number; i2: number; v2: number; col: string; tag: string; up: boolean }
@@ -101,7 +105,7 @@ function isPivot(s: ArrayLike<number>, i: number, lbL: number, lbR: number, low:
 }
 const BULL = '#089981', BEAR = '#f23645', HBULL = '#4caf50', HBEAR = '#ff6d00';
 /** regular + hidden divergences between price and an oscillator (same rules as TradingView's RSI Divergence Indicator) */
-function divergences(b: Bar[], osc: Float64Array, lbL: number, lbR: number, rMin: number, rMax: number, hidden: boolean) {
+export function divergences(b: Bar[], osc: Float64Array, lbL: number, lbR: number, rMin: number, rMax: number, hidden: boolean) {
   const segs: Seg[] = []; let pl = -1, ph = -1;
   for (let i = 0; i < b.length; i++) {
     if (isPivot(osc, i, lbL, lbR, true)) {
@@ -752,6 +756,7 @@ export class Indicators {
     for (const x of this.list) {
       const d = DEF[x.id]; if (x.hide || (d.pane && !x.id.startsWith('ps_'))) continue;
       const v = this.values(x), end = Math.ceil(ch.xToIndex(pw)) + 1, X = (i: number) => ch.indexToX(i), Y = (y: number) => ch.py(y);
+      if (d.paint && !d.pane) { d.paint(ctx, ch, x.col, x.inp); continue; }
       if (d.vp) { this.drawVP(ctx, x, Math.max(0, Math.floor(ch.xToIndex(0))), Math.min(ch.bars.length - 1, Math.floor(ch.xToIndex(pw)))); continue; }
       // a script in its own window still puts its buy/sell marks on the price chart
       if (!d.pane) {
@@ -844,7 +849,7 @@ export class Indicators {
         let lo = Infinity, hi = -Infinity;
         for (const s of this.values(x)) for (let i = from; i <= to; i++) { const v = s[i]; if (isNaN(v)) continue; if (v < lo) lo = v; if (v > hi) hi = v; }
         if (d.levels) for (const l of d.levels) { lo = Math.min(lo, l); hi = Math.max(hi, l); }
-        if (d.bars != null && isFinite(lo)) lo = Math.min(lo, 0);
+        if ((d.bars != null || d.cols) && isFinite(lo)) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
         return isFinite(lo) ? { min: lo, max: hi } : null;
       },
       draw: (ctx, pv) => this.drawPane(ctx, x, pv),
@@ -865,6 +870,13 @@ export class Indicators {
           const val = s[i]; if (isNaN(val)) continue; const prev = s[i - 1];
           const rising = isNaN(prev) || val >= prev;
           ctx.fillStyle = val >= 0 ? (rising ? '#26a69a' : '#b2dfdb') : (rising ? '#ffcdd2' : '#ff5252');
+          const y = pv.y(val); ctx.fillRect(pv.x(i) - sp / 2, Math.min(y, y0), sp, Math.max(1, Math.abs(y - y0)));
+        }
+      } else if (d.cols?.includes(k)) {
+        const sp = Math.max(1, (pv.x(1) - pv.x(0)) * 0.7), y0 = pv.y(0);
+        for (let i = from; i <= to; i++) {
+          const val = s[i]; if (isNaN(val) || val === 0) continue;
+          ctx.fillStyle = hexA(val > 0 ? x.col[k] : x.col[k], 0.85);
           const y = pv.y(val); ctx.fillRect(pv.x(i) - sp / 2, Math.min(y, y0), sp, Math.max(1, Math.abs(y - y0)));
         }
       } else if (k === d.bars) {

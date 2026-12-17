@@ -108,3 +108,73 @@ export class Flow {
 export function cum(d: Float64Array) { const o = new Float64Array(d.length).fill(NaN); let s = 0, on = false; for (let i = 0; i < d.length; i++) { if (isNaN(d[i])) { if (on) o[i] = s; continue; } on = true; s += d[i]; o[i] = s; } return o; }
 /** short money text: +$1.2B, −$530M */
 export function money(v: number) { if (!isFinite(v)) return '—'; const a = Math.abs(v), s = v < 0 ? '−' : '+'; return s + '$' + (a >= 1e9 ? (a / 1e9).toFixed(2) + 'B' : a >= 1e6 ? (a / 1e6).toFixed(1) + 'M' : a >= 1e3 ? (a / 1e3).toFixed(1) + 'K' : a.toFixed(0)); }
+
+// ---------- live liquidations (Binance and Bybit futures) ----------
+export interface Liq { t: number; p: number; usd: number; long: boolean; ex: string }
+export class Liquidations {
+  events: Liq[] = [];
+  private stops: (() => void)[] = [];
+  private sig = '';
+  private tick = 0;
+  onUpdate: () => void = () => {};
+  private push(e: Liq) {
+    if (!(e.usd > 0 && e.p > 0)) return;
+    this.events.push(e); if (this.events.length > 5000) this.events.splice(0, 1000);
+    if (!this.tick) this.tick = window.setTimeout(() => { this.tick = 0; this.onUpdate(); }, 500);
+  }
+  /** follow forced orders of this coin's USDT perpetual */
+  follow(base: string) {
+    const sym = base.toUpperCase() + 'USDT';
+    if (sym === this.sig) return; this.stop(); this.sig = sym;
+    // Binance: a SELL forced order closes a long
+    this.stops.push(sock(() => new WebSocket(`wss://fstream.binance.com/ws/${sym.toLowerCase()}@forceOrder`), null, m => {
+      const o = m?.o; if (!o) return; const p = +(o.ap || o.p), q = +(o.z || o.q);
+      this.push({ t: +o.T || Date.now(), p, usd: p * q, long: o.S === 'SELL', ex: 'Binance' });
+    }));
+    // Bybit: side "Buy" means a long position was liquidated
+    this.stops.push(sock(() => new WebSocket('wss://stream.bybit.com/v5/public/linear'), JSON.stringify({ op: 'subscribe', args: ['allLiquidation.' + sym] }), m => {
+      const d = m?.data; if (!Array.isArray(d)) return;
+      for (const x of d) { const p = +x.p, q = +x.v; this.push({ t: +x.T || Date.now(), p, usd: p * q, long: x.S === 'Buy', ex: 'Bybit' }); }
+    }, JSON.stringify({ op: 'ping' })));
+  }
+  stop() { for (const s of this.stops) s(); this.stops = []; this.sig = ''; this.events = []; }
+  get on() { return this.sig !== ''; }
+}
+/** websocket that reconnects, optionally subscribes and pings; returns a stop function */
+function sock(make: () => WebSocket, sub: string | null, onMsg: (m: any) => void, ping?: string) {
+  let ws: WebSocket | null = null, dead = false, timer = 0, pinger = 0;
+  const open = () => {
+    if (dead) return;
+    try { ws = make(); } catch { timer = window.setTimeout(open, 5000); return; }
+    ws.onopen = () => { if (sub) ws!.send(sub); if (ping) pinger = window.setInterval(() => { try { ws!.send(ping); } catch { /* reconnect below */ } }, 20000); };
+    ws.onmessage = e => { try { onMsg(JSON.parse(e.data)); } catch { /* ignore */ } };
+    ws.onclose = () => { clearInterval(pinger); if (!dead) timer = window.setTimeout(open, 3000); };
+    ws.onerror = () => { try { ws!.close(); } catch { /* */ } };
+  };
+  open();
+  return () => { dead = true; clearTimeout(timer); clearInterval(pinger); try { ws?.close(); } catch { /* */ } };
+}
+
+// ---------- Fear & Greed index (daily) ----------
+export class FearGreed {
+  private days = new Map<number, number>();
+  private state: 'idle' | 'busy' | 'ok' | 'dead' = 'idle';
+  onUpdate: () => void = () => {};
+  /** value 0–100 for each candle's UTC day; NaN until loaded */
+  values(bars: Bar[]) {
+    if (this.state === 'idle') void this.load();
+    const o = new Float64Array(bars.length).fill(NaN);
+    for (let i = 0; i < bars.length; i++) { const v = this.days.get(Math.floor(bars[i].t / 864e5)); if (v !== undefined) o[i] = v; }
+    return o;
+  }
+  get ok() { return this.state === 'ok'; }
+  private async load() {
+    this.state = 'busy';
+    try {
+      const j = await getJson('https://api.alternative.me/fng/?limit=0&format=json');
+      for (const r of j.data ?? []) { const t = +r.timestamp * 1000, v = +r.value; if (isFinite(t) && isFinite(v)) this.days.set(Math.floor(t / 864e5), v); }
+      this.state = this.days.size ? 'ok' : 'dead';
+    } catch { this.state = 'dead'; }
+    this.onUpdate();
+  }
+}

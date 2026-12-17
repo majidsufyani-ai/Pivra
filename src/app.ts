@@ -1,9 +1,9 @@
 import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
-import { Indicators, DEFS, DEF, type Inst, type Def, type Out } from './indicators';
+import { Indicators, DEFS, DEF, divergences, hexA, type Inst, type Def, type Out } from './indicators';
 import { backtest, type BTResult } from './backtest';
-import { Flow, cum as flowCum, money as flowMoney } from './flow';
+import { Flow, Liquidations, FearGreed, cum as flowCum, money as flowMoney } from './flow';
 import { compile, run, guessPane, PSError, COLORS as PS_COLORS, type PSProgram, type PSRunOpts } from './pscript';
 import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone, isContainer, mountGrid } from './layout';
 import { parseTf as psParseTf, bucketStart as psBucket } from './sources';
@@ -1289,6 +1289,8 @@ eyeUi(); eyePeers(true);
 
 // ================= order flow: CVD spot vs futures, delta, CVD by exchange =================
 const flow = new Flow();
+const liqs = new Liquidations();
+const fng = new FearGreed();
 const flowNow = (b: Bar[], tf = state.tf) => isDex(state.symbol) ? null : flow.binance(nameOf(state.symbol), quoteOf(state.symbol), tf, b);
 const norm100 = (s: Float64Array) => { let lo = Infinity, hi = -Infinity; for (const v of s) if (!isNaN(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } const o = new Float64Array(s.length).fill(NaN); if (!isFinite(lo)) return o; for (let i = 0; i < s.length; i++) if (!isNaN(s[i])) o[i] = hi > lo ? (s[i] - lo) / (hi - lo) * 100 : 50; return o; };
 const EX_COLS: Record<string, string> = { Binance: '#f0b90b', Coinbase: '#2962ff', OKX: '#7e57c2', Bybit: '#ff6d00', Bitget: '#00bcd4', KuCoin: '#089981', Gate: '#e91e63', MEXC: '#9598a1' };
@@ -1320,6 +1322,53 @@ const FLOW_DEFS: Def[] = [
       return EX_NAMES.map(n => live.find(x => x.name === n)?.v ?? new Float64Array(b.length).fill(NaN));
     },
     valueText: (k, i, v) => { const x = v[k]?.[i]; return x === undefined || isNaN(x) ? '' : flowMoney(x); },
+  },
+  {
+    id: 'cvd_div', name: 'CVD Divergence', short: 'CVD Div', desc: 'Marks when price makes a new high or low but real market buying (CVD) does not follow — an early sign the move is weak', pane: true, hideInputs: true,
+    inputs: [{ k: 'src', label: 'Source (0 spot+futures, 1 spot, 2 futures)', def: 0, min: 0, max: 2, step: 1 }, { k: 'lbr', label: 'Pivot right', def: 5, min: 1, max: 50, step: 1 }, { k: 'lbl', label: 'Pivot left', def: 5, min: 1, max: 50, step: 1 },
+      { k: 'rmax', label: 'Max range', def: 60, min: 2, max: 500, step: 1 }, { k: 'rmin', label: 'Min range', def: 5, min: 1, max: 500, step: 1 }, { k: 'hid', label: 'Hidden (0/1)', def: 0, min: 0, max: 1, step: 1 }],
+    lines: ['CVD'], colors: ['#ff9800'],
+    calc(b, [src, lbr, lbl, rmax, rmin, hid]) {
+      const f = flowNow(b); if (!f) return [];
+      const d = new Float64Array(b.length);
+      for (let i = 0; i < b.length; i++) { const s = f.spot[i], u = f.fut[i]; const a = src === 2 ? NaN : s, z = src === 1 ? NaN : u; d[i] = isNaN(a) && isNaN(z) ? NaN : (isNaN(a) ? 0 : a) + (isNaN(z) ? 0 : z); }
+      const c = flowCum(d), out: Out = [c]; out.segs = divergences(b, c, lbl, lbr, rmin, rmax, hid >= 1); return out;
+    },
+    valueText: (k, i, v) => flowMoney(v[k]?.[i] ?? NaN),
+  },
+  {
+    id: 'liq_bars', name: 'Liquidations (live)', short: 'Liquidations', desc: 'Forced closes on futures, live: green columns = shorts wiped out (pushes price up), red = longs wiped out (pushes price down)', pane: true,
+    inputs: [], lines: ['Shorts liquidated', 'Longs liquidated'], colors: ['#089981', '#f23645'], cols: [0, 1],
+    calc(b) {
+      const n = b.length, sh = new Float64Array(n).fill(NaN), lo = new Float64Array(n).fill(NaN);
+      const tf = psParseTf(state.tf); if (!tf || isDex(state.symbol) || !n) return [sh, lo];
+      liqs.follow(nameOf(state.symbol));
+      const idx = new Map<number, number>(); b.forEach((x, i) => idx.set(x.t, i));
+      for (const e of liqs.events) { const i = idx.get(psBucket(tf, e.t)); if (i === undefined) continue; if (e.long) lo[i] = (isNaN(lo[i]) ? 0 : lo[i]) - e.usd; else sh[i] = (isNaN(sh[i]) ? 0 : sh[i]) + e.usd; }
+      return [sh, lo];
+    },
+    valueText: (k, i, v) => { const x = v[k]?.[i]; return x === undefined || isNaN(x) ? '' : flowMoney(Math.abs(x)).replace('+', ''); },
+  },
+  {
+    id: 'liq_bub', name: 'Liquidation bubbles (live)', short: 'Liq', desc: 'Each forced close on futures as a bubble at its price — the bigger the bubble, the bigger the liquidation', pane: false, hideInputs: true,
+    inputs: [{ k: 'min', label: 'Smallest shown ($)', def: 10000, min: 0, max: 10000000, step: 1000 }], lines: ['Shorts liquidated', 'Longs liquidated'], colors: ['#089981', '#f23645'],
+    calc() { if (!isDex(state.symbol)) liqs.follow(nameOf(state.symbol)); return []; },
+    paint(ctx, ch, col, [min]) {
+      const pw = ch.plotWidth; ctx.font = '9px Inter, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      for (const e of liqs.events) {
+        if (e.usd < min) continue;
+        const x = ch.indexToX(Math.floor(ch.timeToIndex(e.t))); if (x < -40 || x > pw + 40) continue;
+        const y = ch.py(e.p), r = Math.max(3, Math.min(28, 3 + Math.sqrt(e.usd / 1e4) * 2.2)), c = e.long ? col[1] : col[0];
+        ctx.fillStyle = hexA(c, 0.35); ctx.strokeStyle = c; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        if (r >= 16) { ctx.fillStyle = '#fff'; ctx.fillText(flowMoney(e.usd).replace('+', '').replace('$', ''), x, y); }
+      }
+    },
+  },
+  {
+    id: 'fng', name: 'Fear & Greed Index', short: 'Fear & Greed', desc: 'Crypto market mood each day, 0–100: below 25 extreme fear (often near bottoms), above 75 extreme greed (often near tops)', pane: true,
+    inputs: [], lines: ['Fear & Greed'], colors: ['#f7931a'], fixed: [0, 100], levels: [25, 50, 75], decimals: 0,
+    calc(b) { return [fng.values(b)]; },
+    valueText: (k, i, v) => { const x = v[k]?.[i]; if (x === undefined || isNaN(x)) return fng.ok ? '—' : 'loading…'; return Math.round(x) + ' · ' + (x < 25 ? 'Extreme fear' : x < 45 ? 'Fear' : x <= 55 ? 'Neutral' : x <= 75 ? 'Greed' : 'Extreme greed'); },
   },
 ];
 for (const d of FLOW_DEFS) { DEFS.push(d); DEF[d.id] = d; }
@@ -1366,8 +1415,10 @@ function indLegend(i = indCi) {
   const rows = inds.list.filter(x => !DEF[x.id].pane);
   $('lgInd').innerHTML = rows.map(x => `<button class="lgi${x.hide ? ' off' : ''}" data-u="${x.u}"><span>${esc(inds.label(x))}</span><i class="lgx" data-rmu="${x.u}" aria-label="Remove">${svgX}</i>${x.hide ? '' : inds.valuesAt(x, i < 0 ? chart.bars.length - 1 : i).map(a => `<b style="color:${a.c}">${a.t}</b>`).join('')}</button>`).join('');
 }
-flow.onUpdate = () => inds.recalc(id => id === 'cvd_sf' || id === 'delta_sf' || id === 'cvd_ex' || id.startsWith('ps_'));
-inds.onChange = () => { if (!inds.list.some(x => x.id === 'cvd_ex')) flow.stopLive(); store.set('inds', inds.list); indLegend(); if ($('indS').classList.contains('open')) renderInds(); };
+flow.onUpdate = () => inds.recalc(id => id === 'cvd_sf' || id === 'delta_sf' || id === 'cvd_ex' || id === 'cvd_div' || id.startsWith('ps_'));
+liqs.onUpdate = () => inds.recalc(id => id === 'liq_bars' || id === 'liq_bub');
+fng.onUpdate = () => inds.recalc(id => id === 'fng');
+inds.onChange = () => { if (!inds.list.some(x => x.id === 'cvd_ex')) flow.stopLive(); if (!inds.list.some(x => x.id === 'liq_bars' || x.id === 'liq_bub')) liqs.stop(); store.set('inds', inds.list); indLegend(); if ($('indS').classList.contains('open')) renderInds(); };
 function renderInds() {
   const q = ($('indQ') as HTMLInputElement).value.trim().toLowerCase();
   const on = inds.list.length && !q ? `<div class="ish">On chart</div>` + inds.list.map(x => `<div class="ion${x.hide ? ' off' : ''}"><span><i class="dotc" style="background:${x.col[DEF[x.id].hist === 0 ? 1 : 0]}"></i>${esc(inds.label(x))}</span><button data-hide="${x.u}" aria-label="Show or hide">${x.hide ? eyeOffSvg : eyeSvg}</button><button data-edit="${x.u}" aria-label="Settings">${gearSvg}</button><button data-rm="${x.u}" aria-label="Remove">${svgX}</button></div>`).join('') : '';
