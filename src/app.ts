@@ -1,7 +1,8 @@
 import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
 import { TOOL } from './drawings';
-import { dexIcon } from './dexicon';
+import { dexIcon } from './dexicon'
+import { shareChart } from './share';
 import { checkSafety, safetyOf, onSafety, canCheck, shortAddr, type Report as SfReport } from './safety';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
 import { Indicators, DEFS, DEF, divergences, hexA, type Inst, type Def, type Out } from './indicators';
@@ -1978,7 +1979,8 @@ $('moreBtn').addEventListener('click', e => {
   if (m.classList.contains('open')) { closeCMenu(); return; }
   const inWl = wlCur().items.includes(state.symbol);
   const it = (id: string, ic: string, label: string) => `<button class="hmi" data-cm="${id}">${ic}<span class="grow">${label}</span></button>`;
-  m.innerHTML = it('star', MI.wl, inWl ? 'Remove from ' + esc(wlCur().name) : 'Add to ' + esc(wlCur().name))
+  m.innerHTML = it('share', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>', 'Share chart image')
+    + it('star', MI.wl, inWl ? 'Remove from ' + esc(wlCur().name) : 'Add to ' + esc(wlCur().name))
     + `<div class="hmsep"></div>` + it('cmp', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-6 4 3 8-9"/><path d="M3 20l6-4 4 2 8-6" opacity=".5"/></svg>', 'Compare symbol') + it('goto', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>', 'Go to date')
     + it('set', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>', 'Chart settings');
   m.style.bottom = (($('moreBtn').closest('.top') as HTMLElement)?.offsetHeight ?? 72) + 8 + 'px';
@@ -1987,6 +1989,7 @@ $('moreBtn').addEventListener('click', e => {
 $('cMenu').addEventListener('click', e => {
   const b = (e.target as HTMLElement).closest<HTMLElement>('[data-cm]'); if (!b) return; e.stopPropagation(); closeCMenu();
   const c = b.dataset.cm;
+  if (c === 'share') { void shareChart(toast); return; }
   if (c === 'ind') $('indBtn').click(); else if (c === 'eye') $('eyeBtn').click(); else if (c === 'star') $('lgStar').click();
   else if (c === 'set') $('setBtn').click();
   else if (c === 'cmp') { if (cmps.length >= 5) toast('Up to 5 symbols at once'); else { cmpAdding = true; openSheet('srch'); } }
