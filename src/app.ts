@@ -598,7 +598,9 @@ function top100(): [string, string][] {
   for (const s of all) { if (!/^(USDT|USDC|USD|FDUSD)$/.test(quoteOf(s))) continue; const b = nameOf(s); (pairs.get(b) ?? pairs.set(b, []).get(b)!).push(s); }
   const pickPair = (c: Top) => {
     const ok = (pairs.get(c.s) ?? []).filter(k => { const t = tickers[k]; if (!t || !(t.c > 0)) return false; return !c.p || Math.abs(t.c / c.p - 1) < 0.2; });
-    return ok.sort((a, b) => (+(quoteOf(b) === 'USDT') - +(quoteOf(a) === 'USDT')) || (tickers[b]?.v ?? 0) - (tickers[a]?.v ?? 0))[0];
+    // Binance first (its change is from today's open, like TradingView), then USDT pairs, then the most traded
+    const rank = (k: string) => (exOf(k).id === 'binance' ? 2 : 0) + (quoteOf(k) === 'USDT' ? 1 : 0);
+    return ok.sort((a, b) => rank(b) - rank(a) || (tickers[b]?.v ?? 0) - (tickers[a]?.v ?? 0))[0];
   };
   const out: [string, string][] = [], seen = new Set<string>();
   if (topList.length) for (const c of topList) {
