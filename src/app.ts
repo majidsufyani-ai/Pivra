@@ -706,6 +706,22 @@ function unmountOc() {
 }
 /** the market at a glance above the Top 100: total market cap, dominance and the big coins with a 24h sparkline */
 let hCardsSig = '', hCardsAt = 0;
+/** computers: arrows on the sides of the cards row, shown only where there is more to see */
+function xArrows() {
+  const box = $('hCards'), row = box.querySelector<HTMLElement>('.xcards'); if (!row) return;
+  const max = row.scrollWidth - row.clientWidth;
+  box.querySelector('.xarr.l')?.classList.toggle('show', row.scrollLeft > 24);
+  box.querySelector('.xarr.r')?.classList.toggle('show', row.scrollLeft < max - 24);
+}
+{
+  const box = $('hCards');
+  box.addEventListener('scroll', xArrows, true); addEventListener('resize', xArrows);
+  box.addEventListener('click', e => {
+    const a = (e.target as HTMLElement).closest<HTMLElement>('.xarr'); if (!a) return;
+    e.stopPropagation(); const row = box.querySelector<HTMLElement>('.xcards'); if (!row) return;
+    row.scrollBy({ left: +a.dataset.d! * row.clientWidth * 0.8, behavior: 'smooth' });
+  }, true);
+}
 { const b = $('hCards'); b.addEventListener('pointerdown', () => { b.dataset.hold = '1'; }); const up = () => setTimeout(() => { delete b.dataset.hold; }, 500); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); }
 function paintHCards(on: boolean) {
   const box = $('hCards'); box.hidden = !on; if (!on) return;
@@ -721,8 +737,8 @@ function paintHCards(on: boolean) {
     const k = b + 'USDT', t = tickers[k]; if (!t) continue; const p = pct(k), sp = expSpark.get(k) ?? [];
     cards += `<button class="xcard" data-s="${k}"><span class="xt">${logo(b)}${b}</span><span class="xv">${fmtW(t.c)}</span><span class="xc ${p >= 0 ? 'up' : 'dn'}">${(p >= 0 ? '+' : '') + p.toFixed(2)}%</span>${sparkSvg(sp.length ? [...sp.slice(0, -1), t.c] : [], p >= 0)}</button>`;
   }
-  const html = cards ? `<div class="xcards">${cards}</div>` : '';
-  if (html !== hCardsSig && !box.dataset.hold) { hCardsSig = html; const x = box.querySelector('.xcards')?.scrollLeft ?? 0; box.innerHTML = html; const n = box.querySelector('.xcards'); if (n) n.scrollLeft = x; }
+  const html = cards ? `<div class="xcards">${cards}</div><button class="xarr l" data-d="-1" aria-label="Scroll left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg></button><button class="xarr r" data-d="1" aria-label="Scroll right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg></button>` : '';
+  if (html !== hCardsSig && !box.dataset.hold) { hCardsSig = html; const x = box.querySelector('.xcards')?.scrollLeft ?? 0; box.innerHTML = html; const n = box.querySelector('.xcards'); if (n) n.scrollLeft = x; xArrows(); }
 }
 let homeSig = '', homeSet = '';
 function renderHome() {
