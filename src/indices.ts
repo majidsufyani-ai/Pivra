@@ -35,7 +35,7 @@ interface Set_ { priced: { s: string; sym: string; supply: number }[]; rest: num
 function coinSet(): Set_ | null {
   if (!cfg) return null;
   const all = cfg.coins().filter(c => c.cap > 0).sort((a, b) => b.cap - a.cap).slice(0, 125);
-  if (all.length < 20) return null;
+  if (all.length < 20 || !cfg.hasPair('BTCUSDT')) return null;
   const top10 = new Set(all.filter(c => !c.stable).slice(0, 10).map(c => c.s));
   const priced: Set_['priced'] = []; let rest = 0, restTop10 = 0, usdt = 0, usdc = 0, otherStable = 0;
   for (const c of all) {
@@ -111,17 +111,34 @@ function coinBars(set: Set_, tf: string, end?: number) {
   if (hit && Date.now() - hit.at < 60000) return hit.p;
   const p = (async () => {
     const out = new Map<string, Bar[]>(), list = set.priced;
-    for (let i = 0; i < list.length; i += 12) {
-      await Promise.all(list.slice(i, i + 12).map(async c => { try { out.set(c.sym, await cfg!.binance.klines(c.sym, tf, end)); } catch { /* not this coin */ } }));
-    }
+    const one = async (sym: string, tries = 1) => { for (let k = 0; k <= tries; k++) { try { out.set(sym, await cfg!.binance.klines(sym, tf, end)); return; } catch { /* retry once */ } } };
+    await Promise.all(list.map((c, i) => new Promise<void>(r => setTimeout(() => one(c.sym, c.sym === 'BTCUSDT' ? 3 : 1).then(r), Math.floor(i / 20) * 120))));
     return out;
   })();
   raw.set(key, { at: Date.now(), p });
   return p;
 }
 
+/** wait for the coin list and exchange pairs (the app may open an index before they load) */
+async function readySet(): Promise<Set_> {
+  for (let i = 0; i < 100; i++) { const s = coinSet(); if (s) return s; await new Promise(r => setTimeout(r, 200)); }
+  throw new Error('market data is still loading');
+}
+// last history per index and timeframe, so a reopened chart shows at once while fresh candles load
+const CK = 'pivra_idx_';
+function cacheGet(key: string): Bar[] | null { try { const j = JSON.parse(localStorage.getItem(CK + key) || 'null'), small = /\d+[sm]$/.test(key); return j && Date.now() - j.at < (small ? 10 * 60e3 : 6 * 3600e3) ? (j.b as number[][]).map(([t, o, h, l, c]) => ({ t, o, h, l, c, v: 0 })) : null; } catch { return null; } }
+function cachePut(key: string, b: Bar[]) { try { localStorage.setItem(CK + key, JSON.stringify({ at: Date.now(), b: b.slice(-1000).map(x => [x.t, +x.o.toPrecision(7), +x.h.toPrecision(7), +x.l.toPrecision(7), +x.c.toPrecision(7)]) })); } catch { /* storage full */ } }
+const building = new Map<string, Promise<Bar[]>>();
 async function buildBars(sym: string, tf: string, end?: number): Promise<Bar[]> {
-  const set = coinSet(); if (!set) throw new Error('market data is still loading');
+  if (end != null) return buildFresh(sym, tf, end);
+  const key = sym + '|' + tf, hit = cacheGet(key);
+  let job = building.get(key);
+  if (!job) { job = buildFresh(sym, tf).then(b => { cachePut(key, b); return b; }).finally(() => building.delete(key)); building.set(key, job); }
+  if (hit && hit.length) { job.catch(() => {}); return hit; }   // instant: saved candles; the live stream fills in the current one
+  return job;
+}
+async function buildFresh(sym: string, tf: string, end?: number): Promise<Bar[]> {
+  const set = await readySet();
   const [bars, hist] = await Promise.all([coinBars(set, tf, end), stables()]);
   const master = bars.get('BTCUSDT'); if (!master?.length) throw new Error('no data');
   // each coin's candle at each time; before a coin was listed its first price is used
