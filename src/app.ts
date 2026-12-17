@@ -1717,7 +1717,7 @@ for (const sc of scripts) psRegister(sc);
 // ================= indicators =================
 const inds = new Indicators(chart, store.get<Inst[]>('inds', []));
 (window as any).__inds = inds;
-const IND_COLS = ['#2962ff', '#ff9800', '#f23645', '#089981', '#7e57c2', '#00bcd4', '#e91e63', '#ffeb3b', '#9598a1', '#ffffff'];
+const IND_COLS = ['#7b6cff', '#ff9800', '#f23645', '#089981', '#7e57c2', '#00bcd4', '#e91e63', '#ffeb3b', '#9598a1', '#ffffff'];
 const eyeSvg = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14s4-7.5 11-7.5S25 14 25 14s-4 7.5-11 7.5S3 14 3 14z"/><circle cx="14" cy="14" r="3.6"/></svg>';
 const eyeOffSvg = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14s4-7.5 11-7.5S25 14 25 14s-4 7.5-11 7.5S3 14 3 14z"/><path d="M5 23 23 5"/></svg>';
 const gearSvg = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="14" cy="14" r="3.5"/><path d="M14 4v3M14 21v3M4 14h3M21 14h3M6.9 6.9l2.1 2.1M19 19l2.1 2.1M6.9 21.1 9 19M19 9l2.1-2.1"/></svg>';
@@ -1759,7 +1759,7 @@ function setInput(k: number, raw: number) {
 function closeCMenu() { $('cMenu').classList.remove('open'); }
 // ---- Compare symbol (TradingView-style): other coins drawn on the price chart, all starting from the first candle on screen ----
 var cmpAdding = false;
-const CMP_COL = ['#f7931a', '#2962ff', '#e91e63', '#00bcd4', '#9c27b0'];
+const CMP_COL = ['#f7931a', '#7b6cff', '#e91e63', '#00bcd4', '#9c27b0'];
 interface Cmp { k: string; col: string; byT: Map<number, number>; tf: string; busy: boolean; minT: number; done: boolean }
 const cmps: Cmp[] = store.get<string[]>('cmp', []).map((k, i) => ({ k, col: CMP_COL[i % CMP_COL.length], byT: new Map(), tf: '', busy: false, minT: Infinity, done: false }));
 const cmpSave = () => store.set('cmp', cmps.map(c => c.k));
