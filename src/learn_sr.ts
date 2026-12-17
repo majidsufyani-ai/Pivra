@@ -1,6 +1,7 @@
 // Learn › Support & resistance: lessons, their animated scenes, and the auto-levels finder used on the chart.
 // All lesson text lives here so it can be translated in one place later.
 import type { Bar } from './engine';
+import type { Out, Ln, Mk, Zone } from './indicators';
 
 /** something drawn on a lesson scene once candle `at` has appeared */
 export type Note =
@@ -139,7 +140,7 @@ export const SR_LESSONS: SRLesson[] = [
 export const SR_TRY = 'Find levels on the chart';
 
 /** draw a lesson scene up to candle `upto` */
-export function drawSR(cv: HTMLCanvasElement, sc: SRScene, upto: number) {
+export function drawSR(cv: HTMLCanvasElement, sc: SRScene, upto: number, text = true) {
   const dpr = Math.min(3, window.devicePixelRatio || 1), W = cv.clientWidth, H = cv.clientHeight;
   if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const ctx = cv.getContext('2d')!; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
@@ -176,7 +177,7 @@ export function drawSR(cv: HTMLCanvasElement, sc: SRScene, upto: number) {
     ctx.fill();
     if (t.text) put(t.text, cx, t.up ? y + a + 13 : y - a - 6, t.col, cx > W * 0.7 ? 'right' : cx < W * 0.3 ? 'left' : 'center');
   }
-  for (const [s, x0, y, col, al] of texts) {
+  if (text) for (const [s, x0, y, col, al] of texts) {
     const w = ctx.measureText(s).width; let x = al === 'right' ? x0 - w : al === 'center' ? x0 - w / 2 : x0;
     x = Math.max(4, Math.min(W - w - 4, x));
     ctx.globalAlpha = 0.88; ctx.fillStyle = bg; ctx.beginPath(); ctx.roundRect(x - 3, y - 11, w + 6, 15, 4); ctx.fill(); ctx.globalAlpha = 1;
@@ -184,14 +185,19 @@ export function drawSR(cv: HTMLCanvasElement, sc: SRScene, upto: number) {
   }
 }
 
+export interface Level { v: number; lo: number; hi: number; touches: number; first: number; last: number; pts: { i: number; v: number }[]; edge?: boolean }
+/** how close two prices must be to count as the same level */
+export function srTol(b: Bar[]) {
+  const n = b.length; let atr = 0;
+  for (let i = Math.max(1, n - 100); i < n; i++) atr += Math.max(b[i].h - b[i].l, Math.abs(b[i].h - b[i - 1].c), Math.abs(b[i].l - b[i - 1].c));
+  atr /= Math.max(1, Math.min(99, n - 1));
+  return Math.max(atr * 0.5, (b[n - 1]?.c ?? 0) * 0.003);
+}
 /** key support and resistance levels near the current price: turning points (pivots) at about the same price grouped into one level.
  *  Levels closer than a minimum gap are merged so lines never stack; split between levels below (support) and above (resistance). */
-export function findLevels(b: Bar[], side = 4, max = 6, look = 500): { v: number; touches: number; first: number; last: number; edge?: boolean }[] {
+export function findLevels(b: Bar[], side = 4, max = 6, look = 500): Level[] {
   const n = b.length; if (n < side * 2 + 5) return [];
-  const start = Math.max(1, n - look), last = b[n - 1].c;
-  let atr = 0; for (let i = Math.max(1, n - 100); i < n; i++) atr += Math.max(b[i].h - b[i].l, Math.abs(b[i].h - b[i - 1].c), Math.abs(b[i].l - b[i - 1].c));
-  atr /= Math.min(99, n - 1);
-  const tol = Math.max(atr * 0.5, last * 0.003), gap = Math.max(tol * 3, last * 0.03);
+  const start = Math.max(1, n - look), last = b[n - 1].c, tol = srTol(b), gap = Math.max(tol * 3, last * 0.03);
   const piv: { i: number; v: number }[] = [];
   for (let i = Math.max(side, start); i < n - side; i++) {
     let ph = true, pl = true;
@@ -199,12 +205,12 @@ export function findLevels(b: Bar[], side = 4, max = 6, look = 500): { v: number
     if (ph) piv.push({ i, v: b[i].h }); if (pl) piv.push({ i, v: b[i].l });
   }
   piv.sort((x, y) => x.v - y.v);
-  const groups: { v: number; touches: number; first: number; last: number; score: number }[] = [];
+  const groups: (Level & { score: number })[] = [];
   let cur: { i: number; v: number }[] = [];
   const flush = () => {
     if (cur.length >= 2) {
-      const lastI = Math.max(...cur.map(p => p.i));
-      groups.push({ v: cur.reduce((s, p) => s + p.v, 0) / cur.length, touches: cur.length, first: Math.min(...cur.map(p => p.i)), last: lastI,
+      const pts = [...cur].sort((x, y) => x.i - y.i), lastI = pts[pts.length - 1].i;
+      groups.push({ v: cur.reduce((s, p) => s + p.v, 0) / cur.length, lo: cur[0].v, hi: cur[cur.length - 1].v, touches: cur.length, first: pts[0].i, last: lastI, pts,
         score: cur.length * (1 + (lastI - start) / Math.max(1, n - start)) });
     }
     cur = [];
@@ -214,12 +220,83 @@ export function findLevels(b: Bar[], side = 4, max = 6, look = 500): { v: number
   groups.sort((x, y) => y.score - x.score);
   const keep: typeof groups = [];
   for (const g of groups) if (keep.every(k => Math.abs(k.v - g.v) >= gap)) keep.push(g);
-  // nearest to the price on each side, up to half of `max` each (the rest goes to whichever side has more)
   // price at a new low (or high): no old level on that side, so the recent extreme is the level to watch
-  const ext = (lo: boolean) => { let k = start; for (let i = start; i < n; i++) if (lo ? b[i].l < b[k].l : b[i].h > b[k].h) k = i; return { v: lo ? b[k].l : b[k].h, touches: 1, first: k, last: k, score: 0, edge: true }; };
+  const ext = (lo: boolean) => { let k = start; for (let i = start; i < n; i++) if (lo ? b[i].l < b[k].l : b[i].h > b[k].h) k = i; const v = lo ? b[k].l : b[k].h; return { v, lo: v, hi: v, touches: 1, first: k, last: k, pts: [{ i: k, v }], score: 0, edge: true }; };
   if (!keep.some(g => g.v <= last)) keep.push(ext(true));
   if (!keep.some(g => g.v > last)) keep.push(ext(false));
   const below = keep.filter(g => g.v <= last).sort((x, y) => y.v - x.v), above = keep.filter(g => g.v > last).sort((x, y) => x.v - y.v);
   const half = Math.ceil(max / 2), nb = Math.min(below.length, Math.max(half, max - above.length)), na = Math.min(above.length, max - nb);
   return [...below.slice(0, nb), ...above.slice(0, na)].map(({ score, ...g }) => g);
 }
+
+/** what each lesson's "try it" shows on the real chart (input `mode` of the auto S/R indicator) */
+export const SR_MODES = ['Support & resistance', 'S/R zones', 'Role reversal', 'Breakouts & fakeouts', 'Level strength', 'Trade plan'];
+export const SR_TRY_TOAST = [
+  'Key support (green) and resistance (red) levels are drawn on the chart',
+  'Each level is drawn as a zone covering the wicks of its turning points',
+  'Levels that flipped are marked: where they broke, and where price came back to test them',
+  'At each level: ✓ = a close beyond it (breakout), ✗ = only a wick beyond it (fakeout)',
+  'Each touch of a level is numbered; thicker line = stronger level',
+  'A trade plan from the nearest levels: entry, stop below support, target at resistance',
+];
+const SG = '#089981', SR = '#f23645', SP = '#7c6cff', SGR = '#9598a1';
+const fmt = (v: number) => v >= 1000 ? v.toLocaleString('en-US', { maximumFractionDigits: 0 }) : v >= 1 ? v.toFixed(2) : v.toPrecision(4);
+
+export function srView(b: Bar[], mode: number, side: number, max: number): Out {
+  const out: Out = [], n = b.length; if (n < 20) return out;
+  const last = b[n - 1].c, tol = srTol(b), lv = findLevels(b, side, max), end = n - 1 + 12;
+  const lns: Ln[] = [], mks: Mk[] = [], zones: Zone[] = [];
+  const isSup = (l: Level) => l.v <= last, col = (l: Level) => isSup(l) ? SG : SR, kind = (l: Level) => isSup(l) ? 'Support' : 'Resistance';
+  const tag = (l: Level) => l.edge ? (isSup(l) ? 'recent low' : 'recent high') : `${l.touches} touches`;
+  if (mode === 1) for (const l of lv) lns.push({ i1: l.first, v1: l.v, i2: end, v2: l.v, col: col(l), w: 1.2 + Math.min(1.6, (l.touches - 2) * 0.4), label: `${kind(l)} · ${tag(l)}` });
+  if (mode === 2) for (const l of lv) {
+    const pad = tol * 0.25; zones.push({ i1: l.first, i2: end, lo: Math.min(l.lo, l.v - tol / 2) - pad, hi: Math.max(l.hi, l.v + tol / 2) + pad, col: col(l), label: `${kind(l)} zone · ${fmt(l.lo)} – ${fmt(l.hi)}` });
+  }
+  if (mode === 3 || mode === 4) for (const l of lv) {
+    if (l.edge) continue;
+    let flipped = false, brk = -1, up = false;
+    for (let i = Math.max(1, l.first + 1); i < n; i++) {
+      const p = b[i - 1].c, c = b[i].c;
+      const crossUp = p <= l.v && c > l.v + tol * 0.2, crossDn = p >= l.v && c < l.v - tol * 0.2;
+      if (mode === 4) {
+        if (crossUp || crossDn) mks.push({ i, v: crossUp ? b[i].h : b[i].l, up: crossUp, col: SG, text: '✓', pos: crossUp ? 'above' : 'below' });
+        else if (p <= l.v && c <= l.v && b[i].h > l.v + tol * 0.4) mks.push({ i, v: b[i].h, up: false, col: SGR, text: '✗', pos: 'above' });
+        else if (p >= l.v && c >= l.v && b[i].l < l.v - tol * 0.4) mks.push({ i, v: b[i].l, up: true, col: SGR, text: '✗', pos: 'below' });
+        continue;
+      }
+      if (crossUp || crossDn) { brk = i; up = crossUp; continue; }
+      // after a break, price comes back to the level and holds on the new side = retest
+      if (brk >= 0 && i - brk >= 2 && (up ? b[i].l <= l.v + tol && c > l.v : b[i].h >= l.v - tol && c < l.v)) {
+        flipped = true;
+        lns.push({ i1: l.first, v1: l.v, i2: brk, v2: l.v, col: up ? SR : SG, w: 1.6, label: up ? 'Resistance' : 'Support' });
+        lns.push({ i1: brk, v1: l.v, i2: end, v2: l.v, col: up ? SG : SR, w: 1.6, dash: true, label: up ? 'Now support' : 'Now resistance' });
+        mks.push({ i: brk, v: up ? b[brk].h : b[brk].l, up, col: up ? SG : SR, text: 'Break', pos: up ? 'above' : 'below' });
+        mks.push({ i, v: up ? b[i].l : b[i].h, up: !up ? false : true, col: up ? SG : SR, text: 'Retest', pos: up ? 'below' : 'above' });
+        brk = -1;
+      }
+    }
+    if (mode === 4) lns.push({ i1: l.first, v1: l.v, i2: end, v2: l.v, col: col(l), w: 1.3, label: kind(l) });
+    else if (!flipped) lns.push({ i1: l.first, v1: l.v, i2: end, v2: l.v, col: hexA2(col(l)), w: 1, label: `${kind(l)} · not flipped yet` });
+  }
+  if (mode === 5) for (const l of lv) {
+    const st = l.touches >= 4 ? 'strong' : l.touches === 3 ? 'medium' : 'weak';
+    lns.push({ i1: l.first, v1: l.v, i2: end, v2: l.v, col: col(l), w: l.touches >= 4 ? 3 : l.touches === 3 ? 2 : 1, label: `${kind(l)} · ${l.edge ? tag(l) : `${l.touches} touches · ${st}`}` });
+    if (!l.edge) l.pts.forEach((p, k) => { const low = Math.abs(b[p.i].l - p.v) <= Math.abs(b[p.i].h - p.v); mks.push({ i: p.i, v: p.v, up: low, col: col(l), text: String(k + 1), pos: low ? 'below' : 'above' }); });
+  }
+  if (mode === 6) {
+    const s = lv.filter(isSup).sort((x, y) => y.v - x.v)[0], r = lv.filter(l => !isSup(l)).sort((x, y) => x.v - y.v)[0];
+    if (s) {
+      const stop = Math.min(s.lo, s.v) - tol * 0.5, risk = last - stop;
+      zones.push({ i1: s.first, i2: end, lo: Math.min(s.lo, s.v - tol / 2), hi: Math.max(s.hi, s.v + tol / 2), col: SG, label: 'Support' });
+      lns.push({ i1: Math.max(0, n - 40), v1: last, i2: end, v2: last, col: SP, w: 1.6, label: `Entry ${fmt(last)}` });
+      lns.push({ i1: Math.max(0, n - 40), v1: stop, i2: end, v2: stop, col: SR, w: 1.4, dash: true, label: `Stop ${fmt(stop)} (−${(risk / last * 100).toFixed(1)}%)` });
+      if (r) {
+        const rr = (r.v - last) / Math.max(1e-12, risk);
+        lns.push({ i1: Math.max(0, n - 40), v1: r.v, i2: end, v2: r.v, col: SG, w: 1.6, label: `Target ${fmt(r.v)} · reward/risk ${rr.toFixed(1)} ${rr >= 2 ? '✓' : '✗ under 2'}` });
+      }
+    }
+  }
+  out.lns = lns; out.mks = mks; out.zones = zones;
+  return out;
+}
+function hexA2(c: string) { return c + '99'; }

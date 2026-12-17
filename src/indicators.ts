@@ -41,10 +41,12 @@ export interface Def {
 /** a line drawn between two points of a pane series, with a tag (divergences) */
 export interface Seg { i1: number; v1: number; i2: number; v2: number; col: string; tag: string; up: boolean }
 /** free line on the price chart (zigzag, fib levels); i2 may run past the last candle */
-export interface Ln { i1: number; v1: number; i2: number; v2: number; col: string; label?: string; w?: number }
+export interface Ln { i1: number; v1: number; i2: number; v2: number; col: string; label?: string; w?: number; dash?: boolean }
+/** shaded price band on the chart (support/resistance zones) */
+export interface Zone { i1: number; i2: number; lo: number; hi: number; col: string; label?: string }
 /** marker on a candle: triangle above/below, or a price label */
 export interface Mk { i: number; v: number; up: boolean; col: string; text?: string; pos?: 'above' | 'below' }
-export type Out = Float64Array[] & { segs?: Seg[]; lns?: Ln[]; mks?: Mk[]; cc?: Map<number, string> };
+export type Out = Float64Array[] & { segs?: Seg[]; zones?: Zone[]; lns?: Ln[]; mks?: Mk[]; cc?: Map<number, string> };
 const nan = (n: number) => new Float64Array(n).fill(NaN);
 const close = (b: Bar[]) => b.map(x => x.c);
 function sma(src: ArrayLike<number>, len: number) {
@@ -772,10 +774,17 @@ export class Indicators {
       });
       }
       const o = v as Out;
+      if (o.zones && !d.pane) for (const z of o.zones) {
+        if (z.i2 < from - 1 || z.i1 > end + 1) continue;
+        const x1 = X(z.i1), x2 = X(z.i2), y1 = Y(z.hi), y2 = Y(z.lo);
+        ctx.fillStyle = hexA(z.col, 0.16); ctx.fillRect(x1, y1, x2 - x1, Math.max(2, y2 - y1));
+        ctx.strokeStyle = hexA(z.col, 0.55); ctx.lineWidth = 1; ctx.strokeRect(x1, y1, x2 - x1, Math.max(2, y2 - y1));
+        if (z.label) { ctx.font = '10px Inter, system-ui, sans-serif'; ctx.fillStyle = z.col; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'; ctx.fillText(z.label, Math.max(2, x1) + 2, y1 - 1); }
+      }
       if (o.lns && !d.pane) for (const g of o.lns) {
         if (g.i2 < from - 1 || g.i1 > end + 1) continue;
         const x1 = X(g.i1), y1 = Y(g.v1), x2 = X(g.i2), y2 = Y(g.v2);
-        ctx.strokeStyle = g.col; ctx.lineWidth = g.w ?? 1.4; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+        ctx.strokeStyle = g.col; ctx.lineWidth = g.w ?? 1.4; ctx.setLineDash(g.dash ? [6, 4] : []); ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.setLineDash([]);
         if (g.label) { ctx.font = '10px Inter, system-ui, sans-serif'; ctx.fillStyle = g.col; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'; ctx.fillText(g.label, Math.max(2, x1) + 2, y1 - 1); }
       }
       if (o.mks) {
