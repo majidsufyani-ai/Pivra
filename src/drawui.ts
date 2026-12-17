@@ -300,11 +300,11 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
     $('dPalG').innerHTML = PAL_ROWS.map((row, i) => row.map(c => `<button data-c="${c}" class="${c === cur ? 'on' : ''}" style="background:${c}"></button>`).join('') + (i === 1 ? '<i class="gap"></i>' : '')).join('');
     $('dPalC').innerHTML = custom.map(c => `<button data-c="${c}" class="${c === cur ? 'on' : ''}" style="background:${c}"></button>`).join('') + `<button class="padd" id="dAdd" aria-label="Add custom colour">${svg('<path d="M14 6v16M6 14h16"/>')}</button>`;
     const o = Math.round((d?.s.o ?? 1) * 100); ($('dOp') as HTMLInputElement).value = String(o); $('dOpV').textContent = o + '%';
-    ($('dOp') as HTMLInputElement).style.setProperty('--c', d?.s.c ?? '#2962ff');
+    ($('dOp') as HTMLInputElement).style.setProperty('--c', d?.s.c ?? '#7b6cff');
   }
   onTap(pal, e => {
     const el = e.target as HTMLElement;
-    if (el.closest('#dAdd')) { const ci = $('dCol') as HTMLInputElement; ci.value = dw.selected()?.s.c ?? '#2962ff'; try { (ci as any).showPicker(); } catch { ci.click(); } return; }
+    if (el.closest('#dAdd')) { const ci = $('dCol') as HTMLInputElement; ci.value = dw.selected()?.s.c ?? '#7b6cff'; try { (ci as any).showPicker(); } catch { ci.click(); } return; }
     const b = el.closest<HTMLElement>('[data-c]'); if (b) { dw.styleSel({ c: b.dataset.c! }); renderPal(); }
   });
   $('dCol').addEventListener('change', e => { const c = (e.target as HTMLInputElement).value.toLowerCase(); custom = [c, ...custom.filter(x => x !== c)].slice(0, 10); store.set('dcustom', custom); dw.styleSel({ c }); renderPal(); });

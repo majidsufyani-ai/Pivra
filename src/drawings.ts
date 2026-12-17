@@ -46,7 +46,8 @@ export const CATS: [string, string][] = [
   ['shape', 'Geometric shapes'], ['note', 'Annotation'], ['visual', 'Visuals'],
 ];
 
-const BLUE = '#2962ff';
+/** Pivra's colour: default for every drawing and for the drawing crosshair */
+const BLUE = '#7b6cff';
 const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618, 2.618, 3.618, 4.236];
 const FIBC = ['#787b86', '#f23645', '#ff9800', '#4caf50', '#089981', '#00bcd4', '#787b86', '#2962ff', '#f23645', '#9c27b0', '#e91e63'];
 const FIBTIME = [0, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144];
@@ -312,7 +313,7 @@ export const TOOLS: Tool[] = [
     },
   }),
   t('fibtime', 'Fib time zone', 'fib', 2, ic(L(6, 4, 6, 24) + L(11, 4, 11, 24) + L(16, 4, 16, 24) + L(23, 4, 23, 24), O(6, 14) + O(11, 20)), {
-    ready: true, c: '#2962ff',
+    ready: true, c: BLUE,
     geom(P, d, v) {
       if (!P[1]) return [{ k: 'line', a: [P[0][0], 0], b: [P[0][0], v.h] }];
       const i0 = v.I(d.pts[0].t), di = v.I(d.pts[1].t) - i0; const out: Prim[] = [{ k: 'line', a: P[0], b: P[1], dash: [4, 4], c: '#787b86' }];
@@ -477,6 +478,8 @@ export class Drawings implements Overlay {
     this.magnet = store.get<0 | 1 | 2>('magnet', 0);
     this.keep = store.get('keepDraw', false);
     this.styles = store.get<Record<string, Style>>('dstyles', {});
+    // tools still on the old default blue move to Pivra's colour
+    for (const st of Object.values(this.styles)) if (st && st.c === '#2962ff') st.c = BLUE;
     // one-time: drawings made before the thin-line update were 2px; make them 1px like TradingView
     if (!store.get('thin2', false)) {
       try {
@@ -921,7 +924,7 @@ patch('fibfan', {
   },
 });
 patch('fibtimetrend', {
-  c: '#2962ff',
+  c: BLUE,
   geom(P, d, v) {
     if (!P[1]) return [];
     const out: Prim[] = [{ k: 'line', a: P[0], b: P[1], dash: [4, 4], c: '#787b86' }];
@@ -991,7 +994,7 @@ patch('fibwedge', {
   handles(P, d, v) { void d; void v; return P; },
 });
 patch('pitchfan', {
-  c: '#2962ff',
+  c: BLUE,
   geom(P) {
     const [a, b, c3] = P; if (!b) return [];
     if (!c3) return [{ k: 'line', a, b }];
@@ -1008,7 +1011,7 @@ function gannGrid(a: XY, b: XY, L: number[], C: string[], diag: boolean, fan: bo
     out.push(lbl(x, a[1] + (a[1] < b[1] ? -8 : 10), String(l), C[i % C.length]), lbl(a[0] - 4, y, String(l), C[i % C.length], 'right'));
   });
   if (diag) out.push({ k: 'line', a, b, c: '#f23645', nohit: true }, { k: 'line', a: [a[0], b[1]], b: [b[0], a[1]], c: '#f23645', nohit: true });
-  if (fan) for (const l of L) { out.push({ k: 'line', a, b: [b[0], a[1] + (b[1] - a[1]) * l], c: '#2962ff', alpha: 0.6, nohit: true }, { k: 'line', a, b: [a[0] + (b[0] - a[0]) * l, b[1]], c: '#2962ff', alpha: 0.6, nohit: true }); }
+  if (fan) for (const l of L) { out.push({ k: 'line', a, b: [b[0], a[1] + (b[1] - a[1]) * l], c: BLUE, alpha: 0.6, nohit: true }, { k: 'line', a, b: [a[0] + (b[0] - a[0]) * l, b[1]], c: BLUE, alpha: 0.6, nohit: true }); }
   return out;
 }
 const GBOX = [0, 0.25, 0.382, 0.5, 0.618, 0.75, 1], GBC = ['#787b86', '#f23645', '#ff9800', '#4caf50', '#089981', '#00bcd4', '#787b86'];
@@ -1032,7 +1035,7 @@ patch('gannfan', {
 });
 
 // ---------- Patterns ----------
-const PATC = '#2962ff';
+const PATC = BLUE;
 function harmonic(P: XY[], d: Dwg, v: View, names: string[]): Prim[] {
   const c = d.s.c, out: Prim[] = [];
   const pr = (i: number) => d.pts[i].p;
@@ -1091,7 +1094,7 @@ patch('trianglepat', {
   },
 });
 patch('threedrives', {
-  c: '#2962ff',
+  c: BLUE,
   geom(P, d) {
     const c = d.s.c, out: Prim[] = [{ k: 'poly', pts: P }];
     const pr = (i: number) => d.pts[i].p;
@@ -1106,7 +1109,7 @@ patch('threedrives', {
 });
 function elliott(names: string[]): Partial<Tool> {
   return {
-    c: '#2962ff',
+    c: BLUE,
     geom(P, d) {
       const c = d.s.c, out: Prim[] = [{ k: 'poly', pts: P }];
       P.forEach((_, i) => { if (i > 0) out.push(ptLabel(P, i, names[i - 1], c)); });
@@ -1120,7 +1123,7 @@ patch('ewtriangle', elliott(['(A)', '(B)', '(C)', '(D)', '(E)']));
 patch('ewdouble', elliott(['(W)', '(X)', '(Y)']));
 patch('ewtriple', elliott(['(W)', '(X)', '(Y)', '(X)', '(Z)']));
 patch('cyclic', {
-  c: '#2962ff',
+  c: BLUE,
   geom(P, d, v) {
     const out: Prim[] = [];
     const i0 = v.I(d.pts[0].t), di = d.pts[1] ? v.I(d.pts[1].t) - i0 : 0;
@@ -1132,7 +1135,7 @@ patch('cyclic', {
   },
 });
 patch('timecycles', {
-  c: '#2962ff',
+  c: BLUE,
   geom(P, d, v) {
     if (!P[1]) return [];
     const i0 = v.I(d.pts[0].t), di = Math.abs(v.I(d.pts[1].t) - i0); if (di < 0.5) return [];
@@ -1146,7 +1149,7 @@ patch('timecycles', {
   },
 });
 patch('sine', {
-  c: '#2962ff',
+  c: BLUE,
   geom(P, d, v) {
     if (!P[1]) return [];
     const [a, b] = P, half = b[0] - a[0]; if (Math.abs(half) < 2) return [{ k: 'line', a, b }];
@@ -1167,7 +1170,7 @@ const lines = (d: Dwg, def = 'Text') => (d.text ?? def).split('\n');
 
 // ---------- forecasting & measurement ----------
 patch('posforecast', {
-  c: '#2962ff',
+  c: BLUE,
   geom(P, d, v) {
     const [a, b] = P; if (!b) return [];
     const dp = d.pts[1].p - d.pts[0].p, c = dp >= 0 ? UPC : DNC, bars = Math.round(v.I(d.pts[1].t) - v.I(d.pts[0].t));
@@ -1179,7 +1182,7 @@ patch('posforecast', {
   },
 });
 patch('barspattern', {
-  c: '#2962ff',
+  c: BLUE,
   // copy the candles between the two points; the copy can then be dragged anywhere
   finish(d, v) {
     const i0 = Math.round(Math.min(v.I(d.pts[0].t), v.I(d.pts[1].t))), i1 = Math.round(Math.max(v.I(d.pts[0].t), v.I(d.pts[1].t)));
@@ -1200,7 +1203,7 @@ patch('barspattern', {
   setHandle(d, i, pt, v) { void i; const dt = Math.round(v.I(pt.t) - v.I(d.pts[0].t)), dp = pt.p - d.pts[0].p; d.pts = d.pts.map(q => ({ t: v.ch.indexToTime(Math.round(v.I(q.t)) + dt), p: q.p + dp })); },
 });
 patch('ghost', {
-  n: 0, c: '#2962ff',
+  n: 0, c: BLUE,
   // imagined candles along the path you draw
   geom(P, d, v) {
     if (P.length < 2) return [];
@@ -1220,7 +1223,7 @@ patch('ghost', {
   },
 });
 patch('sector', {
-  c: '#2962ff',
+  c: BLUE,
   geom(P, d) {
     const [a, b, c3] = P; if (!b) return [];
     const r = Math.hypot(b[0] - a[0], b[1] - a[1]); const out: Prim[] = [{ k: 'line', a, b }];
@@ -1233,7 +1236,7 @@ patch('sector', {
   },
 });
 patch('avwap', {
-  c: '#2962ff',
+  c: BLUE,
   geom(P, d, v) {
     const bars = v.ch.bars, i0 = Math.max(0, Math.round(v.I(d.pts[0].t))); if (i0 >= bars.length) return [];
     let pv = 0, vv = 0; const pts: XY[] = [];
@@ -1270,16 +1273,16 @@ function profile(d: Dwg, v: View, i0: number, i1: number, x0: number, width: num
   void d; return out;
 }
 patch('frvp', {
-  c: '#2962ff',
+  c: BLUE,
   geom(P, d, v) {
     if (!P[1]) return [];
     const i0 = Math.round(Math.min(v.I(d.pts[0].t), v.I(d.pts[1].t))), i1 = Math.round(Math.max(v.I(d.pts[0].t), v.I(d.pts[1].t)));
     const x0 = Math.min(P[0][0], P[1][0]), x1 = Math.max(P[0][0], P[1][0]);
-    return [{ k: 'poly', pts: [[x0, 0], [x1, 0], [x1, v.h], [x0, v.h]], close: true, fill: alpha('#2962ff', 0.05), stroke: false, nohit: true }, ...profile(d, v, i0, i1, x0, Math.max(30, (x1 - x0) * 0.35))];
+    return [{ k: 'poly', pts: [[x0, 0], [x1, 0], [x1, v.h], [x0, v.h]], close: true, fill: alpha(BLUE, 0.05), stroke: false, nohit: true }, ...profile(d, v, i0, i1, x0, Math.max(30, (x1 - x0) * 0.35))];
   },
 });
 patch('avp', {
-  c: '#2962ff',
+  c: BLUE,
   geom(P, d, v) {
     const i0 = Math.round(v.I(d.pts[0].t)), i1 = v.ch.bars.length - 1, x1 = v.XI(i1);
     return [{ k: 'line', a: [P[0][0], 0], b: [P[0][0], v.h], dash: [4, 4], nohit: true }, ...profile(d, v, i0, i1, P[0][0], Math.max(30, (x1 - P[0][0]) * 0.35))];
@@ -1287,10 +1290,10 @@ patch('avp', {
 });
 
 // ---------- geometric shapes ----------
-patch('brush', { n: 0, free: true, c: '#2962ff', geom: (P) => P.length > 1 ? [{ k: 'poly', pts: P }] : [] });
+patch('brush', { n: 0, free: true, c: BLUE, geom: (P) => P.length > 1 ? [{ k: 'poly', pts: P }] : [] });
 patch('highlighter', { n: 0, free: true, c: '#ffeb3b', geom: (P, d) => P.length > 1 ? [{ k: 'poly', pts: P, w: 14, c: alpha(d.s.c, 0.35) }] : [] });
 patch('rotrect', {
-  c: '#2962ff',
+  c: BLUE,
   geom(P, d) {
     const [a, b, c3] = P; if (!b) return [];
     if (!c3) return [{ k: 'line', a, b }];
@@ -1299,9 +1302,9 @@ patch('rotrect', {
     return [{ k: 'poly', pts: [a, b, [b[0] + nx * w, b[1] + ny * w], [a[0] + nx * w, a[1] + ny * w]], close: true, fill: alpha(d.s.c, 0.15), hitFill: true }];
   },
 });
-patch('path', { n: 0, c: '#2962ff', geom: (P) => P.length > 1 ? [{ k: 'poly', pts: P }, { k: 'poly', pts: arrowHead(P[P.length - 2], P[P.length - 1], 11) }] : [] });
+patch('path', { n: 0, c: BLUE, geom: (P) => P.length > 1 ? [{ k: 'poly', pts: P }, { k: 'poly', pts: arrowHead(P[P.length - 2], P[P.length - 1], 11) }] : [] });
 patch('polyline', {
-  n: 0, c: '#2962ff',
+  n: 0, c: BLUE,
   geom(P, d) {
     if (P.length < 2) return [];
     const closed = P.length > 2 && Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]) < 10;
@@ -1309,7 +1312,7 @@ patch('polyline', {
   },
 });
 patch('arc', {
-  c: '#2962ff',
+  c: BLUE,
   // circular arc from the first point to the second, bulging through the third
   geom(P, d) {
     const [a, b, c3] = P; if (!b) return [];
@@ -1328,21 +1331,21 @@ patch('arc', {
     return [{ k: 'poly', pts, close: true, fill: alpha(d.s.c, 0.12), stroke: false, hitFill: true, nohit: false }, { k: 'poly', pts }];
   },
 });
-patch('curve', { c: '#2962ff', geom: (P) => !P[1] ? [] : !P[2] ? [{ k: 'line', a: P[0], b: P[1] }] : [{ k: 'poly', pts: bez2(P[0], P[2], P[1]) }] });
+patch('curve', { c: BLUE, geom: (P) => !P[1] ? [] : !P[2] ? [{ k: 'line', a: P[0], b: P[1] }] : [{ k: 'poly', pts: bez2(P[0], P[2], P[1]) }] });
 patch('doublecurve', {
-  c: '#2962ff',
+  c: BLUE,
   geom: (P) => !P[1] ? [] : !P[2] ? [{ k: 'line', a: P[0], b: P[1] }] : !P[3] ? [{ k: 'poly', pts: bez2(P[0], P[2], P[1]) }] : [{ k: 'poly', pts: bez3(P[0], P[2], P[3], P[1]) }],
 });
 
 // ---------- annotation ----------
 const NOTE_BG = '#1e2530', NOTE_FG = '#e8edf3';
-patch('text', { c: '#2962ff', text: 'Text', geom: (P, d) => [{ k: 'label', x: P[0][0], y: P[0][1], va: 'm', lines: lines(d), fg: d.s.c, font: '14px Inter, system-ui, sans-serif', pad: 2 }] });
+patch('text', { c: BLUE, text: 'Text', geom: (P, d) => [{ k: 'label', x: P[0][0], y: P[0][1], va: 'm', lines: lines(d), fg: d.s.c, font: '14px Inter, system-ui, sans-serif', pad: 2 }] });
 patch('note', {
-  c: '#2962ff', text: 'Note',
+  c: BLUE, text: 'Note',
   geom: (P, d) => [{ k: 'ell', cx: P[0][0], cy: P[0][1], rx: 3.5, ry: 3.5, fill: d.s.c, nohit: true }, { k: 'label', x: P[0][0], y: P[0][1] - 12, al: 'c', va: 'b', lines: lines(d, 'Note'), fg: NOTE_FG, bg: NOTE_BG, border: d.s.c, tail: P[0] }],
 });
 patch('pricenote', {
-  c: '#2962ff', text: '',
+  c: BLUE, text: '',
   geom(P, d, v) {
     const [a, b] = P; const pos = b ?? [a[0] + 40, a[1] - 40] as XY;
     const t = [v.ch.fmtP(d.pts[0].p), ...(d.text ? d.text.split('\n') : [])];
@@ -1361,19 +1364,19 @@ patch('pin', {
 });
 patch('table', { c: '#787b86', text: 'Header 1 | Header 2\nValue 1 | Value 2', geom: (P, d) => [{ k: 'label', x: P[0][0], y: P[0][1], lines: lines(d), fg: NOTE_FG, bg: alpha('#1e2530', 0.95), border: d.s.c, grid: true, radius: 2, pad: 7 }] });
 patch('callout', {
-  c: '#2962ff', text: 'Callout',
+  c: BLUE, text: 'Callout',
   geom(P, d) { const [a, b] = P; const pos = b ?? [a[0] + 50, a[1] - 60] as XY; return [{ k: 'label', x: pos[0], y: pos[1], al: 'c', va: 'm', lines: lines(d, 'Callout'), fg: '#fff', bg: d.s.c, tail: a }]; },
 });
 patch('comment', {
-  c: '#2962ff', text: 'Comment',
+  c: BLUE, text: 'Comment',
   geom: (P, d) => [{ k: 'label', x: P[0][0] - 10, y: P[0][1] - 10, al: 'l', va: 'b', lines: lines(d, 'Comment'), fg: '#fff', bg: d.s.c, tail: P[0], radius: 12 }],
 });
 patch('pricelabel', {
-  c: '#2962ff', text: '',
+  c: BLUE, text: '',
   geom: (P, d, v) => [{ k: 'label', x: P[0][0], y: P[0][1] - 10, al: 'c', va: 'b', lines: [v.ch.fmtP(d.pts[0].p), ...(d.text ? d.text.split('\n') : [])], fg: '#fff', bg: d.s.c, tail: P[0] }],
 });
 patch('signpost', {
-  c: '#2962ff', text: 'Signpost',
+  c: BLUE, text: 'Signpost',
   geom(P, d) {
     const [x, y] = P[0];
     return [{ k: 'line', a: [x, y], b: [x, y - 34] }, { k: 'ell', cx: x, cy: y, rx: 3, ry: 3, fill: d.s.c, nohit: true },
@@ -1420,4 +1423,4 @@ function glyphTool(base: number, def: string, ring: boolean, tint: boolean): Par
 }
 patch('emoji', { c: '#ffffff', pick: 'emoji', ...glyphTool(30, '🙂', false, false) });
 patch('sticker', { c: '#ffffff', pick: 'sticker', ...glyphTool(44, '🚀', true, false) });
-patch('icon', { c: '#2962ff', pick: 'icon', ...glyphTool(28, '★', false, true) });
+patch('icon', { c: BLUE, pick: 'icon', ...glyphTool(28, '★', false, true) });
