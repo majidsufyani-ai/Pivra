@@ -1168,6 +1168,7 @@ const CDL_COL = { bull: '#089981', bear: '#f23645', neutral: '#ff9800' } as cons
     id: 'cdl', name: 'Candlestick Patterns', short: 'Candles', desc: 'Marks classic candlestick patterns on the chart — green below for bullish, red above for bearish, orange for indecision', pane: false, hideInputs: true,
     inputs: [{ k: 'p', label: `Pattern (0 = all, 1–${PATTERNS.length} = one)`, def: 0, min: 0, max: PATTERNS.length, step: 1 }],
     lines: ['Bullish', 'Bearish', 'Indecision'], colors: [CDL_COL.bull, CDL_COL.bear, CDL_COL.neutral],
+    tag: ([only]) => only >= 1 && PATTERNS[Math.round(only) - 1] ? PATTERNS[Math.round(only) - 1].name : 'Candlestick patterns',
     calc(b, [only]) {
       const out: Out = []; out.mks = findPatterns(b, Math.round(only)).map(({ i, p }) => ({ i, v: p.kind === 'bull' ? b[i].l : b[i].h, up: p.kind === 'bull', col: CDL_COL[p.kind], text: p.short, pos: p.kind === 'bull' ? 'below' as const : 'above' as const }));
       return out;

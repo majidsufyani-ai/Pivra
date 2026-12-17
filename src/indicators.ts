@@ -29,6 +29,8 @@ export interface Def {
   valueText?: (k: number, i: number, v: Float64Array[]) => string;
   /** keep the inputs out of the name in the legend */
   hideInputs?: boolean;
+  /** own legend text from the inputs */
+  tag?: (inp: number[]) => string;
   /** volume profile of the candles on screen, drawn from the right edge (inputs: rows, width %, value area %) */
   vp?: boolean;
   /** series drawn as columns coloured by sign (green above 0, red below) */
@@ -743,7 +745,7 @@ export class Indicators {
     const v = b.length ? DEF[x.id].calc(b, x.inp) : [];
     const e = { key, v }; (e as any).bars = b; this.cache.set(x.u, e); return v;
   }
-  label(x: Inst) { const d = DEF[x.id]; return d.short + (x.inp.length && !d.hideInputs ? ' ' + x.inp.join(' ') : ''); }
+  label(x: Inst) { const d = DEF[x.id]; if (d.tag) return d.tag(x.inp); return d.short + (x.inp.length && !d.hideInputs ? ' ' + x.inp.join(' ') : ''); }
   /** values at a candle, formatted */
   valuesAt(x: Inst, i: number) {
     const d = DEF[x.id], v = this.values(x), b = this.chart.bars; if (i < 0 || i >= b.length) i = b.length - 1;
