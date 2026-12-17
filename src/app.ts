@@ -177,15 +177,18 @@ async function load() {
       const from = r === 'all' ? bars[0].t : r === 'ytd' ? new Date(new Date().getFullYear(), 0, 1).getTime() : last - r;
       chart.showRange(from, last);
     }
-    $('load').style.display = 'none';
+    $('load').style.display = 'none'; loadFails = 0;
     openWs(my); paintLegend(null); paintPrice(); applyAxis(); cmpAll();
   } catch (e: any) {
     lastErr = (e && e.message) || String(e);
     if (my !== req) return;
     const why = /HTTP 429/.test(lastErr) ? 'The on-chain data service is busy — retrying in a few seconds' : /HTTP 404/.test(lastErr) && isDex(key) ? 'This pool is not indexed yet — it usually appears within a few minutes' : lastErr || 'network error';
-    $('load').innerHTML = 'Could not load data.<br><small style="opacity:.7">' + esc(why) + '</small>'; setStatus('err'); setTimeout(() => { if (my === req) load(); }, isDex(key) ? 20000 : 5000);
+    $('load').innerHTML = 'Could not load data.<br><small style="opacity:.7">' + esc(why) + '</small>'; setStatus('err'); loadFails++;
+    const wait = Math.min(120000, (isDex(key) ? 20000 : 5000) * 2 ** Math.min(loadFails - 1, 5)) + Math.random() * 2000;
+    setTimeout(() => { if (my === req) load(); }, wait);
   }
 }
+var loadFails = 0;
 function closeWs() { if (stopKl) { stopKl(); stopKl = null; } if (stopTr) { stopTr(); stopTr = null; } }
 // ---------- tick-by-tick: every trade moves the last candle and the price ----------
 let stopTr: (() => void) | null = null, lastTrade = { p: 0, t: 0 }, tradePaint = 0;

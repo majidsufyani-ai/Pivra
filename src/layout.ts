@@ -57,7 +57,7 @@ body.gshared .lgrid iframe{border-radius:0}body.gshared .lgrid>div{border-radius
   const frames: HTMLIFrameElement[] = [];
   for (let k = 1; k <= L.n; k++) {
     const f = document.createElement('iframe');
-    f.setAttribute('scrolling', 'no'); f.src = `${location.pathname}?cell=${k}${shared ? '&slim=1' : ''}&b=${encodeURIComponent(document.lastModified)}`; // the page's own date: frames never run an older cached build f.title = `Chart ${k}`;
+    f.setAttribute('scrolling', 'no'); const src = `${location.pathname}?cell=${k}${shared ? '&slim=1' : ''}&b=${encodeURIComponent(document.lastModified)}`; setTimeout(() => { f.src = src; }, (k - 1) * 900); // the page's own date: frames never run an older cached build f.title = `Chart ${k}`;
     if (L.areas) f.style.gridArea = 'abcdef'[k - 1];
     const box = document.createElement('div'); if (L.areas) { box.style.gridArea = f.style.gridArea; f.style.gridArea = ''; }
     box.appendChild(f); g.appendChild(box); frames.push(f);
