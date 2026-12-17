@@ -1190,7 +1190,8 @@ let cdlStats = { yes: 0, no: 0 };
     tag: (inp) => SR_MODES[Math.round(inp?.[2] ?? 1) - 1] ?? SR_MODES[0],
     calc: (b, [side, max, mode]) => srView(b, Math.round(mode || 1), Math.round(side), Math.round(max)),
   };
-  DEFS.push(s); DEF[s.id] = s;
+  DEF[s.id] = s; // not offered in the list: reading levels is left to the trader's eye
+  queueMicrotask(() => { for (const x of [...inds.list]) if (x.id === 'srlv') inds.remove(x.u); });
 }
 let learnTok = 0;
 const isDarkUi = () => theme !== 'light';
@@ -1216,7 +1217,6 @@ function learnView(v: string) {
     body.innerHTML = `<div class="lscene"><canvas id="lcv"></canvas><button class="lreplay" id="lReplay" aria-label="Replay"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/></svg></button></div>`
       + `<div class="lkind k-neutral">Lesson ${k + 1} of ${SR_LESSONS.length} · ${l.sum}</div>`
       + l.secs.map(([h, p]) => `<section class="lsec"><h4>${h}</h4><p>${p}</p></section>`).join('')
-      + `<button class="ltry" data-trysr="${k}">${SR_TRY}</button>`
       + `<div class="lnav">${k > 0 ? `<button data-lv="s:${k - 1}">‹ ${SR_LESSONS[k - 1].name}</button>` : '<span></span>'}${k < SR_LESSONS.length - 1 ? `<button data-lv="s:${k + 1}">${SR_LESSONS[k + 1].name} ›</button>` : ''}</div>`;
     const sc = l.scene(); playSR(sc, tok);
     $('lReplay').addEventListener('click', () => playSR(sc, ++learnTok));
