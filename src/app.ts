@@ -1,7 +1,8 @@
 import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
-import { Indicators, DEFS, DEF, type Inst } from './indicators';
+import { Indicators, DEFS, DEF, type Inst, type Def, type Out } from './indicators';
+import { compile, run, guessPane, PSError, COLORS as PS_COLORS, EXAMPLE as PS_EXAMPLE, type PSProgram } from './pscript';
 import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone, isContainer, mountGrid } from './layout';
 import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, dexDiscover, dexPrices, chainDexes, type DexPool, type DiscKind, type Win } from './sources';
 
@@ -493,7 +494,7 @@ function openSheet(id: string) { const adding = wlAdding; closeSheets(); wlAddin
 function closeSheets() {
   // the Watchlist / Discover / Menu tabs reuse their sheets as full pages: those stay open under a sheet opened on top
   const pg = (id: string) => $(id).classList.contains('pg');
-  for (const id of ['srch', 'tfS', 'setS', 'wlS', 'eyeS', 'indS', 'indE', 'discS', 'veil']) if (!pg(id)) $(id).classList.remove('open');
+  for (const id of ['srch', 'tfS', 'setS', 'wlS', 'eyeS', 'indS', 'indE', 'psS', 'discS', 'veil']) if (!pg(id)) $(id).classList.remove('open');
   if (!$('home').classList.contains('open')) liveList(false); if (!pg('wlS')) wlLive(false); if (!pg('discS')) clearInterval(discTimer);
 }
 
@@ -741,7 +742,7 @@ function setTab(t: typeof tab) {
   for (const b of document.querySelectorAll<HTMLElement>('#tabs [data-t]')) b.classList.toggle('on', b.dataset.t === t);
   $('tabCur').innerHTML = document.querySelector(`#tabs [data-t="${t}"] svg`)?.outerHTML ?? '';
   closePages();
-  for (const id of ['srch', 'tfS', 'eyeS', 'indS', 'indE', 'veil']) $(id).classList.remove('open');
+  for (const id of ['srch', 'tfS', 'eyeS', 'indS', 'indE', 'psS', 'veil']) $(id).classList.remove('open');
   wlLive(false); clearInterval(discTimer);
   if (t === 'wl') { wlEdit = false; $('wlMenu').classList.remove('show'); $('wlForm').classList.remove('show'); $('wlS').classList.add('pg', 'open'); renderWl(); wlLive(true); }
   else if (t === 'disc') { $('discS').classList.add('pg', 'open'); setExp(expView); }
@@ -1282,6 +1283,33 @@ $('eyeOp').addEventListener('input', e => eyeSet({ op: +(e.target as HTMLInputEl
 eyeUi(); eyePeers(true);
 
 
+// ================= Pivra Script: the user's own indicators =================
+interface PSRule { a: string; an: number; op: string; b: string; bn: number; act: string }
+interface PSModel { lines: { k: string; n: number; c: string }[]; rules: PSRule[] }
+interface Script { id: string; name: string; code: string; pane: boolean; model?: PSModel; custom?: boolean }
+let scripts: Script[] = store.get<Script[]>('pscripts', []);
+const psProgs = new Map<string, PSProgram>();
+function psDef(sc: Script): Def | null {
+  let prog: PSProgram; try { prog = compile(sc.code); } catch { return null; }
+  psProgs.set(sc.id, prog);
+  const hist = sc.pane ? prog.stmts.filter(s => s.k === 'line' || s.k === 'bars').findIndex(s => s.k === 'bars') : -1;
+  return {
+    id: 'ps_' + sc.id, name: sc.name, short: sc.name, desc: 'My indicator', pane: sc.pane, inputs: [], lines: prog.plotNames, colors: prog.plotColors,
+    levels: sc.pane && prog.levels.length ? prog.levels : undefined, hist: hist >= 0 ? hist : undefined, decimals: 2,
+    calc(b: Bar[]) {
+      try {
+        const o = run(prog, b), arr = o.plots.map(p => p.v) as Out;
+        arr.mks = o.marks.map(m => ({ i: m.i, v: m.buy ? b[m.i].l : b[m.i].h, up: m.buy, col: m.color, text: m.text, pos: m.buy ? 'below' as const : 'above' as const }));
+        if (o.candles.size) arr.cc = o.candles;
+        if (!sc.pane && o.levels.length) arr.lns = o.levels.map(l => ({ i1: 0, v1: l.v, i2: b.length + 400, v2: l.v, col: l.color, w: 1 }));
+        return arr;
+      } catch { return []; }
+    },
+  };
+}
+function psRegister(sc: Script) { const d = psDef(sc); if (d) DEF[d.id] = d; else delete DEF['ps_' + sc.id]; return !!d; }
+for (const sc of scripts) psRegister(sc);
+
 // ================= indicators =================
 const inds = new Indicators(chart, store.get<Inst[]>('inds', []));
 (window as any).__inds = inds;
@@ -1300,7 +1328,11 @@ function renderInds() {
   const q = ($('indQ') as HTMLInputElement).value.trim().toLowerCase();
   const on = inds.list.length && !q ? `<div class="ish">On chart</div>` + inds.list.map(x => `<div class="ion${x.hide ? ' off' : ''}"><span><i class="dotc" style="background:${x.col[DEF[x.id].hist === 0 ? 1 : 0]}"></i>${esc(inds.label(x))}</span><button data-hide="${x.u}" aria-label="Show or hide">${x.hide ? eyeOffSvg : eyeSvg}</button><button data-edit="${x.u}" aria-label="Settings">${gearSvg}</button><button data-rm="${x.u}" aria-label="Remove">${svgX}</button></div>`).join('') : '';
   const defs = DEFS.filter(d => !q || (d.name + ' ' + d.short + ' ' + d.desc).toLowerCase().includes(q));
-  $('indRes').innerHTML = on + `<div class="ish">${q ? 'Results' : 'Add indicator'}</div>` + (defs.length ? defs.map(d => `<button class="irow" data-add="${d.id}"><span><b>${esc(d.name)}</b><small>${esc(d.desc)}</small></span><i class="tag">${d.pane ? 'Window' : 'On price'}</i></button>`).join('') : '<div class="empty">Nothing found</div>');
+  const mine = scripts.filter(s => !q || s.name.toLowerCase().includes(q) && DEF['ps_' + s.id]);
+  const penSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>';
+  const my = `<div class="ish">My indicators</div>` + (q ? '' : `<button class="irow new" data-psnew="1"><span><b>+ New indicator</b><small>Build your own with Pivra Script — no coding needed</small></span></button>`)
+    + mine.map(s => `<div class="irow" data-add="ps_${s.id}" role="button" tabindex="0"><span><b>${esc(s.name)}</b><small>${DEF['ps_' + s.id] ? 'Tap to add' : 'Has an error — tap ✎ to fix'}</small></span><i class="tag">${s.pane ? 'Window' : 'On price'}</i><button class="pse" data-psedit="${s.id}" aria-label="Edit ${esc(s.name)}">${penSvg}</button></div>`).join('');
+  $('indRes').innerHTML = on + (q && !mine.length ? '' : my) + `<div class="ish">${q ? 'Results' : 'Add indicator'}</div>` + (defs.length ? defs.map(d => `<button class="irow" data-add="${d.id}"><span><b>${esc(d.name)}</b><small>${esc(d.desc)}</small></span><i class="tag">${d.pane ? 'Window' : 'On price'}</i></button>`).join('') : '<div class="empty">Nothing found</div>');
 }
 let editU = '';
 function openIndEdit(u: string) {
@@ -1308,7 +1340,7 @@ function openIndEdit(u: string) {
   const d = DEF[x.id]; $('indETitle').textContent = d.name;
   const fields = d.inputs.map((inp, k) => `<div class="ifield"><span>${esc(inp.label)}</span><div class="istep"><button data-st="${k}" data-d="-1">−</button><input inputmode="decimal" data-in="${k}" value="${x.inp[k]}"><button data-st="${k}" data-d="1">+</button></div></div>`).join('');
   const cols = d.lines.map((ln, k) => `<div class="ifield"><span>${esc(ln)}</span><div class="icols">${IND_COLS.map(c => `<button data-cl="${k}" data-c="${c}" class="${x.col[k].toLowerCase() === c ? 'on' : ''}" style="background:${c}"></button>`).join('')}</div></div>`).join('');
-  $('indEBody').innerHTML = fields + cols + `<div class="iacts"><button id="indReset">Defaults</button><button id="indRm" class="dn">Remove</button></div>`;
+  $('indEBody').innerHTML = fields + cols + `<div class="iacts">${x.id.startsWith('ps_') ? '<button id="indPsEdit">Edit indicator</button>' : '<button id="indReset">Defaults</button>'}<button id="indRm" class="dn">Remove</button></div>`;
   openSheet('indE');
 }
 function setInput(k: number, raw: number) {
@@ -1347,7 +1379,9 @@ $('indEClose').addEventListener('click', () => closeSheets());
 $('indQ').addEventListener('input', renderInds);
 $('indRes').addEventListener('click', e => {
   const el = e.target as HTMLElement;
-  const a = el.closest<HTMLElement>('[data-add]'); if (a) { const d = DEF[a.dataset.add!]; inds.add(d.id); closeSheets(); toast(`${d.short} added`); return; }
+  if (el.closest('[data-psnew]')) { psOpen(null); return; }
+  const pe = el.closest<HTMLElement>('[data-psedit]'); if (pe) { psOpen(scripts.find(s => s.id === pe.dataset.psedit) ?? null); return; }
+  const a = el.closest<HTMLElement>('[data-add]'); if (a) { const d = DEF[a.dataset.add!]; if (!d) { psOpen(scripts.find(s => 'ps_' + s.id === a.dataset.add) ?? null); return; } inds.add(d.id); closeSheets(); toast(`${d.short} added`); return; }
   const h = el.closest<HTMLElement>('[data-hide]'); if (h) { const x = inds.list.find(i => i.u === h.dataset.hide); if (x) inds.update(x.u, { hide: !x.hide }); return; }
   const ed = el.closest<HTMLElement>('[data-edit]'); if (ed) { openIndEdit(ed.dataset.edit!); return; }
   const rm = el.closest<HTMLElement>('[data-rm]'); if (rm) inds.remove(rm.dataset.rm!);
@@ -1359,8 +1393,107 @@ $('indEBody').addEventListener('click', e => {
   const cl = el.closest<HTMLElement>('[data-cl]'); if (cl) { const col = [...x.col]; col[+cl.dataset.cl!] = cl.dataset.c!; inds.update(x.u, { col }); openIndEdit(x.u); return; }
   if (el.id === 'indReset') { const d = DEF[x.id]; inds.update(x.u, { inp: d.inputs.map(i => i.def), col: [...d.colors] }); openIndEdit(x.u); return; }
   if (el.id === 'indRm') { inds.remove(x.u); closeSheets(); }
+  if (el.id === 'indPsEdit') psOpen(scripts.find(s => 'ps_' + s.id === x.id) ?? null);
 });
 $('indEBody').addEventListener('change', e => { const el = e.target as HTMLInputElement; if (el.dataset.in != null && el.value.trim() !== '' && isFinite(+el.value)) setInput(+el.dataset.in, +el.value); });
+
+// ---- the editor: Build (pick from lists) or Code (write Pivra Script) ----
+const PS_LINE_K: [string, string][] = [['EMA', 'EMA'], ['SMA', 'SMA'], ['VWAP', 'VWAP'], ['BB_UPPER', 'BB upper'], ['BB_LOWER', 'BB lower'], ['close', 'Price']];
+const PS_OPER: [string, string][] = [['close', 'Price'], ['EMA', 'EMA'], ['SMA', 'SMA'], ['RSI', 'RSI'], ['VWAP', 'VWAP'], ['num', 'Number']];
+const PS_OPS: [string, string][] = [['xup', 'crosses above'], ['xdn', 'crosses below'], ['gt', 'is above'], ['lt', 'is below']];
+const PS_ACTS: [string, string][] = [['buy', 'Buy mark'], ['sell', 'Sell mark'], ['green', 'Green candles'], ['red', 'Red candles']];
+const PS_LCOLS = ['blue', 'orange', 'purple', 'teal', 'pink', 'green', 'red', 'yellow'];
+const psDefModel = (): PSModel => ({ lines: [{ k: 'EMA', n: 20, c: 'blue' }, { k: 'EMA', n: 50, c: 'orange' }], rules: [{ a: 'EMA', an: 20, op: 'xup', b: 'EMA', bn: 50, act: 'buy' }, { a: 'EMA', an: 20, op: 'xdn', b: 'EMA', bn: 50, act: 'sell' }] });
+const psNeedsN = (k: string) => ['EMA', 'SMA', 'RSI', 'BB_UPPER', 'BB_LOWER', 'num'].includes(k);
+function psOperand(k: string, n: number) { return k === 'close' ? 'close' : k === 'num' ? String(n) : k === 'VWAP' ? 'VWAP()' : k.startsWith('BB_') ? `${k}(${n}, 2)` : `${k}(${n})`; }
+function psGen(m: PSModel) {
+  const L = m.lines.map(l => `line ${psOperand(l.k, l.n)} color ${l.c}`);
+  const R = m.rules.map(r => `when ${psOperand(r.a, r.an)} ${r.op === 'xup' ? 'crosses above' : r.op === 'xdn' ? 'crosses below' : r.op === 'gt' ? '>' : '<'} ${psOperand(r.b, r.bn)}:\n    ${r.act === 'buy' ? 'mark buy' : r.act === 'sell' ? 'mark sell' : 'color candles ' + r.act}`);
+  return `# Built with Pivra Build\n${L.join('\n')}${L.length && R.length ? '\n\n' : ''}${R.join('\n')}\n`;
+}
+let psCur: Script | null = null, psModel: PSModel = psDefModel(), psCustom = false, psView: 'build' | 'code' = 'build';
+function psOpen(sc: Script | null) {
+  psCur = sc; psModel = sc?.model ? JSON.parse(JSON.stringify(sc.model)) : psDefModel(); psCustom = sc ? !!sc.custom || !sc.model : false;
+  ($('psName') as HTMLInputElement).value = sc?.name ?? 'My indicator';
+  ($('psCode') as HTMLInputElement).value = sc?.code ?? psGen(psModel);
+  $('psFoot').hidden = !sc;
+  openSheet('psS'); psSetView(psCustom ? 'code' : 'build'); psCheck();
+}
+function psSetView(v: 'build' | 'code') {
+  psView = v; $('psS').dataset.v = v;
+  for (const b of document.querySelectorAll<HTMLElement>('#psTabs [data-v]')) b.classList.toggle('on', b.dataset.v === v);
+  requestAnimationFrame(() => { const b = document.querySelector<HTMLElement>(`#psTabs [data-v="${v}"]`), ul = document.querySelector<HTMLElement>('#psTabs .stab-ul'); if (b && ul) { ul.style.left = b.offsetLeft + 'px'; ul.style.width = b.offsetWidth + 'px'; } });
+  if (v === 'build') psRenderBuild();
+}
+function psSel(opts: [string, string][], v: string, data: string) { return `<select ${data}>${opts.map(([k, n]) => `<option value="${k}"${k === v ? ' selected' : ''}>${n}</option>`).join('')}</select>`; }
+function psRenderBuild() {
+  const x = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 7l10 10M17 7 7 17"/></svg>`, plus = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
+  if (psCustom) { $('psBuild').innerHTML = `<div class="psnote">This indicator was written as code, so it can't be shown as lists. Keep editing it in Code.<button id="psRestart">Start over with lists (replaces the code)</button></div>`; return; }
+  const n = (v: number, d: string) => `<input inputmode="numeric" value="${v}" ${d}>`;
+  const lines = psModel.lines.map((l, i) => `<div class="psrow"><span class="w">Line</span>${psSel(PS_LINE_K, l.k, `data-lk="${i}"`)}${psNeedsN(l.k) ? n(l.n, `data-ln="${i}"`) : ''}${psSel(PS_LCOLS.map(c => [c, '● ' + c[0].toUpperCase() + c.slice(1)]), l.c, `data-lc="${i}" style="color:${PS_COLORS[l.c]}"`)}<button class="rm" data-lrm="${i}" aria-label="Remove line">${x}</button></div>`).join('');
+  const rules = psModel.rules.map((r, i) => `<div class="psrow"><span class="w">When</span>${psSel(PS_OPER.filter(o => o[0] !== 'num'), r.a, `data-ra="${i}"`)}${psNeedsN(r.a) ? n(r.an, `data-ran="${i}"`) : ''}${psSel(PS_OPS, r.op, `data-rop="${i}"`)}${psSel(PS_OPER, r.b, `data-rb="${i}"`)}${psNeedsN(r.b) ? n(r.bn, `data-rbn="${i}"`) : ''}<span class="arr">→</span>${psSel(PS_ACTS, r.act, `data-ract="${i}"`)}<button class="rm" data-rrm="${i}" aria-label="Remove signal">${x}</button></div>`).join('');
+  $('psBuild').innerHTML = `<div class="psh">Lines on the chart</div>${lines}<button class="psadd" data-ladd="1">${plus}Add line</button><div class="psh">Signals</div>${rules}<button class="psadd" data-radd="1">${plus}Add signal</button>`;
+}
+function psFromBuild() { ($('psCode') as HTMLInputElement).value = psGen(psModel); psCheck(); }
+let psCheckT = 0;
+/** compile as the user types and show the first problem with its line, or a ready note */
+function psCheck(): boolean {
+  const code = ($('psCode') as HTMLInputElement).value, m = $('psMsg');
+  try {
+    const p = compile(code); const o = run(p, chart.bars);
+    const pane = guessPane(p, o, chart.bars);
+    m.className = 'psmsg'; m.textContent = `✓ Ready · ${o.plots.length} line${o.plots.length === 1 ? '' : 's'}${o.marks.length ? ` · ${o.marks.length} signal${o.marks.length === 1 ? '' : 's'} on this chart` : ''} · ${pane ? 'own window' : 'on the price'}`;
+    return true;
+  } catch (e) { m.className = 'psmsg err'; m.textContent = e instanceof PSError ? `Line ${e.line}: ${e.message}` : 'Something went wrong with this code.'; return false; }
+}
+$('psTabs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (b) psSetView(b.dataset.v as 'build'); });
+$('psCancel').addEventListener('click', () => { closeSheets(); renderInds(); openSheet('indS'); });
+$('psCode').addEventListener('input', () => { psCustom = true; clearTimeout(psCheckT); psCheckT = window.setTimeout(psCheck, 250); });
+$('psCode').addEventListener('keydown', e => {
+  const t = e.target as HTMLTextAreaElement;
+  if (e.key === 'Tab') { e.preventDefault(); t.setRangeText('    ', t.selectionStart, t.selectionEnd, 'end'); t.dispatchEvent(new Event('input')); }
+  if (e.key === 'Enter') { const st = t.value.lastIndexOf('\n', t.selectionStart - 1) + 1, ln = t.value.slice(st, t.selectionStart), ind = /^\s*/.exec(ln)![0] + (/:\s*$/.test(ln) ? '    ' : ''); e.preventDefault(); t.setRangeText('\n' + ind, t.selectionStart, t.selectionEnd, 'end'); t.dispatchEvent(new Event('input')); }
+});
+// quick keys above the phone keyboard
+const PS_KEYS = ['when ', ':', 'crosses above ', 'crosses below ', 'and ', 'or ', 'line ', 'mark buy', 'mark sell', 'color ', 'close', 'EMA(', 'SMA(', 'RSI(', ')', '(', ',', '>', '<', '=', '    '];
+$('psKeys').innerHTML = PS_KEYS.map(k => `<button data-k="${esc(k)}">${k === '    ' ? 'tab' : esc(k.trim())}</button>`).join('');
+$('psKeys').addEventListener('pointerdown', e => e.preventDefault());
+$('psKeys').addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-k]'); if (!b) return;
+  const t = $('psCode') as HTMLTextAreaElement; t.focus(); t.setRangeText(b.dataset.k!, t.selectionStart, t.selectionEnd, 'end'); t.dispatchEvent(new Event('input'));
+});
+$('psBuild').addEventListener('click', e => {
+  const el = e.target as HTMLElement;
+  if (el.closest('#psRestart')) { psCustom = false; psModel = psDefModel(); psRenderBuild(); psFromBuild(); return; }
+  const lr = el.closest<HTMLElement>('[data-lrm]'); if (lr) { psModel.lines.splice(+lr.dataset.lrm!, 1); psRenderBuild(); psFromBuild(); return; }
+  const rr = el.closest<HTMLElement>('[data-rrm]'); if (rr) { psModel.rules.splice(+rr.dataset.rrm!, 1); psRenderBuild(); psFromBuild(); return; }
+  if (el.closest('[data-ladd]')) { psModel.lines.push({ k: 'EMA', n: 100, c: PS_LCOLS[psModel.lines.length % PS_LCOLS.length] }); psRenderBuild(); psFromBuild(); return; }
+  if (el.closest('[data-radd]')) { psModel.rules.push({ a: 'RSI', an: 14, op: 'lt', b: 'num', bn: 30, act: 'buy' }); psRenderBuild(); psFromBuild(); }
+});
+$('psBuild').addEventListener('change', e => {
+  const el = e.target as HTMLInputElement, d = el.dataset, v = el.value, num = (x: string) => Math.max(1, Math.min(500, Math.round(+x) || 1));
+  if (d.lk) psModel.lines[+d.lk].k = v; else if (d.ln) psModel.lines[+d.ln].n = num(v); else if (d.lc) psModel.lines[+d.lc].c = v;
+  else if (d.ra) psModel.rules[+d.ra].a = v; else if (d.ran) psModel.rules[+d.ran].an = num(v); else if (d.rop) psModel.rules[+d.rop].op = v;
+  else if (d.rb) { const r = psModel.rules[+d.rb]; r.b = v; if (v === 'num' && r.a === 'RSI') r.bn = 30; } else if (d.rbn) psModel.rules[+d.rbn].bn = Math.round(+v) || 0; else if (d.ract) psModel.rules[+d.ract].act = v;
+  psRenderBuild(); psFromBuild();
+});
+$('psSave').addEventListener('click', () => {
+  if (!psCheck()) { psSetView('code'); toast('Fix the line shown in red first'); return; }
+  const code = ($('psCode') as HTMLInputElement).value, name = ($('psName') as HTMLInputElement).value.trim() || 'My indicator';
+  const prog = compile(code), pane = guessPane(prog, run(prog, chart.bars), chart.bars);
+  const isNew = !psCur, sc: Script = psCur ?? { id: Date.now().toString(36), name, code, pane };
+  Object.assign(sc, { name, code, pane, model: psCustom ? undefined : JSON.parse(JSON.stringify(psModel)), custom: psCustom });
+  if (isNew) scripts.push(sc);
+  store.set('pscripts', scripts); psRegister(sc);
+  if (isNew || !inds.list.some(x => x.id === 'ps_' + sc.id)) inds.add('ps_' + sc.id); else inds.refresh('ps_' + sc.id);
+  closeSheets(); toast(isNew ? `${name} added` : `${name} updated`);
+});
+$('psDel').addEventListener('click', () => {
+  if (!psCur || !confirm(`Delete "${psCur.name}"? This can't be undone.`)) return;
+  const id = 'ps_' + psCur.id; scripts = scripts.filter(s => s !== psCur); store.set('pscripts', scripts);
+  for (const x of inds.list.filter(x => x.id === id)) inds.remove(x.u);
+  delete DEF[id]; closeSheets(); renderInds(); openSheet('indS'); toast('Indicator deleted');
+});
 indLegend();
 let indLast = 0; indTick = () => { if (chart.getCross() || !inds.list.length) return; const n = performance.now(); if (n - indLast > 250) { indLast = n; indLegend(-1); } };
 

@@ -68,6 +68,8 @@ export class Chart {
 
   // view state
   spacing = 8;            // px per bar
+  /** a colour for a candle that a user indicator recolours (Pivra Script "color candles") */
+  candleColor: ((i: number) => string | undefined) | null = null;
   rightOffset = 6;        // empty bars to the right of the last bar
   priceAuto = true;
   pMin = 0; pMax = 1;     // manual price range (used when priceAuto=false)
@@ -352,10 +354,12 @@ export class Chart {
     const bwD = Math.round(bw * D);
     const wick = (bwD >= 3 * D ? Math.max(1, Math.round(D)) : Math.max(1, Math.min(Math.round(D), bwD - 2))) / D;
     const bodies = bwD >= 3;
+    const recol: [number, string][] = [];
     for (const up of [true, false]) {
       ctx.fillStyle = up ? th.up : th.down; ctx.beginPath();
       for (let i = from; i <= to; i++) {
         const b = this.bars[i]; if (!b || (b.c >= b.o) !== up) continue;
+        const rc = this.candleColor?.(i); if (rc) { recol.push([i, rc]); continue; }
         const cx = snap(this.indexToX(i));
         const yh = snap(this.priceToY(b.h, r)), yl = snap(this.priceToY(b.l, r));
         ctx.rect(snap(cx - wick / 2), yh, wick, Math.max(1 / D, yl - yh));
@@ -365,6 +369,12 @@ export class Chart {
           ctx.rect(snap(cx - bw / 2), top, bw, bh);
         }
       }
+      ctx.fill();
+    }
+    for (const [i, col] of recol) {
+      const b = this.bars[i], cx = snap(this.indexToX(i)), yh = snap(this.priceToY(b.h, r)), yl = snap(this.priceToY(b.l, r));
+      ctx.fillStyle = col; ctx.beginPath(); ctx.rect(snap(cx - wick / 2), yh, wick, Math.max(1 / D, yl - yh));
+      if (bodies) { const yo = snap(this.priceToY(b.o, r)), yc = snap(this.priceToY(b.c, r)); ctx.rect(snap(cx - bw / 2), Math.min(yo, yc), bw, Math.max(1 / D, Math.abs(yc - yo))); }
       ctx.fill();
     }
     }

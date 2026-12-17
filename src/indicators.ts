@@ -31,8 +31,8 @@ export interface Seg { i1: number; v1: number; i2: number; v2: number; col: stri
 /** free line on the price chart (zigzag, fib levels); i2 may run past the last candle */
 export interface Ln { i1: number; v1: number; i2: number; v2: number; col: string; label?: string; w?: number }
 /** marker on a candle: triangle above/below, or a price label */
-export interface Mk { i: number; v: number; up: boolean; col: string; text?: string }
-type Out = Float64Array[] & { segs?: Seg[]; lns?: Ln[]; mks?: Mk[] };
+export interface Mk { i: number; v: number; up: boolean; col: string; text?: string; pos?: 'above' | 'below' }
+export type Out = Float64Array[] & { segs?: Seg[]; lns?: Ln[]; mks?: Mk[]; cc?: Map<number, string> };
 const nan = (n: number) => new Float64Array(n).fill(NaN);
 const close = (b: Bar[]) => b.map(x => x.c);
 function sma(src: ArrayLike<number>, len: number) {
@@ -702,7 +702,16 @@ export class Indicators {
     };
     this.list = saved.filter(x => DEF[x.id]).map(x => ({ ...x, inp: DEF[x.id].inputs.map((d, i) => x.inp?.[i] ?? d.def), col: DEF[x.id].colors.map((c, i) => x.col?.[i] ?? c) }));
     chart.mains.push(ctx => this.drawMain(ctx));
+    chart.candleColor = i => this.list.some(x => x.id.startsWith('ps_') && !x.hide) ? this.candleAt(i) : undefined;
     this.syncPanes();
+  }
+  /** a user script was edited: recompute its values, take its new colours and windows */
+  refresh(id: string) { for (const x of this.list) if (x.id === id) { this.cache.delete(x.u); x.col = [...DEF[id].colors]; } this.list = this.list.filter(x => DEF[x.id]); this.changed(); }
+  /** candle colour from scripts that recolour candles (last one wins) */
+  candleAt(i: number): string | undefined {
+    let c: string | undefined;
+    for (const x of this.list) { if (x.hide || !x.id.startsWith('ps_')) continue; const cc = (this.values(x) as Out).cc; const v = cc?.get(i); if (v) c = v; }
+    return c;
   }
   add(id: string) { const d = DEF[id]; const u = id + Date.now().toString(36); this.list.push({ u, id, inp: d.inputs.map(i => i.def), col: [...d.colors] }); this.changed(); return u; }
   remove(u: string) { this.list = this.list.filter(x => x.u !== u); this.cache.delete(u); this.xBtn.delete(u); this.changed(); }
@@ -729,8 +738,10 @@ export class Indicators {
     const ch = this.chart; const pw = ch.plotWidth;
     const from = Math.max(0, Math.floor(ch.xToIndex(0)) - 1), to = Math.min(ch.bars.length - 1, Math.ceil(ch.xToIndex(pw)) + 1);
     for (const x of this.list) {
-      const d = DEF[x.id]; if (d.pane || x.hide) continue;
+      const d = DEF[x.id]; if (x.hide || (d.pane && !x.id.startsWith('ps_'))) continue;
       const v = this.values(x), end = Math.ceil(ch.xToIndex(pw)) + 1, X = (i: number) => ch.indexToX(i), Y = (y: number) => ch.py(y);
+      // a script in its own window still puts its buy/sell marks on the price chart
+      if (!d.pane) {
       if (d.fill) fillBetween(ctx, v[d.fill[0]], v[d.fill[1]], from, to, X, Y, hexA(x.col[d.fill[0]], 0.07));
       if (d.cloud) cloud(ctx, v[d.cloud[0]], v[d.cloud[1]], from, Math.min(end, v[d.cloud[0]].length - 1), X, Y);
       v.forEach((s, k) => {
@@ -739,8 +750,9 @@ export class Indicators {
         else if (d.step) stepLine(ctx, s, from, t2, X, Y, x.col[k], 1.2, ch.spacing);
         else line(ctx, s, from, t2, X, Y, x.col[k], 1.3);
       });
+      }
       const o = v as Out;
-      if (o.lns) for (const g of o.lns) {
+      if (o.lns && !d.pane) for (const g of o.lns) {
         if (g.i2 < from - 1 || g.i1 > end + 1) continue;
         const x1 = X(g.i1), y1 = Y(g.v1), x2 = X(g.i2), y2 = Y(g.v2);
         ctx.strokeStyle = g.col; ctx.lineWidth = g.w ?? 1.4; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
@@ -751,8 +763,9 @@ export class Indicators {
         for (const m of o.mks) {
           if (m.i < from || m.i > to) continue;
           const px = X(m.i), py = Y(m.v);
-          if (m.text) { ctx.fillStyle = m.col; ctx.textBaseline = m.up ? 'bottom' : 'top'; ctx.fillText(m.text, px, m.up ? py - 4 : py + 4); continue; }
-          const a = Math.max(2.5, Math.min(4.5, ch.spacing * 0.35)), yy = m.up ? py - 6 - a : py + 6 + a;
+          if (m.text && !m.pos) { ctx.fillStyle = m.col; ctx.textBaseline = m.up ? 'bottom' : 'top'; ctx.fillText(m.text, px, m.up ? py - 4 : py + 4); continue; }
+          const above = m.pos ? m.pos === 'above' : m.up, a = Math.max(2.5, Math.min(4.5, ch.spacing * 0.35)), yy = above ? py - 6 - a : py + 6 + a;
+          if (m.text) { ctx.fillStyle = m.col; ctx.textBaseline = above ? 'bottom' : 'top'; ctx.fillText(m.text, px, above ? yy - a - 2 : yy + a + 2); }
           ctx.fillStyle = m.col; ctx.beginPath();
           if (m.up) { ctx.moveTo(px, yy - a); ctx.lineTo(px + a, yy + a); ctx.lineTo(px - a, yy + a); }
           else { ctx.moveTo(px, yy + a); ctx.lineTo(px + a, yy - a); ctx.lineTo(px - a, yy - a); }
