@@ -804,15 +804,61 @@ function flagMenu(k: string, row: HTMLElement) {
   m.style.top = (below ? r.bottom + 4 : Math.max(12, Math.min(r.top - 4, floor) - h)) + 'px'; m.style.transformOrigin = below ? 'top left' : 'bottom left';
 }
 {
-  let t = 0, sx = 0, sy = 0;
-  const box = $('homeList');
+  // hold a coin: its menu opens; keep holding and move the finger to drag it to a new place in the list (TradingView-style)
+  let t = 0, sx = 0, sy = 0, armed: HTMLElement | null = null, drag: HTMLElement | null = null, grab = 0, curT = 0, lastY = 0, raf = 0;
+  const box = $('homeList'), body = $('homeBody');
+  const canMove = () => hListKind() === 'wl';
+  const startDrag = (y: number) => {
+    if (!armed) return; closeHomeMenu();
+    drag = armed; armed = null; lastY = y; curT = 0; grab = y - drag.getBoundingClientRect().top;
+    drag.classList.add('mdrag');
+    const loop = () => { if (!drag) return; const r = body.getBoundingClientRect(), edge = 70;
+      const v = lastY < r.top + edge ? -(r.top + edge - lastY) / 6 : lastY > r.bottom - edge - 90 ? (lastY - (r.bottom - edge - 90)) / 6 : 0;
+      if (v) { body.scrollTop += v; place(); } raf = requestAnimationFrame(loop); };
+    raf = requestAnimationFrame(loop);
+  };
+  const place = () => {
+    if (!drag) return;
+    // the dragged coin keeps its slot in the list (the gap) and is drawn under the finger
+    const rows = [...box.querySelectorAll<HTMLElement>('.mrow')].filter(r => r !== drag);
+    const before = rows.find(r => { const b = r.getBoundingClientRect(); return lastY < b.top + b.height / 2; });
+    if (before) { if (drag.nextElementSibling !== before) before.before(drag); }
+    else { const last = rows[rows.length - 1]; if (last && last.nextElementSibling !== drag) last.after(drag); }
+    const natural = drag.getBoundingClientRect().top - curT;
+    curT = lastY - grab - natural; drag.style.transform = `translateY(${curT}px)`;
+  };
+  const drop = () => {
+    cancelAnimationFrame(raf);
+    if (!drag) { armed = null; return; }
+    drag.style.transform = ''; drag.classList.remove('mdrag');
+    const order = [...box.querySelectorAll<HTMLElement>('.mrow')].map(r => r.dataset.s!);
+    const l = wl.lists.find(x => x.id === hList);
+    if (l) { const rest = l.items.filter(s => !order.includes(s)); l.items = [...order, ...rest]; wlSave(); }
+    // the list now shows the user's own order
+    if (hSort.k !== 'mcap' || hSort.d !== 1) { hSort.k = 'mcap'; hSort.d = 1; store.set('hsort', hSort); }
+    homeSig = order.join(); pressAt = Date.now(); drag = null; renderHome();
+  };
   box.addEventListener('pointerdown', e => {
     const r = (e.target as HTMLElement).closest<HTMLElement>('.mrow'); if (!r) return;
-    sx = e.clientX; sy = e.clientY; clearTimeout(t);
-    t = window.setTimeout(() => { pressAt = Date.now(); flagMenu(r.dataset.s!, r); }, 480);
+    sx = e.clientX; sy = e.clientY; clearTimeout(t); armed = null;
+    t = window.setTimeout(() => { pressAt = Date.now(); flagMenu(r.dataset.s!, r); if (canMove()) armed = r; }, 480);
   });
-  box.addEventListener('pointermove', e => { if (Math.abs(e.clientX - sx) > 8 || Math.abs(e.clientY - sy) > 8) clearTimeout(t); });
-  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) box.addEventListener(ev, () => clearTimeout(t));
+  box.addEventListener('pointermove', e => {
+    if (drag) { if (e.pointerType === 'mouse') { lastY = e.clientY; place(); } return; }
+    if (armed && e.pointerType === 'mouse' && Math.abs(e.clientY - sy) > 6) { startDrag(e.clientY); return; }
+    if (Math.abs(e.clientX - sx) > 8 || Math.abs(e.clientY - sy) > 8) clearTimeout(t);
+  });
+  // touch: once the coin is held, the finger drags it instead of scrolling the page
+  box.addEventListener('touchmove', e => {
+    const y = e.touches[0].clientY;
+    if (drag) { e.preventDefault(); lastY = y; place(); return; }
+    if (armed) { e.preventDefault(); if (Math.abs(y - sy) > 6) startDrag(y); }
+  }, { passive: false });
+  box.addEventListener('touchend', () => { clearTimeout(t); if (drag) drop(); else armed = null; });
+  box.addEventListener('touchcancel', () => { clearTimeout(t); if (drag) drop(); else armed = null; });
+  box.addEventListener('pointerup', e => { clearTimeout(t); if (e.pointerType === 'mouse') { if (drag) drop(); else armed = null; } });
+  box.addEventListener('pointercancel', () => clearTimeout(t));
+  box.addEventListener('pointerleave', e => { if (!drag) clearTimeout(t); else if (e.pointerType === 'mouse') drop(); });
   box.addEventListener('contextmenu', e => e.preventDefault());
 }
 $('homeBody').addEventListener('click', e => {
