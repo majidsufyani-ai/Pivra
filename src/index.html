@@ -436,7 +436,7 @@ background:linear-gradient(180deg,rgba(44,47,56,.62),rgba(24,26,32,.7));border:1
 /* scrolling down: the big title scrolls away and its name sits small in the header; the tab bar folds into one round button beside the mini player */
 .hhead{position:relative}.hhead .hlogo,.hsmall{transition:opacity .18s}
 .hsmall{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:17px;font-weight:700;color:var(--t-hi);opacity:0;pointer-events:none;white-space:nowrap}
-.home.hsc .hsmall{opacity:1}.home.hsc .hlogo{opacity:0}
+/* the Pivra logo stays in the header while scrolling */
 /* the dock morphs smoothly (TradingView-style): every piece is placed absolutely and glides between the open and folded layouts */
 .hdock{--ease:cubic-bezier(.22,.9,.24,1)}
 .hdock>.tabs,.hdock>.mini,.hdock>.wlban{position:absolute;left:12px;right:12px;transition:left .42s var(--ease),right .42s var(--ease),bottom .42s var(--ease),height .42s var(--ease),border-radius .42s var(--ease),opacity .25s ease,transform .42s var(--ease)}
