@@ -50,6 +50,8 @@ export interface ChartEvents {
   onCrosshair?: (bar: Bar | null, index: number) => void;
   onNeedHistory?: (oldestTime: number) => void;
   onViewChange?: () => void;
+  /** right-click (or long press) on the price scale: open its menu */
+  onAxisMenu?: (clientX: number, clientY: number) => void;
 }
 
 export class Chart {
@@ -272,6 +274,11 @@ export class Chart {
       const lb = this.bars[this.bars.length - 1];
       if (lb) { lo = lb.l * 0.95; hi = lb.h * 1.05; } else { lo = 0; hi = 1; }
     }
+    if (this.scaleMode === 'log' && lo > 0) {
+      const L = Math.log(lo), H = Math.log(hi > lo ? hi : lo * 1.01), span = H - L, pad = span * 0.1;
+      this.lastAuto = { min: Math.exp(L - pad - span * 0.18), max: Math.exp(H + pad) };
+      return this.lastAuto;
+    }
     if (hi === lo) { hi += hi * 0.01 || 1; lo -= lo * 0.01 || 1; }
     const pad = (hi - lo) * 0.1;
     // keep room at the bottom for volume
@@ -279,8 +286,46 @@ export class Chart {
     return this.lastAuto;
   }
 
-  priceToY(p: number, r = this.priceRange()) { return this.plotH * (1 - (p - r.min) / (r.max - r.min)); }
-  yToPrice(y: number, r = this.priceRange()) { return r.min + (1 - y / this.plotH) * (r.max - r.min); }
+  /** price scale: regular, percent / indexed to 100 (same spacing, other labels), or logarithmic; can be turned upside down */
+  scaleMode: 'reg' | 'pct' | 'idx' | 'log' = 'reg';
+  invert = false;
+  setScale(mode: 'reg' | 'pct' | 'idx' | 'log', invert: boolean) { this.scaleMode = mode; this.invert = invert; this.priceAuto = true; this.lastAuto = null; this.invalidate(); }
+  get isAutoScale() { return this.priceAuto; }
+  private S(p: number) { return this.scaleMode === 'log' ? Math.log(Math.max(p, 1e-12)) : p; }
+  private iS(v: number) { return this.scaleMode === 'log' ? Math.exp(v) : v; }
+  priceToY(p: number, r = this.priceRange()) {
+    const a = this.S(r.min), b = this.S(r.max); let t = (this.S(p) - a) / (b - a); if (this.invert) t = 1 - t;
+    return this.plotH * (1 - t);
+  }
+  yToPrice(y: number, r = this.priceRange()) {
+    const a = this.S(r.min), b = this.S(r.max); let t = 1 - y / this.plotH; if (this.invert) t = 1 - t;
+    return this.iS(a + t * (b - a));
+  }
+  /** first bar on screen: the base of the percent and indexed scales */
+  private scaleBase() { const { from } = this.visibleRange(); return this.bars[from]?.c || this.bars[this.bars.length - 1]?.c || 1; }
+  private conv(p: number, base: number) { return this.scaleMode === 'pct' ? (p / base - 1) * 100 : p / base * 100; }
+  /** text for a price on the scale (axis ticks use their own rounding) */
+  axisText(p: number) {
+    if (this.scaleMode === 'pct' || this.scaleMode === 'idx') { const v = this.conv(p, this.scaleBase()); return (this.scaleMode === 'pct' && v > 0 ? '+' : '') + v.toFixed(2) + (this.scaleMode === 'pct' ? '%' : ''); }
+    return this.fmtPrice(p);
+  }
+  private scaleTicks(r: { min: number; max: number }, n: number): number[] {
+    const k = this.axisFactor;
+    if (this.scaleMode === 'log' && r.min > 0) {
+      const a = Math.log(r.min), b = Math.log(r.max), out: number[] = [];
+      for (let i = 0; i < n; i++) { const v = +((Math.exp(a + (b - a) * (i + 0.5) / n) * k).toPrecision(2)) / k; if (!out.includes(v)) out.push(v); }
+      return out;
+    }
+    if (this.scaleMode === 'pct' || this.scaleMode === 'idx') {
+      const base = this.scaleBase(), inv = (v: number) => this.scaleMode === 'pct' ? base * (1 + v / 100) : base * v / 100;
+      return niceTicks(this.conv(r.min, base), this.conv(r.max, base), n).map(inv);
+    }
+    return niceTicks(r.min * k, r.max * k, n).map(v => v / k);
+  }
+  private tickText(p: number, ticks: number[]) {
+    if (this.scaleMode === 'pct' || this.scaleMode === 'idx') { const base = this.scaleBase(), v = this.conv(p, base), st = ticks.length > 1 ? Math.abs(this.conv(ticks[1], base) - this.conv(ticks[0], base)) : 1, s = v.toFixed(st >= 0.999 ? 0 : st >= 0.0999 ? 1 : 2); return (this.scaleMode === 'pct' && v > 0.0001 ? '+' : '') + s + (this.scaleMode === 'pct' ? '%' : ''); }
+    return this.fmtTick(p, ticks);
+  }
 
   // ---------- rendering ----------
   private resize() {
@@ -324,8 +369,7 @@ export class Chart {
     const { from, to } = this.visibleRange();
 
     // price grid + labels
-    const k = this.axisFactor;
-    const ticks = niceTicks(r.min * k, r.max * k, Math.max(3, Math.floor(ph / 56))).map(v => v / k);
+    const ticks = this.scaleTicks(r, Math.max(3, Math.floor(ph / 56)));
     ctx.font = '11px Inter, system-ui, sans-serif'; ctx.textBaseline = 'middle';
     ctx.strokeStyle = th.grid; ctx.lineWidth = 1; ctx.beginPath();
     for (const p of ticks) { const y = Math.round(this.priceToY(p, r)) + 0.5; if (y < 0 || y > ph) continue; ctx.moveTo(0, y); ctx.lineTo(pw, y); }
@@ -414,7 +458,7 @@ export class Chart {
     for (const p of ticks) {
       const y = this.priceToY(p, r); if (y < 8 || y > ph - 8) continue;
       // the 0 label in bold so it stands out when the scale goes below zero
-      if (Math.abs(p) < 1e-12) { const f = ctx.font; ctx.font = 'bold ' + f; ctx.fillText(this.fmtTick(p, ticks), pw + 7, y); ctx.font = f; } else ctx.fillText(this.fmtTick(p, ticks), pw + 7, y);
+      if (Math.abs(p) < 1e-12) { const f = ctx.font; ctx.font = 'bold ' + f; ctx.fillText(this.tickText(p, ticks), pw + 7, y); ctx.font = f; } else ctx.fillText(this.tickText(p, ticks), pw + 7, y);
     }
     // time labels
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -567,7 +611,7 @@ export class Chart {
     const yy = Math.min(Math.max(ly, 9), ph - (showCd ? 23 : 9));
     ctx.fillStyle = lc; roundRect(ctx, pw + 1, yy - 9, PRICE_AXIS_W - 2, lh, 3); ctx.fill();
     ctx.fillStyle = '#fff'; ctx.textAlign = 'left';
-    ctx.fillText(this.fmtPrice(last.c), pw + 6, yy);
+    ctx.fillText(this.axisText(last.c), pw + 6, yy);
     if (showCd) { ctx.globalAlpha = .85; ctx.fillText(cd, pw + 6, yy + 14); ctx.globalAlpha = 1; }
 
     if (this.layers.length) { ctx.save(); ctx.beginPath(); ctx.rect(0, 0, pw, ph); ctx.clip(); for (const l of this.layers) { ctx.save(); l(ctx); ctx.restore(); } ctx.restore(); }
@@ -588,7 +632,7 @@ export class Chart {
       ctx.stroke(); ctx.setLineDash([]);
       if (y >= 0 && y <= ph) {
         ctx.fillStyle = cc ?? th.crossLabel; roundRect(ctx, pw + 1, y - 10, PRICE_AXIS_W - 2, 20, 3); ctx.fill();
-        ctx.fillStyle = cc ? '#fff' : th.crossLabelText; ctx.textAlign = 'left'; ctx.fillText(this.fmtPrice(this.yToPrice(y, r)), pw + 6, y);
+        ctx.fillStyle = cc ? '#fff' : th.crossLabelText; ctx.textAlign = 'left'; ctx.fillText(this.axisText(this.yToPrice(y, r)), pw + 6, y);
       } else if (y > ph && y <= ay && this.panes.length) {
         const k = this.paneAt(y), pr = this.paneRanges[k];
         if (pr) {
@@ -680,7 +724,7 @@ export class Chart {
     el.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !this.pointers.size) { this.cross = null; this.emitCross(); this.dirtyTop = true; this.schedule(); } });
     el.addEventListener('wheel', e => this.onWheel(e), { passive: false });
     el.addEventListener('dblclick', e => { const p = this.local(e as any); if (this.zone(p.x, p.y) === 'price') { const k = this.paneAt(p.y); if (k >= 0) this.resetPaneScale(k); else this.resetPriceScale(); } });
-    el.addEventListener('contextmenu', e => e.preventDefault());
+    el.addEventListener('contextmenu', e => { e.preventDefault(); const p = this.local(e as any); if (this.zone(p.x, p.y) === 'price' && this.paneAt(p.y) < 0) this.events.onAxisMenu?.(e.clientX, e.clientY); });
   }
 
   private freezePrice() { if (this.priceAuto) { const r = this.priceRange(); this.pMin = r.min; this.pMax = r.max; } }
@@ -718,7 +762,11 @@ export class Chart {
     const pk = this.paneAt(p.y); this.dragPane = pk;
     if (pk >= 0 && this.paneRanges[pk]) this.dragPaneR = { ...this.paneRanges[pk] };
     if (z === 'price' && pk >= 0) { this.mode = 'paneAxis'; return; }
-    if (z === 'price') { this.freezePrice(); this.start.pMin = this.pMin; this.start.pMax = this.pMax; this.mode = 'priceAxis'; return; }
+    if (z === 'price') {
+      this.freezePrice(); this.start.pMin = this.pMin; this.start.pMax = this.pMax; this.mode = 'priceAxis';
+      if (e.pointerType !== 'mouse') { const cx = e.clientX, cy = e.clientY; this.longTimer = window.setTimeout(() => { if (!this.moved && this.mode === 'priceAxis') this.events.onAxisMenu?.(cx, cy); }, 550); }
+      return;
+    }
     if (z === 'time') { this.mode = 'timeAxis'; return; }
     if (this.overlay && this.overlay.down(p, e)) { this.mode = 'overlay'; this.crossSticky = false; if (this.cross) this.loupeTrack(p, e.pointerType !== 'mouse'); return; }
 
@@ -764,7 +812,7 @@ export class Chart {
         this.clampOffset();
         const pn = this.panes[this.dragPane];
         if (pn) { if (this.paneManual.has(pn.id)) { const r0 = this.dragPaneR, dv = dy / (this.paneH(this.dragPane) - 8) * (r0.max - r0.min); this.paneManual.set(pn.id, { min: r0.min + dv, max: r0.max + dv }); } }
-        else if (!this.priceAuto) { const span = this.start.pMax - this.start.pMin; const dp = dy / this.plotH * span; this.pMin = this.start.pMin + dp; this.pMax = this.start.pMax + dp; }
+        else if (!this.priceAuto) { const a = this.S(this.start.pMin), b = this.S(this.start.pMax), dp = dy / this.plotH * (b - a) * (this.invert ? -1 : 1); this.pMin = this.iS(a + dp); this.pMax = this.iS(b + dp); }
         this.samples.push({ x: p.x, t: performance.now() }); if (this.samples.length > 6) this.samples.shift();
         if (e.pointerType === 'mouse') this.cross = p;
         this.invalidate(); this.emitCross();
@@ -772,8 +820,8 @@ export class Chart {
       }
       case 'priceAxis': {
         const f = Math.exp(dy / 180);
-        const mid = (this.start.pMin + this.start.pMax) / 2, half = (this.start.pMax - this.start.pMin) / 2 * f;
-        this.priceAuto = false; this.pMin = mid - half; this.pMax = mid + half;
+        const a = this.S(this.start.pMin), b = this.S(this.start.pMax), mid = (a + b) / 2, half = (b - a) / 2 * f;
+        this.priceAuto = false; this.pMin = this.iS(mid - half); this.pMax = this.iS(mid + half);
         this.invalidate();
         break;
       }
@@ -864,8 +912,8 @@ export class Chart {
       this.paneManual.set(pn.id, { min: mid - half, max: mid + half }); this.invalidate(); return;
     }
     if (z === 'price') {
-      this.freezePrice(); const f = Math.exp(e.deltaY / 400); const mid = (this.pMin + this.pMax) / 2, half = (this.pMax - this.pMin) / 2 * f;
-      this.priceAuto = false; this.pMin = mid - half; this.pMax = mid + half; this.invalidate(); return;
+      this.freezePrice(); const f = Math.exp(e.deltaY / 400); const a = this.S(this.pMin), b = this.S(this.pMax), mid = (a + b) / 2, half = (b - a) / 2 * f;
+      this.priceAuto = false; this.pMin = this.iS(mid - half); this.pMax = this.iS(mid + half); this.invalidate(); return;
     }
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) {
       const d = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY);

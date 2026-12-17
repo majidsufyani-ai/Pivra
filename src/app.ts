@@ -16,7 +16,7 @@ import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBa
 let lastErr = '';
 const $ = (id: string) => document.getElementById(id)!;
 // with several charts on screen each one keeps its own coin, timeframe, indicators… (chart 1 uses the plain keys)
-const PER_CELL = new Set(['symbol', 'tf', 'inds', 'eye', 'axis', 'tfby', 'cmp']);
+const PER_CELL = new Set(['symbol', 'tf', 'inds', 'eye', 'axis', 'tfby', 'cmp', 'scale']);
 const sk = (k: string) => 'pivra_' + (CELL > 1 && PER_CELL.has(k) ? `c${CELL}_` : '') + k;
 const store = {
   get<T>(k: string, d: T): T { try { const v = localStorage.getItem(sk(k)); return v ? JSON.parse(v) : d; } catch { return d; } },
@@ -141,6 +141,39 @@ chart.events.onCrosshair = (b, i) => { paintLegend(b); indLegend(b ? i : -1); if
 let remoteCross = false;
 chart.events.onViewChange = () => { $('latest').classList.toggle('show', !chart.isAtLatest()); $('autoBtn').classList.toggle('show', chart.isManualScale()); };
 $('autoBtn').addEventListener('click', () => { chart.resetAllScales(); });
+// ---------- price scale: regular / percent / indexed to 100 / logarithmic, invert (TradingView's scale menu) ----------
+type ScaleMode = 'reg' | 'pct' | 'idx' | 'log';
+const scaleSt = store.get<{ m: ScaleMode; inv: boolean }>('scale', { m: 'reg', inv: false });
+const applyScale = () => { chart.setScale(scaleSt.m, scaleSt.inv); store.set('scale', scaleSt); $('logBtn').classList.toggle('on', scaleSt.m === 'log'); };
+applyScale();
+$('logBtn').addEventListener('click', () => { scaleSt.m = scaleSt.m === 'log' ? 'reg' : 'log'; applyScale(); toast(scaleSt.m === 'log' ? 'Logarithmic scale' : 'Regular scale'); });
+{
+  const menu = document.createElement('div'); menu.className = 'scmenu'; menu.id = 'scMenu'; document.body.appendChild(menu);
+  const ok = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+  const row = (act: string, label: string, on = false, icon = '') => `<button data-sc="${act}"><i>${on ? ok : icon}</i><span>${label}</span></button>`;
+  const paint = () => {
+    menu.innerHTML = row('reset', 'Reset price scale', false, '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg>')
+      + '<hr>' + row('auto', 'Auto (fits data to screen)', chart.isAutoScale) + row('inv', 'Invert scale', scaleSt.inv)
+      + '<hr>' + row('reg', 'Regular', scaleSt.m === 'reg') + row('pct', 'Percent', scaleSt.m === 'pct') + row('idx', 'Indexed to 100', scaleSt.m === 'idx') + row('log', 'Logarithmic', scaleSt.m === 'log');
+  };
+  const close = () => menu.classList.remove('show');
+  chart.events.onAxisMenu = (x, y) => {
+    paint(); menu.classList.add('show');
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    menu.style.left = Math.max(8, Math.min(innerWidth - w - 8, x - w + 10)) + 'px';
+    menu.style.top = Math.max(8, Math.min(innerHeight - h - 8, y)) + 'px';
+  };
+  menu.addEventListener('click', e => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-sc]'); if (!b) return;
+    const a = b.dataset.sc!;
+    if (a === 'reset' || a === 'auto') chart.resetAllScales();
+    else if (a === 'inv') { scaleSt.inv = !scaleSt.inv; applyScale(); }
+    else { scaleSt.m = a as ScaleMode; applyScale(); }
+    close();
+  });
+  addEventListener('pointerdown', e => { if (menu.classList.contains('show') && !menu.contains(e.target as Node)) close(); }, true);
+  addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+}
 
 const barCache = new Map<string, { t: number; b: any[] }>();
 async function load() {

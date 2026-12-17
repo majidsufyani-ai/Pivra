@@ -615,6 +615,18 @@ body.slim #lgSym:after{content:"";display:inline-block;width:6px;height:6px;marg
 .cellx{display:none}
 body.slim .cellx{display:grid;place-items:center;position:absolute;top:6px;right:6px;z-index:6;width:26px;height:26px;border-radius:6px;color:var(--mute);background:var(--bg);opacity:.75}
 body.slim .cellx svg{width:16px;height:16px}body.slim .cellx:hover{opacity:1;color:#f23645;background:rgba(242,54,69,.12)}
+
+/* price scale: L button (logarithmic) beside the axis button, and the scale menu */
+.logbtn{position:absolute;right:68px;bottom:var(--barh,0px);width:26px;height:26px;font-size:12px;font-weight:800;color:var(--mute);background:var(--bg);border:0;border-top:1px solid var(--line);border-left:1px solid var(--line);z-index:3}
+.logbtn.on{color:#fff;background:var(--pa,#5b4bff);border-color:transparent}
+.autobtn.show~.logbtn{right:94px}
+.scmenu{position:fixed;z-index:60;display:none;min-width:240px;padding:6px;border-radius:12px;background:var(--s-sheet,#1e222d);color:var(--t-hi,var(--ink));box-shadow:0 12px 40px rgba(0,0,0,.35);border:1px solid var(--line)}
+.scmenu.show{display:block}
+.scmenu button{display:flex;align-items:center;gap:10px;width:100%;height:38px;padding:0 10px;border-radius:8px;font-size:14px;text-align:left;color:inherit}
+.scmenu button:hover{background:rgba(120,123,134,.14)}
+.scmenu i{width:20px;height:20px;display:grid;place-items:center;color:var(--pa)}.scmenu i svg{width:18px;height:18px}
+.scmenu button[data-sc=reset] i{color:inherit}
+.scmenu hr{border:0;border-top:1px solid var(--line);margin:5px 4px}
 </style>
 </head>
 <body class="homeon">
@@ -646,7 +658,7 @@ body.slim .cellx svg{width:16px;height:16px}body.slim .cellx:hover{opacity:1;col
     <div class="lgind" id="lgInd"></div>
     <div class="lg2 eyerow"><button class="eyebtn" id="indBtn" aria-label="Indicators"><i class="fx">ƒx</i><span>Indicators</span></button><button class="eyebtn" id="eyeBtn" aria-label="Market Eye"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14s4-7.5 11-7.5S25 14 25 14s-4 7.5-11 7.5S3 14 3 14z"/><circle cx="14" cy="14" r="3.6"/></svg><span>Market Eye</span></button><span id="lgLead"></span></div>
   </div>
-  <button class="chdown" id="chDown" aria-label="Back to markets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button><button class="autobtn" id="autoBtn" aria-label="Auto scale">A</button><button class="axbtn" id="axBtn" aria-label="Switch price axis between price and market cap">USD</button>
+  <button class="chdown" id="chDown" aria-label="Back to markets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button><button class="autobtn" id="autoBtn" aria-label="Auto scale">A</button><button class="logbtn" id="logBtn" aria-label="Logarithmic scale" title="Logarithmic scale">L</button><button class="axbtn" id="axBtn" aria-label="Switch price axis between price and market cap">USD</button>
   <div class="toast" id="toast"></div>
   <button class="latest" id="latest" aria-label="Go to latest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 6 6 6-6 6M19 5v14"/></svg></button>
 </main>
