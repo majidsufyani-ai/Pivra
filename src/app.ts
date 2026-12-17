@@ -971,6 +971,10 @@ if (isContainer()) split = mountGrid((m, _from) => {
   if (m.pv === 'sym' && typeof m.s === 'string') pick(m.s, true); // keep the mini player on the coin being watched
   return false;
 });
+// computer or phone: wide screens with a mouse get the desktop layout (decided on open, kept in step on resize)
+const deskQ = matchMedia('(min-width: 1000px) and (hover: hover) and (pointer: fine)');
+const setDesk = () => document.body.classList.toggle('desk', deskQ.matches && !CELL);
+setDesk(); deskQ.addEventListener?.('change', setDesk);
 const goChart = sessionStorage.getItem('pv_chart') === '1'; sessionStorage.removeItem('pv_chart');
 setTimeout(() => CELL || goChart ? hideHome(false) : showHome(false), 0);
 setInterval(() => { if (!homeOpen()) return; paintMini(); if (tab === 'mk') renderHome(); else paintBanner(); }, 1500);
