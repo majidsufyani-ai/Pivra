@@ -584,16 +584,23 @@ function cexCoins() {
   for (const s of all) { const b = nameOf(s), q = quoteOf(s); if (q !== 'USDT' || STABLE.has(b) || HOME_SKIP.test(b) || seen.has(b)) continue; seen.add(b); out.push(s); }
   return out;
 }
-interface Top { s: string; n: string; m: number }
+interface Top { s: string; n: string; m: number; p?: number }
 /** coins ranked by market cap (CoinGecko, CoinLore as fallback); refreshed with the dominance data every 3 minutes */
 var topList: Top[] = store.get<Top[]>('top', []);
 function setTop(list: Top[]) { if (list.length < 50) return; topList = list; store.set('top', list); if (homeOpen() && tab === 'mk') renderHome(); }
 /** the top 100 coins that trade on our exchanges: [market key, coin name] */
 function top100(): [string, string][] {
-  const by = new Map<string, string>(); for (const s of cexCoins()) by.set(nameOf(s), s);
+  // every USDT pair of each coin, so a dead or wrongly-named pair on one exchange can be skipped
+  const pairs = new Map<string, string[]>();
+  for (const s of all) { if (quoteOf(s) !== 'USDT') continue; const b = nameOf(s); (pairs.get(b) ?? pairs.set(b, []).get(b)!).push(s); }
+  const pickPair = (c: Top) => {
+    const ok = (pairs.get(c.s) ?? []).filter(k => { const t = tickers[k]; if (!t || !(t.c > 0)) return false; return !c.p || Math.abs(t.c / c.p - 1) < 0.2; });
+    return ok.sort((a, b) => (tickers[b]?.v ?? 0) - (tickers[a]?.v ?? 0))[0];
+  };
   const out: [string, string][] = [], seen = new Set<string>();
   if (topList.length) for (const c of topList) {
-    const k = by.get(c.s); if (!k || seen.has(c.s) || STABLE.has(c.s) || HOME_SKIP.test(c.s)) continue;
+    if (seen.has(c.s) || STABLE.has(c.s) || HOME_SKIP.test(c.s)) continue;
+    const k = pickPair(c); if (!k) continue;
     // dollar-pegged tokens (stablecoins and yield dollars) stay off the list
     const px = tickers[k]?.c ?? 0; if (px > 0.9 && px < 1.3 && (/usd|dollar|stables|euro/i.test(c.n) || /^(GHO|U|USAT|USDY)$/.test(c.s))) continue;
     seen.add(c.s); out.push([k, c.n]); if (out.length >= 100) break;
@@ -1007,7 +1014,7 @@ async function fromCoinGecko() {
   const j: any[] = await r.json();
   saveLogos(j.filter(c => !DUP.test(String(c.id)) && !DUP.test(String(c.name))).map(c => ({ sym: String(c.symbol), img: String(c.image || '') })));
   if (!store.get('logos2', false)) setTimeout(moreLogos, 15000);
-  setTop(j.filter(c => !DUP.test(String(c.id)) && !DUP.test(String(c.name))).map(c => ({ s: String(c.symbol).toUpperCase(), n: String(c.name), m: +c.market_cap || 0 })));
+  setTop(j.filter(c => !DUP.test(String(c.id)) && !DUP.test(String(c.name))).map(c => ({ s: String(c.symbol).toUpperCase(), n: String(c.name), m: +c.market_cap || 0, p: +c.current_price || 0 })));
   return dominanceFrom(j.map(c => ({ key: String(c.id), sym: String(c.symbol), name: String(c.name), cap: +c.market_cap || 0 })));
 }
 /** once: logos for coins ranked 251–750 (most Binance listings) */
@@ -1024,8 +1031,8 @@ async function moreLogos() {
 }
 async function fromCoinLore() {
   const pages = await Promise.all([0, 100].map(st => fetch(`https://api.coinlore.net/api/tickers/?start=${st}&limit=100`).then(r => r.json())));
-  const list: Cap[] = pages.flatMap((p: any) => (p.data || []).map((c: any) => ({ key: String(c.nameid || c.symbol), sym: String(c.symbol), name: String(c.name), cap: +c.market_cap_usd || 0 })));
-  if (!topList.length) setTop(list.filter(c => !DUP.test(c.key) && !DUP.test(c.name)).sort((x, y) => y.cap - x.cap).map(c => ({ s: c.sym.toUpperCase(), n: c.name, m: c.cap })));
+  const list: Cap[] = pages.flatMap((p: any) => (p.data || []).map((c: any) => ({ key: String(c.nameid || c.symbol), sym: String(c.symbol), name: String(c.name), cap: +c.market_cap_usd || 0, p: +c.price_usd || 0 })));
+  if (!topList.length) setTop(list.filter(c => !DUP.test(c.key) && !DUP.test(c.name)).sort((x, y) => y.cap - x.cap).map(c => ({ s: c.sym.toUpperCase(), n: c.name, m: c.cap, p: (c as any).p })));
   return dominanceFrom(list);
 }
 var dom: Dom | null = store.get<Dom | null>('dom2', null);
