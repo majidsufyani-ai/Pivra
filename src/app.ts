@@ -12,7 +12,7 @@ import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBa
 let lastErr = '';
 const $ = (id: string) => document.getElementById(id)!;
 // with several charts on screen each one keeps its own coin, timeframe, indicators… (chart 1 uses the plain keys)
-const PER_CELL = new Set(['symbol', 'tf', 'inds', 'eye', 'axis', 'tfby']);
+const PER_CELL = new Set(['symbol', 'tf', 'inds', 'eye', 'axis', 'tfby', 'cmp']);
 const sk = (k: string) => 'pivra_' + (CELL > 1 && PER_CELL.has(k) ? `c${CELL}_` : '') + k;
 const store = {
   get<T>(k: string, d: T): T { try { const v = localStorage.getItem(sk(k)); return v ? JSON.parse(v) : d; } catch { return d; } },
@@ -172,7 +172,7 @@ async function load() {
       chart.showRange(from, last);
     }
     $('load').style.display = 'none';
-    openWs(my); paintLegend(null); paintPrice(); applyAxis();
+    openWs(my); paintLegend(null); paintPrice(); applyAxis(); cmpAll();
   } catch (e: any) {
     lastErr = (e && e.message) || String(e);
     if (my !== req) return;
@@ -494,7 +494,7 @@ function renderRes() {
     .sort((a, b) => score(a) - score(b) || (nameOf(a) + quoteOf(a)).localeCompare(nameOf(b) + quoteOf(b)) || exRank(a) - exRank(b)).slice(0, 80);
   $('res').innerHTML = list.length ? list.map(rowHtml).join('') : `<div class="empty">${all.length ? 'No results' : 'Loading markets…'}</div>`;
 }
-function openSheet(id: string) { const adding = wlAdding; closeSheets(); wlAdding = adding && id === 'srch'; $('srchTitle').textContent = wlAdding ? 'Tap a coin to add it to ' + wlCur().name : ''; $('srchTitle').hidden = !wlAdding; $('sPop').classList.remove('open'); $('qClr').hidden = true; $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; dexQ = '\u0000'; setMkt(mkt); liveList(true); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
+function openSheet(id: string) { const adding = wlAdding, cmpMode = cmpAdding; closeSheets(); wlAdding = adding && id === 'srch'; cmpAdding = cmpMode && id === 'srch'; $('srchTitle').textContent = wlAdding ? 'Tap a coin to add it to ' + wlCur().name : cmpAdding ? 'Tap a coin to compare with ' + nameOf(state.symbol) : ''; $('srchTitle').hidden = !wlAdding && !cmpAdding; $('sPop').classList.remove('open'); $('qClr').hidden = true; $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; dexQ = '\u0000'; setMkt(mkt); liveList(true); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
 function closeSheets() {
   // the Watchlist / Discover / Menu tabs reuse their sheets as full pages: those stay open under a sheet opened on top
   const pg = (id: string) => $(id).classList.contains('pg');
@@ -550,6 +550,7 @@ $('res').addEventListener('click', e => {
     pl.outerHTML = addBtn(k); homeSet = ''; if (homeOpen()) renderHome(); if ($('wlS').classList.contains('open')) renderWl(); return;
   }
   const r = (e.target as HTMLElement).closest<HTMLElement>('[data-s]'); if (!r) return;
+  if (cmpAdding) { cmpAdding = false; closeSheets(); addCmp(r.dataset.s!); return; }
   if (!wlAdding && homeOpen() && !CELL) { closeSheets(); openSym(r.dataset.s!); return; }
   if (wlAdding) { wlAdd(r.dataset.s!); wlAdding = false; if (addFromHome) { addFromHome = false; closeSheets(); homeSet = ''; renderHome(); } else openWl(); return; } pick(r.dataset.s!); closeSheets(); });
 $('veil').addEventListener('click', () => { if (document.querySelector('#dText.open,#dPick.open')) return; closeSheets(); });
@@ -1491,13 +1492,85 @@ function setInput(k: number, raw: number) {
 }
 // ---- ⋯ on the chart bar: everything that is not symbol, timeframe or drawing ----
 function closeCMenu() { $('cMenu').classList.remove('open'); }
+// ---- Compare symbol (TradingView-style): other coins drawn on the price chart, all starting from the first candle on screen ----
+var cmpAdding = false;
+const CMP_COL = ['#f7931a', '#2962ff', '#e91e63', '#00bcd4', '#9c27b0'];
+interface Cmp { k: string; col: string; byT: Map<number, number>; tf: string; busy: boolean }
+const cmps: Cmp[] = store.get<string[]>('cmp', []).map((k, i) => ({ k, col: CMP_COL[i % CMP_COL.length], byT: new Map(), tf: '', busy: false }));
+const cmpSave = () => store.set('cmp', cmps.map(c => c.k));
+async function cmpLoad(c: Cmp, force = false) {
+  if (c.busy || (!force && c.tf === state.tf && c.byT.size)) return;
+  c.busy = true; const tf = state.tf;
+  try {
+    const { src, sym } = parseSym(c.k), bars = await loadBars(src, sym, tf);
+    if (tf !== state.tf) return;
+    c.byT = new Map(bars.map(b => [b.t, b.c])); c.tf = tf; chart.invalidate(); paintCmp();
+  } catch { if (!c.byT.size) toast(`Could not load ${nameOf(c.k)} on ${tfLabel(tf)}`); }
+  finally { c.busy = false; }
+}
+const cmpAll = (force = false) => { for (const c of cmps) void cmpLoad(c, force); };
+function addCmp(k: string) {
+  if (k === state.symbol) { toast('That is the symbol on the chart'); return; }
+  if (cmps.some(c => c.k === k)) return;
+  const used = new Set(cmps.map(c => c.col));
+  const c: Cmp = { k, col: CMP_COL.find(x => !used.has(x)) ?? CMP_COL[cmps.length % CMP_COL.length], byT: new Map(), tf: '', busy: false };
+  cmps.push(c); cmpSave(); paintCmp(); void cmpLoad(c);
+}
+function rmCmp(k: string) { const i = cmps.findIndex(c => c.k === k); if (i < 0) return; cmps.splice(i, 1); cmpSave(); paintCmp(); chart.invalidate(); }
+/** the compared coin rescaled so it starts at the same point as the chart's first candle on screen */
+function cmpSeries(c: Cmp, from: number, to: number): { i: number; v: number }[] {
+  const b = chart.bars; let base = -1;
+  for (let i = from; i <= to; i++) { if (b[i] && c.byT.has(b[i].t)) { base = i; break; } }
+  if (base < 0) return [];
+  const k = b[base].c / c.byT.get(b[base].t)!, out: { i: number; v: number }[] = [];
+  for (let i = base; i <= to; i++) { const x = b[i] && c.byT.get(b[i].t); if (x !== undefined && x !== 0) out.push({ i, v: x * k }); }
+  return out;
+}
+const cmpView = () => { const pw = chart.plotWidth; return [Math.max(0, Math.floor(chart.xToIndex(0))), Math.min(chart.bars.length - 1, Math.ceil(chart.xToIndex(pw)))] as const; };
+chart.rangeHooks.push((from, to) => {
+  let lo = Infinity, hi = -Infinity;
+  for (const c of cmps) for (const p of cmpSeries(c, from, to)) { if (p.v < lo) lo = p.v; if (p.v > hi) hi = p.v; }
+  return isFinite(lo) ? [lo, hi] : null;
+});
+chart.mains.push(ctx => {
+  if (!cmps.length || !chart.bars.length) return;
+  const [from, to] = cmpView();
+  ctx.lineWidth = 1.6; ctx.lineJoin = 'round';
+  for (const c of cmps) {
+    const s = cmpSeries(c, from, to); if (s.length < 2) continue;
+    ctx.strokeStyle = c.col; ctx.beginPath();
+    s.forEach((p, n) => { const x = chart.indexToX(p.i), y = chart.py(p.v); if (n) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+    ctx.stroke();
+  }
+  paintCmp();
+});
+/** legend rows: each compared coin with its change since the first candle on screen, next to the chart's own */
+let cmpSig = '';
+function paintCmp() {
+  const el = $('lgCmp');
+  if (!cmps.length) { if (cmpSig) { cmpSig = ''; el.innerHTML = ''; } return; }
+  const [from, to] = chart.bars.length ? cmpView() : [0, -1];
+  const pct = (a: number, z: number) => { const p = (z / a - 1) * 100; return `${p >= 0 ? '+' : '−'}${Math.abs(p).toFixed(2)}%`; };
+  const b = chart.bars, rows: string[] = [];
+  for (const c of cmps) {
+    const s = cmpSeries(c, from, to);
+    const txt = s.length > 1 ? pct(s[0].v, s[s.length - 1].v) : c.byT.size ? '' : 'loading…';
+    rows.push(`<span class="cmpi" style="--c:${c.col}"><i></i><b>${esc(nameOf(c.k))}</b>${txt ? `<em>${txt}</em>` : ''}<button data-cmprm="${esc(c.k)}" aria-label="Remove ${esc(nameOf(c.k))}">${svgX}</button></span>`);
+  }
+  const mine = b[from] && b[to] && to > from ? `<span class="cmpi me"><b>${esc(nameOf(state.symbol))}</b><em>${pct(b[from].c, b[to].c)}</em></span>` : '';
+  const html = mine + rows.join('');
+  if (html !== cmpSig) { cmpSig = html; el.innerHTML = html; }
+}
+$('lgCmp').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-cmprm]'); if (b) { e.stopPropagation(); rmCmp(b.dataset.cmprm!); } });
+setInterval(() => { if (cmps.length && document.visibilityState === 'visible' && !homeOpen()) cmpAll(true); }, 30000);
+
 $('moreBtn').addEventListener('click', e => {
   e.stopPropagation(); const m = $('cMenu');
   if (m.classList.contains('open')) { closeCMenu(); return; }
   const inWl = wlCur().items.includes(state.symbol);
   const it = (id: string, ic: string, label: string) => `<button class="hmi" data-cm="${id}">${ic}<span class="grow">${label}</span></button>`;
   m.innerHTML = it('star', MI.wl, inWl ? 'Remove from ' + esc(wlCur().name) : 'Add to ' + esc(wlCur().name))
-    + `<div class="hmsep"></div>` + it('goto', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>', 'Go to date')
+    + `<div class="hmsep"></div>` + it('cmp', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-6 4 3 8-9"/><path d="M3 20l6-4 4 2 8-6" opacity=".5"/></svg>', 'Compare symbol') + it('goto', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>', 'Go to date')
     + it('set', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>', 'Chart settings');
   m.style.bottom = (($('moreBtn').closest('.top') as HTMLElement)?.offsetHeight ?? 72) + 8 + 'px';
   m.classList.add('open');
@@ -1507,6 +1580,7 @@ $('cMenu').addEventListener('click', e => {
   const c = b.dataset.cm;
   if (c === 'ind') $('indBtn').click(); else if (c === 'eye') $('eyeBtn').click(); else if (c === 'star') $('lgStar').click();
   else if (c === 'set') $('setBtn').click();
+  else if (c === 'cmp') { if (cmps.length >= 5) toast('Up to 5 symbols at once'); else { cmpAdding = true; openSheet('srch'); } }
   else if (c === 'goto') { const inp = $('gotoDate') as HTMLInputElement; try { (inp as any).showPicker(); } catch { inp.click(); } }
 });
 document.addEventListener('pointerdown', e => { if (!(e.target as HTMLElement).closest('#cMenu, #moreBtn')) closeCMenu(); }, true);

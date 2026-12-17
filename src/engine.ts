@@ -102,6 +102,8 @@ export class Chart {
   layers: ((ctx: CanvasRenderingContext2D) => void)[] = [];
   /** drawn on the price chart above the candles (moving averages, bands…) */
   mains: ((ctx: CanvasRenderingContext2D, ci: number) => void)[] = [];
+  /** extra lines on the price chart that the auto scale must keep in view (compared symbols) */
+  rangeHooks: ((from: number, to: number) => [number, number] | null)[] = [];
   /** indicator windows under the chart */
   panes: Pane[] = [];
   setPanes(p: Pane[]) { this.panes = p; this.invalidate(); }
@@ -263,6 +265,7 @@ export class Chart {
     const { from, to } = this.visibleRange();
     let lo = Infinity, hi = -Infinity;
     for (let i = from; i <= to; i++) { const b = this.bars[i]; if (!b) continue; if (b.l < lo) lo = b.l; if (b.h > hi) hi = b.h; }
+    if (isFinite(lo)) for (const h of this.rangeHooks) { const r = h(from, to); if (r) { if (r[0] < lo) lo = r[0]; if (r[1] > hi) hi = r[1]; } }
     if (!isFinite(lo)) {
       // no candles on screen (scrolled into the future): keep the last price range
       if (this.lastAuto) return this.lastAuto;
