@@ -1,5 +1,6 @@
 import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
+import { TOOL } from './drawings';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
 import { Indicators, DEFS, DEF, divergences, hexA, type Inst, type Def, type Out } from './indicators';
 import { backtest, type BTResult } from './backtest';
@@ -16,7 +17,7 @@ import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBa
 let lastErr = '';
 const $ = (id: string) => document.getElementById(id)!;
 // with several charts on screen each one keeps its own coin, timeframe, indicators… (chart 1 uses the plain keys)
-const PER_CELL = new Set(['symbol', 'tf', 'inds', 'eye', 'axis', 'tfby', 'cmp', 'scale']);
+const PER_CELL = new Set(['symbol', 'tf', 'inds', 'eye', 'axis', 'tfby', 'cmp', 'scale', 'ctype', 'axleft']);
 const sk = (k: string) => 'pivra_' + (CELL > 1 && PER_CELL.has(k) ? `c${CELL}_` : '') + k;
 const store = {
   get<T>(k: string, d: T): T { try { const v = localStorage.getItem(sk(k)); return v ? JSON.parse(v) : d; } catch { return d; } },
@@ -130,6 +131,7 @@ const olderBars = (end: number) => { const { src, sym } = cur(); return loadBars
 // history pages belong to one chart load: an old, slow page (e.g. from a 1s chart) never blocks the new timeframe
 let historyReq = -1;
 chart.events.onNeedHistory = async (oldest) => {
+  if (rpOn) return;
   const my = req; if (historyReq === my) { chart.retryHistory(); return; } historyReq = my;
   try {
     const j = await olderBars(oldest - 1);
@@ -154,7 +156,7 @@ $('logBtn').addEventListener('click', () => { scaleSt.m = scaleSt.m === 'log' ? 
   const paint = () => {
     menu.innerHTML = row('reset', 'Reset price scale', false, '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg>')
       + '<hr>' + row('auto', 'Auto (fits data to screen)', chart.isAutoScale) + row('inv', 'Invert scale', scaleSt.inv)
-      + '<hr>' + row('reg', 'Regular', scaleSt.m === 'reg') + row('pct', 'Percent', scaleSt.m === 'pct') + row('idx', 'Indexed to 100', scaleSt.m === 'idx') + row('log', 'Logarithmic', scaleSt.m === 'log');
+      + '<hr>' + row('reg', 'Regular', scaleSt.m === 'reg') + row('pct', 'Percent', scaleSt.m === 'pct') + row('idx', 'Indexed to 100', scaleSt.m === 'idx') + row('log', 'Logarithmic', scaleSt.m === 'log') + '<hr>' + row('side', chart.axisLeft ? 'Move scale to right' : 'Move scale to left');
   };
   const close = () => menu.classList.remove('show');
   chart.events.onAxisMenu = (x, y) => {
@@ -168,6 +170,7 @@ $('logBtn').addEventListener('click', () => { scaleSt.m = scaleSt.m === 'log' ? 
     const a = b.dataset.sc!;
     if (a === 'reset' || a === 'auto') chart.resetAllScales();
     else if (a === 'inv') { scaleSt.inv = !scaleSt.inv; applyScale(); }
+    else if (a === 'side') setAxLeft(!chart.axisLeft);
     else { scaleSt.m = a as ScaleMode; applyScale(); }
     close();
   });
@@ -176,7 +179,9 @@ $('logBtn').addEventListener('click', () => { scaleSt.m = scaleSt.m === 'log' ? 
 }
 
 const barCache = new Map<string, { t: number; b: any[] }>();
+var rpOn = false;
 async function load() {
+  if (rpOn) rpQuit(false);
   const my = ++req; closeWs();
   $('load').style.display = 'grid'; $('load').textContent = 'Loading…';
   const key = state.symbol, { src, sym } = cur();
@@ -244,7 +249,7 @@ function openTrades(my: number) {
 /** quietly catch up after the app was in the background or the connection dropped: no loading screen, view kept */
 let refreshing = false;
 async function refresh() {
-  if (refreshing || !chart.bars.length) return; refreshing = true; const my = req;
+  if (refreshing || rpOn || !chart.bars.length) return; refreshing = true; const my = req;
   try { const { src, sym } = cur(); const j = await loadBars(src, sym, state.tf); if (my === req && j.length) { chart.mergeRecent(j); paintLegend(null); } }
   catch { /* the live streams keep retrying */ } finally { refreshing = false; }
 }
@@ -558,7 +563,7 @@ function openSheet(id: string) { const adding = wlAdding, cmpMode = cmpAdding; c
 function closeSheets() {
   // the Watchlist / Discover / Menu tabs reuse their sheets as full pages: those stay open under a sheet opened on top
   const pg = (id: string) => $(id).classList.contains('pg') || $(id).classList.contains('side');
-  for (const id of ['srch', 'tfS', 'setS', 'wlS', 'eyeS', 'indS', 'indE', 'psS', 'btS', 'discS', 'veil']) if (!pg(id)) $(id).classList.remove('open');
+  for (const id of ['srch', 'tfS', 'setS', 'wlS', 'eyeS', 'indS', 'indE', 'psS', 'btS', 'discS', 'otS', 'veil']) if (!pg(id)) $(id).classList.remove('open');
   if (!$('home').classList.contains('open')) liveList(false); if (!pg('wlS')) wlLive(false); if (!pg('discS')) clearInterval(discTimer);
 }
 
@@ -703,11 +708,12 @@ function rowSub(k: string) {
 }
 function hListKind() {
   if (hList === 'oc') return 'oc';
+  if (hList === 'scr') return 'scr';
   if (hList.startsWith('f:') && FLAGS.some(f => 'f:' + f[0] === hList) && Object.values(flags).includes(hList.slice(2))) return 'flag';
   if (hList !== 'top' && wl.lists.some(l => l.id === hList)) return 'wl';
   return 'top';
 }
-function hListName() { const k = hListKind(); return k === 'oc' ? 'On-chain' : k === 'flag' ? FLAGS.find(f => 'f:' + f[0] === hList)![1] + ' list' : k === 'wl' ? wl.lists.find(l => l.id === hList)!.name : 'Top 100'; }
+function hListName() { const k = hListKind(); return k === 'scr' ? 'Screener' : k === 'oc' ? 'On-chain' : k === 'flag' ? FLAGS.find(f => 'f:' + f[0] === hList)![1] + ' list' : k === 'wl' ? wl.lists.find(l => l.id === hList)!.name : 'Top 100'; }
 function hRows(): [string, string][] {
   const k = hListKind();
   if (k === 'wl') return wl.lists.find(l => l.id === hList)!.items.map(s => [s, rowSub(s)]);
@@ -716,9 +722,9 @@ function hRows(): [string, string][] {
 }
 let chipSig = '';
 function renderChips() {
-  const kind = hListKind(), cur = kind === 'top' ? 'top' : kind === 'oc' ? 'oc' : hList;
+  const kind = hListKind(), cur = kind === 'top' ? 'top' : kind === 'oc' ? 'oc' : kind === 'scr' ? 'scr' : hList;
   const used = FLAGS.filter(f => Object.values(flags).includes(f[0]));
-  const html = `<button class="hchip${cur === 'top' ? ' on' : ''}" data-hl="top">Top 100</button><button class="hchip${cur === 'oc' ? ' on' : ''}" data-hl="oc">On-chain</button>`
+  const html = `<button class="hchip${cur === 'top' ? ' on' : ''}" data-hl="top">Top 100</button><button class="hchip${cur === 'oc' ? ' on' : ''}" data-hl="oc">On-chain</button><button class="hchip${cur === 'scr' ? ' on' : ''}" data-hl="scr">Screener</button>`
     + wl.lists.map(l => `<button class="hchip${cur === l.id ? ' on' : ''}" data-hl="${l.id}">${esc(l.name)}${l.items.length ? ` <em>${l.items.length}</em>` : ''}</button>`).join('')
     + used.map(f => `<button class="hchip${cur === 'f:' + f[0] ? ' on' : ''}" data-hl="f:${f[0]}"><i style="background:${f[2]}"></i>${f[1]}</button>`).join('')
     + `<button class="hchip add" data-hl="new" aria-label="Create new list">${IC.plus}</button>`;
@@ -796,6 +802,7 @@ function renderHome() {
   $('homeList').hidden = kind === 'oc';
   if (kind === 'oc') { $('hSortLbl').textContent = 'every chain, live'; mountOc(); return; }
   unmountOc();
+  if (kind === 'scr') { $('hSortLbl').textContent = 'top 100 · daily candles'; renderScr(); return; }
   $('hSortLbl').textContent = kind === 'top' ? hSortLabel() : hSort.k === 'mcap' && hSort.d === 1 ? '' : hSortLabel().replace('by market cap', 'your order');
   const box = $('homeList'), rows = sortRows(hRows());
   const addRow = kind === 'wl' ? `<button class="maddrow" data-add="1"><span>${IC.plus}</span><span>Add symbol</span></button>` : '';
@@ -882,7 +889,7 @@ function setTab(t: typeof tab) {
   for (const b of document.querySelectorAll<HTMLElement>('#tabs [data-t]')) b.classList.toggle('on', b.dataset.t === t);
   $('tabCur').innerHTML = document.querySelector(`#tabs [data-t="${t}"] svg`)?.outerHTML ?? '';
   closePages();
-  for (const id of ['srch', 'tfS', 'eyeS', 'indS', 'indE', 'psS', 'btS', 'veil']) $(id).classList.remove('open');
+  for (const id of ['srch', 'tfS', 'eyeS', 'indS', 'indE', 'psS', 'btS', 'otS', 'veil']) $(id).classList.remove('open');
   wlLive(false); clearInterval(discTimer);
   if (t === 'wl') { wlEdit = false; $('wlMenu').classList.remove('show'); $('wlForm').classList.remove('show'); $('wlS').classList.add('pg', 'open'); renderWl(); wlLive(true); }
   else if (t === 'disc') { $('discS').classList.add('pg', 'open'); setExp(expView); }
@@ -1002,6 +1009,8 @@ function flagMenu(k: string, row: HTMLElement) {
 $('homeBody').addEventListener('click', e => {
   const el = e.target as HTMLElement;
   if (Date.now() - pressAt < 600) return;
+  const sf = el.closest<HTMLElement>('[data-sf]'); if (sf) { scrF = sf.dataset.sf!; store.set('scrf', scrF); scrSig = ''; renderScr(); return; }
+  const ss = el.closest<HTMLElement>('[data-ss]'); if (ss) { const k = ss.dataset.ss as ScrK; scrSort = { k, d: scrSort.k === k ? (scrSort.d === 1 ? -1 : 1) : 1 }; store.set('scrsort', scrSort); scrSig = ''; renderScr(); return; }
   const c = el.closest<HTMLElement>('[data-hl]');
   if (c) { if (c.dataset.hl === 'new') { setTab('wl'); wlForm('new'); } else setHList(c.dataset.hl!); return; }
   if (el.closest('[data-add]')) { wlAdding = true; addFromHome = true; openSheet('srch'); return; }
@@ -1064,9 +1073,10 @@ if (SHARED) {
   bar.innerHTML = document.querySelector('.top .logo')!.outerHTML
     + `<button class="tb gb" data-g="home" title="Markets">${$('homeBtn').innerHTML}</button>`
     + `<button class="tb gsymb" data-g="symBtn" title="Change the coin on the selected chart"><b class="gnum" id="gNum">1</b><b id="gSym">…</b>${chev}</button>`
-    + `<button class="tb" data-g="tfBtn" title="Interval"><b id="gTf"></b>${chev}</button><i class="gvr"></i>`
+    + `<button class="tb" data-g="tfBtn" title="Interval"><b id="gTf"></b>${chev}</button>`
+    + `<button class="tb gb" data-g="ctBtn" title="Chart type">${$('ctBtn').innerHTML || 'Type'}</button><i class="gvr"></i>`
     + `<button class="tb" data-g="indBtn2"><i class="fxi">ƒx</i>Indicators</button>`
-    + `<button class="tb" data-g="eyeBtn2">${$('eyeBtn2').innerHTML}Market Eye</button><span class="grow"></span>`
+    + `<button class="tb" data-g="eyeBtn2">${$('eyeBtn2').innerHTML}Market Eye</button><button class="tb rpbtn" data-g="rpBtn">${$('rpBtn').innerHTML}</button><span class="grow"></span>`
     + `<button class="tb gb" data-g="wl" title="Watchlist">${$('wlBtn').innerHTML}</button>`
     + `<button class="tb gb" data-g="setBtn" title="Layout and settings">${$('setBtn').innerHTML}</button>`;
   document.body.appendChild(bar);
@@ -2173,7 +2183,7 @@ if (CELL) {
       const l = $('dLeft').innerHTML; if (l !== lastLeft) { lastLeft = l; parent.postMessage({ pv: 'dleft', html: l }, '*'); }
     }, 400);
   }
-  const CMDS = new Set(['symBtn', 'tfBtn', 'indBtn2', 'eyeBtn2', 'setBtn']);
+  const CMDS = new Set(['symBtn', 'tfBtn', 'indBtn2', 'eyeBtn2', 'setBtn', 'ctBtn', 'rpBtn']);
   addEventListener('message', e => {
     const m = e.data; if (!m || typeof m !== 'object') return;
     if (m.pv === 'cmd' && CMDS.has(m.id)) $(m.id).click();
@@ -2406,3 +2416,215 @@ $('symDim').addEventListener('click', () => closeSym());
 setInterval(() => { if (symKey && symScrub < 0) { paintSymPrice(); if (symRange === '1D' && symPts.length > 1 && tickers[symKey]) { const p = tickers[symKey].c, last = symPts[symPts.length - 1]; if (last.c !== p) { last.c = p; paintSymChart(); } } } }, 1500);
 /** tapping a coin in the markets, watchlist or discover pages opens its coin page; elsewhere it goes straight to the chart */
 function goSym(k: string) { if (homeOpen() && !CELL && !k.startsWith('IDX:')) openSym(k); else { pick(k); closeSheets(); } }
+
+
+// ================= chart type =================
+type CType = 'candles' | 'hollow' | 'bars' | 'line' | 'area' | 'ha';
+var CT_IC: Record<CType, string> = {
+  candles: '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 4v4M9 20v4M19 6v4M19 18v4"/><rect x="6.5" y="8" width="5" height="12" rx="1"/><rect x="16.5" y="10" width="5" height="8" rx="1" fill="currentColor"/></svg>',
+  hollow: '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 4v4M9 20v4M19 6v4M19 18v4"/><rect x="6.5" y="8" width="5" height="12" rx="1"/><rect x="16.5" y="10" width="5" height="8" rx="1"/></svg>',
+  bars: '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M9 5v18M6 9h3M9 18h3M19 7v15M16 17h3M19 11h3"/></svg>',
+  line: '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l6-7 5 4 9-11"/></svg>',
+  area: '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l6-7 5 4 9-11v18H4z" fill="currentColor" fill-opacity=".22" stroke="none"/><path d="M4 20l6-7 5 4 9-11"/></svg>',
+  ha: '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 3v4M9 21v3M19 3v3M19 17v5"/><rect x="6.5" y="7" width="5" height="14" rx="1" fill="currentColor" fill-opacity=".3"/><rect x="16.5" y="6" width="5" height="11" rx="1" fill="currentColor"/></svg>',
+};
+const CT_NAMES: [CType, string][] = [['candles', 'Candles'], ['hollow', 'Hollow candles'], ['bars', 'Bars'], ['line', 'Line'], ['area', 'Area'], ['ha', 'Heikin Ashi']];
+let ctype: CType = store.get<CType>('ctype', 'candles'); if (!CT_IC[ctype]) ctype = 'candles';
+function applyCt() {
+  chart.setChartType(ctype); store.set('ctype', ctype);
+  $('ctBtn').innerHTML = CT_IC[ctype];
+  $('ctGrid').innerHTML = CT_NAMES.map(([id, n]) => `<button data-ct="${id}" class="${id === ctype ? 'on' : ''}">${CT_IC[id]}${n}</button>`).join('');
+}
+applyCt();
+$('ctGrid').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-ct]'); if (!b) return; ctype = b.dataset.ct as CType; applyCt(); });
+{
+  const menu = document.createElement('div'); menu.className = 'scmenu'; document.body.appendChild(menu);
+  const ok = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+  $('ctBtn').addEventListener('click', e => {
+    e.stopPropagation();
+    if (menu.classList.contains('show')) { menu.classList.remove('show'); return; }
+    menu.innerHTML = CT_NAMES.map(([id, n]) => `<button data-ct="${id}"><i style="color:var(--t-hi,var(--ink))">${CT_IC[id]}</i><span style="flex:1">${n}</span>${id === ctype ? `<i>${ok}</i>` : ''}</button>`).join('');
+    menu.classList.add('show');
+    const r = $('ctBtn').getBoundingClientRect();
+    menu.style.left = (r.width ? Math.min(innerWidth - menu.offsetWidth - 8, r.left) : 8) + 'px';
+    menu.style.top = (r.height ? r.bottom + 6 : 8) + 'px';
+  });
+  menu.addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-ct]'); if (!b) return; ctype = b.dataset.ct as CType; applyCt(); menu.classList.remove('show'); });
+  addEventListener('pointerdown', e => { if (menu.classList.contains('show') && !menu.contains(e.target as Node) && e.target !== $('ctBtn')) menu.classList.remove('show'); }, true);
+}
+
+// ================= price scale on the left =================
+function setAxLeft(on: boolean) { chart.setAxisLeft(on); store.set('axleft', on); document.querySelector('.main')!.classList.toggle('axl', on); ($('axLeft') as HTMLInputElement).checked = on; }
+setAxLeft(store.get('axleft', false));
+$('axLeft').addEventListener('change', e => setAxLeft((e.target as HTMLInputElement).checked));
+
+// ================= bar replay =================
+const RP_PLAY = '<svg viewBox="0 0 28 28" fill="currentColor"><path d="M9 6.5v15l12-7.5z"/></svg>', RP_PAUSE = '<svg viewBox="0 0 28 28" fill="currentColor"><rect x="8" y="6.5" width="4" height="15" rx="1"/><rect x="16" y="6.5" width="4" height="15" rx="1"/></svg>';
+const rp = { picking: false, all: [] as Bar[], i: 0, timer: 0, speed: 1 };
+function rpPaint() {
+  $('rpBar').classList.toggle('show', rpOn); $('rpBtn').classList.toggle('on', rpOn);
+  $('rpPick').classList.toggle('on', rp.picking);
+  $('rpPlay').innerHTML = rp.timer ? RP_PAUSE : RP_PLAY; $('rpSpeed').textContent = rp.speed + 'x';
+  const t = rp.all[rp.i]?.t;
+  $('rpTxt').textContent = rp.picking ? 'Click a candle to start from' : t ? new Date(t).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+}
+function rpEnter() {
+  if (!chart.bars.length) return;
+  if (!rpOn) { rpOn = true; rp.all = chart.bars.slice(); closeWs(); }
+  rpPause(); rp.picking = true; closeSheets(); rpPaint(); toast('Bar replay: click the candle to start from');
+}
+function rpStartAt(i: number) {
+  rp.picking = false; rp.i = Math.max(10, Math.min(rp.all.length - 1, i));
+  chart.setData(rp.all.slice(0, rp.i + 1), tfMs(state.tf)); paintLegend(null); rpPaint();
+}
+function rpStep() {
+  if (rp.i >= rp.all.length - 1) { rpPause(); toast('You reached the latest candle'); return; }
+  rp.i++; chart.update(rp.all[rp.i]); paintLegend(null); rpPaint();
+}
+function rpPause() { clearInterval(rp.timer); rp.timer = 0; rpPaint(); }
+function rpPlay() { if (rp.picking) return; if (rp.timer) { rpPause(); return; } rp.timer = window.setInterval(rpStep, 1000 / rp.speed); rpPaint(); }
+/** leave replay; reload = true brings the live chart back */
+function rpQuit(reload = true) { clearInterval(rp.timer); rp.timer = 0; rp.picking = false; rpOn = false; rp.all = []; rpPaint(); if (reload) load(); }
+$('rpBtn').addEventListener('click', () => { if (rpOn && !rp.picking) rpQuit(); else rpEnter(); });
+$('rpStart').addEventListener('click', rpEnter);
+$('rpPick').addEventListener('click', () => { rpPause(); rp.picking = true; if (rp.all.length) chart.setData(rp.all.slice(), tfMs(state.tf)); rpPaint(); });
+$('rpPlay').addEventListener('click', rpPlay);
+$('rpStep').addEventListener('click', () => { rpPause(); if (!rp.picking) rpStep(); });
+$('rpSpeed').addEventListener('click', () => { const S = [1, 2, 5, 10]; rp.speed = S[(S.indexOf(rp.speed) + 1) % S.length]; if (rp.timer) { rpPause(); rpPlay(); } rpPaint(); });
+$('rpExit').addEventListener('click', () => rpQuit());
+{
+  const prev = chart.tapHit;
+  chart.tapHit = (p, touch) => { if (rpOn && rp.picking) { rpStartAt(Math.round(chart.xToIndex(p.x))); return true; } return prev ? prev(p, touch) : false; };
+}
+rpPaint();
+
+// ================= object tree =================
+const OT = {
+  eye: '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 14s4-7 11-7 11 7 11 7-4 7-11 7S3 14 3 14z"/><circle cx="14" cy="14" r="3.5"/></svg>',
+  eyeOff: '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 14s4-7 11-7c2.2 0 4.1.7 5.7 1.7M25 14s-4 7-11 7c-2.2 0-4.1-.7-5.7-1.7M5 23 23 5"/></svg>',
+  lock: '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="7" y="13" width="14" height="11" rx="2"/><path d="M10 13V9a4 4 0 0 1 8 0v4"/></svg>',
+  unlock: '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="7" y="13" width="14" height="11" rx="2"/><path d="M10 13V9a4 4 0 0 1 7.5-2"/></svg>',
+  del: '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8h16M11 8V5h6v3M8 8l1 16h10l1-16"/></svg>',
+};
+function renderOt() {
+  const di = inds.list, dl = drawings.list;
+  let h = '<div class="otsec">Indicators</div>' + (di.length ? di.map(x => `<div class="otrow${x.hide ? ' off' : ''}"><span class="otn"><i style="background:${x.col[0] ?? '#7b6cff'}"></i>${esc(inds.label(x))}</span>`
+    + `<button data-oi="${x.u}" data-a="hide" title="${x.hide ? 'Show' : 'Hide'}">${x.hide ? OT.eyeOff : OT.eye}</button><button class="del" data-oi="${x.u}" data-a="del" title="Remove">${OT.del}</button></div>`).join('') : '<div class="otempty">No indicators on this chart</div>');
+  h += '<div class="otsec">Drawings</div>' + (dl.length ? dl.slice().reverse().map(d => { const t = TOOL[d.type];
+    return `<div class="otrow${d.hide ? ' off' : ''}"><span class="otn" data-od="${d.id}" data-a="sel"><span style="color:${d.s.c}">${t ? `<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${t.icon}</svg>` : ''}</span>${esc((t?.name ?? d.type) + (d.text ? ' · ' + d.text.slice(0, 24) : ''))}</span>`
+    + `<button data-od="${d.id}" data-a="hide" title="${d.hide ? 'Show' : 'Hide'}">${d.hide ? OT.eyeOff : OT.eye}</button><button class="${d.lock ? 'on' : ''}" data-od="${d.id}" data-a="lock" title="${d.lock ? 'Unlock' : 'Lock'}">${d.lock ? OT.lock : OT.unlock}</button><button class="del" data-od="${d.id}" data-a="del" title="Remove">${OT.del}</button></div>`; }).join('') : '<div class="otempty">No drawings on this chart</div>');
+  $('otBody').innerHTML = h;
+}
+function openOt() { renderOt(); openSheet('otS'); }
+(drawings as any).onTree = openOt;
+$('otOpen').addEventListener('click', openOt);
+$('otClose').addEventListener('click', closeSheets);
+$('otBody').addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-a]'); if (!b) return;
+  const a = b.dataset.a!;
+  if (b.dataset.oi) { const u = b.dataset.oi, x = inds.list.find(i => i.u === u); if (!x) return; if (a === 'del') inds.remove(u); else inds.update(u, { hide: !x.hide }); }
+  else if (b.dataset.od) { const id = b.dataset.od; if (a === 'del') drawings.remove(id); else if (a === 'hide') drawings.toggleHide(id); else if (a === 'lock') drawings.toggleLock(id); else drawings.select(id); }
+  renderOt();
+});
+{ const prev = drawings.onChange; drawings.onChange = () => { prev(); if ($('otS').classList.contains('open')) renderOt(); }; }
+
+// ================= saved layouts =================
+type SavedLayout = { name: string; at: number; data: Record<string, string> };
+const LY_KEY = /^pivra_(?:c\d+_)?(?:symbol|tf|inds|eye|axis|tfby|cmp|scale|ctype|axleft)$|^pivra_layout$/;
+const lyAll = (): SavedLayout[] => { try { return JSON.parse(localStorage.getItem('pivra_layouts') || '[]'); } catch { return []; } };
+const lyPut = (l: SavedLayout[]) => { try { localStorage.setItem('pivra_layouts', JSON.stringify(l)); } catch { toast('Could not save — storage is full'); } };
+function renderLy() {
+  const l = lyAll();
+  $('lyList').innerHTML = l.length ? l.map((x, i) => `<div class="lyrow"><b data-ly="${i}">${esc(x.name)}</b><small>${new Date(x.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</small><button data-lyx="${i}" aria-label="Delete">${OT.del}</button></div>`).join('')
+    : '<div class="lyempty">Save the charts you have open now (coins, intervals, indicators and the grid) under a name, and switch back to them anytime.</div>';
+}
+$('lySave').addEventListener('click', () => {
+  const inp = $('lyName') as HTMLInputElement, name = inp.value.trim() || `Layout ${lyAll().length + 1}`;
+  const data: Record<string, string> = {};
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i)!; if (LY_KEY.test(k)) data[k] = localStorage.getItem(k)!; }
+  const l = lyAll().filter(x => x.name !== name); l.unshift({ name, at: Date.now(), data }); lyPut(l.slice(0, 20));
+  inp.value = ''; renderLy(); toast(`Saved “${name}”`);
+});
+$('lyList').addEventListener('click', e => {
+  const t = e.target as HTMLElement, x = t.closest<HTMLElement>('[data-lyx]'), o = t.closest<HTMLElement>('[data-ly]');
+  if (x) { const l = lyAll(); l.splice(+x.dataset.lyx!, 1); lyPut(l); renderLy(); return; }
+  if (!o) return;
+  const ly = lyAll()[+o.dataset.ly!]; if (!ly) return;
+  try {
+    const rm: string[] = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i)!; if (LY_KEY.test(k)) rm.push(k); }
+    for (const k of rm) localStorage.removeItem(k);
+    for (const [k, v] of Object.entries(ly.data)) localStorage.setItem(k, v);
+  } catch { /* ignore */ }
+  if (CELL) parent.postMessage({ pv: 'layout' }, '*'); else { sessionStorage.setItem('pv_chart', '1'); location.reload(); }
+});
+$('setBtn').addEventListener('click', renderLy);
+renderLy();
+
+// ================= screener (top 100, daily candles) =================
+type ScrK = 'mcap' | 'chg' | 'ch7' | 'rsi' | 'volx';
+type ScrM = { rsi: number; ch7: number; volx: number; hi: number; lo: number };
+var scrF: string = store.get('scrf', 'all');
+var scrSort: { k: ScrK; d: 1 | -1 } = store.get('scrsort', { k: 'mcap', d: 1 });
+var scrSig = '';
+let scrData: Record<string, ScrM> = {}, scrAt = 0, scrBusy = false, scrDone = 0;
+try { const c = JSON.parse(localStorage.getItem('pivra_scrc') || 'null'); if (c && Date.now() - c.t < 30 * 60e3) { scrData = c.d; scrAt = c.t; } } catch { /* ignore */ }
+function rsi14(c: number[]) {
+  if (c.length < 16) return NaN; let g = 0, l = 0;
+  for (let i = 1; i <= 14; i++) { const d = c[i] - c[i - 1]; if (d > 0) g += d; else l -= d; }
+  g /= 14; l /= 14;
+  for (let i = 15; i < c.length; i++) { const d = c[i] - c[i - 1]; g = (g * 13 + Math.max(d, 0)) / 14; l = (l * 13 + Math.max(-d, 0)) / 14; }
+  return l === 0 ? 100 : 100 - 100 / (1 + g / l);
+}
+async function scrLoad() {
+  if (scrBusy || (scrAt && Date.now() - scrAt < 30 * 60e3)) return;
+  const keys = top100().map(r => r[0]); if (!keys.length) return;
+  scrBusy = true; scrDone = 0; const next = [...keys], fresh: Record<string, ScrM> = {};
+  const work = async () => {
+    for (let k = next.shift(); k; k = next.shift()) {
+      try {
+        const { src, sym } = parseSym(k); const b = (await loadBars(src, sym, '1d')).slice(-90);
+        if (b.length >= 16) {
+          const c = b.map(x => x.c), n = b.length, last30 = b.slice(-30), base = b.slice(-23, -2);
+          const avgV = base.reduce((a, x) => a + x.v, 0) / Math.max(1, base.length);
+          fresh[k] = { rsi: rsi14(c), ch7: n > 8 ? (c[n - 1] / c[n - 8] - 1) * 100 : NaN, volx: avgV > 0 ? b[n - 2].v / avgV : NaN, hi: Math.max(...last30.map(x => x.h)), lo: Math.min(...last30.map(x => x.l)) };
+        }
+      } catch { /* skip this coin */ }
+      scrDone++; scrData = { ...scrData, ...fresh };
+      if (scrDone % 8 === 0 && hListKind() === 'scr') { scrSig = ''; renderScr(); }
+      await new Promise(r => setTimeout(r, 180));
+    }
+  };
+  await Promise.all([work(), work()]);
+  scrAt = Date.now(); scrBusy = false; scrData = fresh;
+  try { localStorage.setItem('pivra_scrc', JSON.stringify({ t: scrAt, d: fresh })); } catch { /* ignore */ }
+  if (hListKind() === 'scr') { scrSig = ''; renderScr(); }
+}
+const SCR_F: [string, string, (k: string, m: ScrM | undefined, p: number) => boolean][] = [
+  ['all', 'All', () => true],
+  ['os', 'Oversold · RSI < 30', (_k, m) => !!m && m.rsi < 30],
+  ['ob', 'Overbought · RSI > 70', (_k, m) => !!m && m.rsi > 70],
+  ['gain', 'Up 5%+ today', (_k, _m, p) => p >= 5],
+  ['lose', 'Down 5%+ today', (_k, _m, p) => p <= -5],
+  ['vol', 'Volume spike', (_k, m) => !!m && m.volx >= 2],
+  ['hi', 'Near 30-day high', (k, m) => !!m && (tickers[k]?.c ?? 0) >= m.hi * 0.97],
+  ['lo', 'Near 30-day low', (k, m) => !!m && (tickers[k]?.c ?? Infinity) <= m.lo * 1.03],
+];
+function renderScr() {
+  if (hListKind() !== 'scr') return;
+  scrLoad();
+  const box = $('homeList');
+  const pct = (k: string) => { const t = tickers[k]; return t && t.o ? (t.c - t.o) / t.o * 100 : 0; };
+  const f = SCR_F.find(x => x[0] === scrF) ?? SCR_F[0];
+  let rows = top100().filter(([k]) => f[2](k, scrData[k], pct(k)));
+  const val = (k: string): number => { const m = scrData[k]; switch (scrSort.k) { case 'chg': return pct(k); case 'ch7': return m?.ch7 ?? -Infinity; case 'rsi': return m?.rsi ?? -Infinity; case 'volx': return m?.volx ?? -Infinity; default: return 0; } };
+  if (scrSort.k !== 'mcap') rows = [...rows].sort((a, b) => scrSort.d * (val(b[0]) - val(a[0]))); else if (scrSort.d === -1) rows = [...rows].reverse();
+  const n = (v: number, d = 2, sfx = '%') => isFinite(v) ? `<span class="${v >= 0 ? 'up' : 'dn'}">${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(d)}${sfx}</span>` : '<span>—</span>';
+  const hd = (k: ScrK, l: string) => `<span data-ss="${k}" class="${scrSort.k === k ? 'on' : ''}">${l}${scrSort.k === k ? (scrSort.d === 1 ? ' ↓' : ' ↑') : ''}</span>`;
+  const html = `<div class="scrf">${SCR_F.map(x => `<button data-sf="${x[0]}" class="${x[0] === scrF ? 'on' : ''}">${x[1]}</button>`).join('')}</div>`
+    + `<div class="scrhd">${hd('mcap', 'Coin')}<span>Price</span>${hd('chg', '24h')}${hd('ch7', '7d')}${hd('rsi', 'RSI')}${hd('volx', 'Vol ×')}</div>`
+    + rows.map(([k, name]) => { const m = scrData[k], t = tickers[k], r = m?.rsi ?? NaN;
+      return `<button class="scrow" data-s="${esc(k)}"><span class="sn">${logo(nameOf(k), 'ic', imgOf(k))}<span><b>${esc(nameOf(k))}</b><small>${esc(name)}</small></span></span><span>${t ? fmtW(t.c) : '—'}</span>${n(pct(k))}${n(m?.ch7 ?? NaN, 1)}<span class="rsi${r < 30 ? ' os' : r > 70 ? ' ob' : ''}">${isFinite(r) ? r.toFixed(0) : '…'}</span><span>${m && isFinite(m.volx) ? m.volx.toFixed(1) + '×' : '—'}</span></button>`; }).join('')
+    + (rows.length ? '' : '<div class="empty">No coins match this filter right now</div>')
+    + `<div class="scrnote">${scrBusy ? `Reading daily candles… ${scrDone} / 100` : 'RSI 14 and volume on daily candles · refreshed every 30 minutes'}</div>`;
+  if (html !== scrSig) { scrSig = html; box.innerHTML = html; }
+}

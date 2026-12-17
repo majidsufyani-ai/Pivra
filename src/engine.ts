@@ -286,6 +286,35 @@ export class Chart {
     return this.lastAuto;
   }
 
+  /** how the price is drawn */
+  chartType: 'candles' | 'hollow' | 'bars' | 'line' | 'area' | 'ha' = 'candles';
+  setChartType(t: 'candles' | 'hollow' | 'bars' | 'line' | 'area' | 'ha') { this.chartType = t; this.invalidate(); }
+  private haCache: { src: Bar[]; n: number; out: Bar[] } | null = null;
+  /** Heikin Ashi candles (recomputed only where the candles changed) */
+  private haBars(): Bar[] {
+    const b = this.bars, n = b.length, c = this.haCache;
+    const one = (i: number, prev: Bar | undefined): Bar => {
+      const x = b[i], hc = (x.o + x.h + x.l + x.c) / 4, ho = prev ? (prev.o + prev.c) / 2 : (x.o + x.c) / 2;
+      return { t: x.t, o: ho, h: Math.max(x.h, ho, hc), l: Math.min(x.l, ho, hc), c: hc, v: x.v };
+    };
+    if (c && c.src === b && c.n === n && n) { c.out[n - 1] = one(n - 1, c.out[n - 2]); return c.out; }
+    if (c && c.src === b && c.n === n - 1 && n > 1) { c.out[n - 2] = one(n - 2, c.out[n - 3]); c.out.push(one(n - 1, c.out[n - 2])); c.n = n; return c.out; }
+    const out: Bar[] = []; for (let i = 0; i < n; i++) out.push(one(i, out[i - 1]));
+    this.haCache = { src: b, n, out }; return out;
+  }
+  private drawLine(ctx: CanvasRenderingContext2D, from: number, to: number, r: { min: number; max: number }, ph: number) {
+    const pts: [number, number][] = [];
+    for (let i = from; i <= to; i++) { const b = this.bars[i]; if (b) pts.push([this.indexToX(i), this.priceToY(b.c, r)]); }
+    if (!pts.length) return;
+    const col = '#7b6cff';
+    if (this.chartType === 'area') {
+      ctx.beginPath(); ctx.moveTo(pts[0][0], ph); for (const [x, y] of pts) ctx.lineTo(x, y); ctx.lineTo(pts[pts.length - 1][0], ph); ctx.closePath();
+      const g = ctx.createLinearGradient(0, 0, 0, ph); g.addColorStop(0, 'rgba(123,108,255,.34)'); g.addColorStop(1, 'rgba(123,108,255,0)'); ctx.fillStyle = g; ctx.fill();
+    }
+    ctx.beginPath(); pts.forEach(([x, y], k) => k ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+    ctx.strokeStyle = col; ctx.lineWidth = 1.8; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke();
+  }
+
   /** price scale: regular, percent / indexed to 100 (same spacing, other labels), or logarithmic; can be turned upside down */
   scaleMode: 'reg' | 'pct' | 'idx' | 'log' = 'reg';
   invert = false;
@@ -340,9 +369,21 @@ export class Chart {
   invalidate() { this.dirtyBase = true; this.dirtyTop = true; this.schedule(); }
   private schedule() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.render(); }); }
 
+  /** price scale on the left side of the chart */
+  axisLeft = false;
+  setAxisLeft(on: boolean) { this.axisLeft = on; this.invalidate(); }
+  private swapTmp: HTMLCanvasElement | null = null;
+  /** the plot is drawn with its scale on the right; with the scale on the left the two strips change places */
+  private swapAxis(c: HTMLCanvasElement) {
+    const W = c.width, H = c.height, pwD = Math.round(this.plotW * this.dpr), axD = W - pwD; if (axD <= 0) return;
+    const t = this.swapTmp ??= document.createElement('canvas'); if (t.width !== W || t.height !== H) { t.width = W; t.height = H; }
+    const tc = t.getContext('2d')!; tc.setTransform(1, 0, 0, 1, 0, 0); tc.clearRect(0, 0, W, H); tc.drawImage(c, 0, 0);
+    const cx = c.getContext('2d')!; cx.save(); cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, W, H);
+    cx.drawImage(t, 0, 0, pwD, H, axD, 0, pwD, H); cx.drawImage(t, pwD, 0, axD, H, 0, 0, axD, H); cx.restore();
+  }
   private render() {
-    if (this.dirtyBase) { this.dirtyBase = false; this.drawBase(); this.maybeAskHistory(); this.events.onViewChange?.(); }
-    if (this.dirtyTop) { this.dirtyTop = false; this.drawTop(); }
+    if (this.dirtyBase) { this.dirtyBase = false; this.drawBase(); if (this.axisLeft) this.swapAxis(this.base); this.maybeAskHistory(); this.events.onViewChange?.(); }
+    if (this.dirtyTop) { this.dirtyTop = false; this.drawTop(); if (this.axisLeft) this.swapAxis(this.top); }
   }
 
   private maybeAskHistory() {
@@ -388,7 +429,8 @@ export class Chart {
     // snap to the device pixel grid (not whole CSS pixels): on 2x/3x screens this removes the shimmer while panning
     const D = d, snap = (v: number) => Math.round(v * D) / D;
     const bw = Math.max(1, Math.floor(this.spacing * 0.78 * D)) / D;
-    if (this.spacing < 1) this.drawDense(ctx, from, to, r, vmax, vh, ph);
+    const lineLike = this.chartType === 'line' || this.chartType === 'area';
+    if (this.spacing < 1 && !lineLike) this.drawDense(ctx, from, to, r, vmax, vh, ph);
     else {
     if (vmax > 0) {
       for (const up of [true, false]) {
@@ -399,21 +441,26 @@ export class Chart {
       }
     }
 
+    if (lineLike) this.drawLine(ctx, from, to, r, ph); else {
     // candles: wicks then bodies, batched by color
     // wick thinner than the body at every zoom (in device pixels), so the tails stay visible when zoomed out, like TradingView
     const bwD = Math.round(bw * D);
     const wick = (bwD >= 3 * D ? Math.max(1, Math.round(D)) : Math.max(1, Math.min(Math.round(D), bwD - 2))) / D;
     const bodies = bwD >= 3;
     const recol: [number, string][] = [];
+    const B = this.chartType === 'ha' ? this.haBars() : this.bars;
     for (const up of [true, false]) {
       ctx.fillStyle = up ? th.up : th.down; ctx.beginPath();
       for (let i = from; i <= to; i++) {
-        const b = this.bars[i]; if (!b || (b.c >= b.o) !== up) continue;
+        const b = B[i]; if (!b || (b.c >= b.o) !== up) continue;
         const rc = this.candleColor?.(i); if (rc) { recol.push([i, rc]); continue; }
         const cx = snap(this.indexToX(i));
         const yh = snap(this.priceToY(b.h, r)), yl = snap(this.priceToY(b.l, r));
         ctx.rect(snap(cx - wick / 2), yh, wick, Math.max(1 / D, yl - yh));
-        if (bodies) {
+        if (this.chartType === 'bars') {
+          const yo = snap(this.priceToY(b.o, r)), yc = snap(this.priceToY(b.c, r)), tw = Math.max(1 / D, wick), half = Math.max(1 / D, snap(bw / 2));
+          ctx.rect(cx - half, yo - tw / 2, half, tw); ctx.rect(cx, yc - tw / 2, half, tw);
+        } else if (bodies) {
           const yo = snap(this.priceToY(b.o, r)), yc = snap(this.priceToY(b.c, r));
           const top = Math.min(yo, yc), bh = Math.max(1 / D, Math.abs(yc - yo));
           ctx.rect(snap(cx - bw / 2), top, bw, bh);
@@ -422,10 +469,21 @@ export class Chart {
       ctx.fill();
     }
     for (const [i, col] of recol) {
-      const b = this.bars[i], cx = snap(this.indexToX(i)), yh = snap(this.priceToY(b.h, r)), yl = snap(this.priceToY(b.l, r));
+      const b = B[i], cx = snap(this.indexToX(i)), yh = snap(this.priceToY(b.h, r)), yl = snap(this.priceToY(b.l, r));
       ctx.fillStyle = col; ctx.beginPath(); ctx.rect(snap(cx - wick / 2), yh, wick, Math.max(1 / D, yl - yh));
       if (bodies) { const yo = snap(this.priceToY(b.o, r)), yc = snap(this.priceToY(b.c, r)); ctx.rect(snap(cx - bw / 2), Math.min(yo, yc), bw, Math.max(1 / D, Math.abs(yc - yo))); }
       ctx.fill();
+    }
+    // hollow candles: rising bodies are outlined only
+    if (this.chartType === 'hollow' && bodies && bw * D >= 4) {
+      ctx.fillStyle = th.bg; ctx.beginPath();
+      for (let i = from; i <= to; i++) {
+        const b = B[i]; if (!b || b.c < b.o) continue;
+        const cx = snap(this.indexToX(i)), yo = snap(this.priceToY(b.o, r)), yc = snap(this.priceToY(b.c, r)), top = Math.min(yo, yc), bh = Math.abs(yc - yo);
+        if (bh > 2 / D) ctx.rect(snap(cx - bw / 2) + 1 / D, top + 1 / D, bw - 2 / D, bh - 2 / D);
+      }
+      ctx.fill();
+    }
     }
     }
 
@@ -713,7 +771,11 @@ export class Chart {
     return 'plot';
   }
 
-  private local(e: PointerEvent | WheelEvent) { const r = this.el.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  private local(e: PointerEvent | WheelEvent) {
+    const r = this.el.getBoundingClientRect(); let x = e.clientX - r.left;
+    if (this.axisLeft) { const ax = this.w - this.plotW; x = x < ax ? x + this.plotW : x - ax; }
+    return { x, y: e.clientY - r.top };
+  }
 
   private bindEvents() {
     const el = this.el;

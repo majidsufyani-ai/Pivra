@@ -33,6 +33,7 @@ const UTIL: Record<string, string> = {
   clone: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M6 18V8a2 2 0 0 1 2-2h10"/>',
   close: '<path d="M7 7l14 14M21 7 7 21"/>',
   cross: '<path d="M14 4v20M4 14h20"/>',
+  tree: '<path d="M5 6h6v5H5zM5 17h6v5H5zM17 9h6v5h-6zM8 11v6M11 8.5h3.5v3H17M11 19.5h3.5v-6"/>',
   unlock: '<rect x="7" y="13" width="14" height="11" rx="2"/><path d="M10 13V9a4 4 0 0 1 7.5-2"/>',
 };
 
@@ -216,6 +217,7 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
         else { confirmRemove = Date.now() + 3000; setTimeout(renderBody, 3100); }
         break;
       case 'zin': ch.zoomBy(1.25); return;
+      case 'tree': (dw as any).onTree?.(); return;
       case 'zout': ch.zoomBy(0.8); return;
     }
     renderBody();
@@ -239,6 +241,7 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
       + u('hide', UTIL.hide, dw.hidden ? 'Show drawings' : 'Hide drawings', dw.hidden)
       + '<i class="dsep"></i>'
       + u('remove', UTIL.trash, confirmRemove > Date.now() ? 'Click again to remove all' : 'Remove drawings', confirmRemove > Date.now())
+      + u('tree', UTIL.tree, 'Object tree', false)
       + `<button data-all title="All drawing tools">${svg('<path d="M6 6h6v6H6zM16 6h6v6h-6zM6 16h6v6H6zM16 16h6v6h-6z"/>')}</button>`;
   }
   $('dLeft').addEventListener('click', e => {

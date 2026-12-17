@@ -3,7 +3,7 @@ import type { Chart, Overlay } from './engine';
 // ---------- model ----------
 export interface Pt { t: number; p: number }
 export interface Style { c: string; w: number; d: 0 | 1 | 2; /** opacity 0–1 */ o?: number }
-export interface Dwg { id: string; type: string; pts: Pt[]; s: Style; lock?: boolean; text?: string; x?: any }
+export interface Dwg { id: string; type: string; pts: Pt[]; s: Style; lock?: boolean; hide?: boolean; text?: string; x?: any }
 type XY = [number, number];
 
 type Prim =
@@ -536,6 +536,10 @@ export class Drawings implements Overlay {
     const d = this.selected(); if (!d) return; this.snapshot(); Object.assign(d.s, s);
     this.styles[d.type] = { ...d.s }; this.store.set('dstyles', this.styles); this.after();
   }
+  /** object tree: act on one drawing by id */
+  toggleHide(id: string) { const d = this.list.find(x => x.id === id); if (!d) return; this.snapshot(); d.hide = !d.hide; if (d.hide && this.sel === id) this.sel = null; this.after(); }
+  toggleLock(id: string) { const d = this.list.find(x => x.id === id); if (!d) return; this.snapshot(); d.lock = !d.lock; this.after(); }
+  select(id: string) { const d = this.list.find(x => x.id === id); if (!d || d.hide) return; this.sel = id; this.ch.redraw(); this.onChange(); }
   toggleLockSel() { const d = this.selected(); if (!d) return; this.snapshot(); d.lock = !d.lock; this.after(); }
   cloneSel() {
     const d = this.selected(); if (!d) return; this.snapshot();
@@ -575,7 +579,7 @@ export class Drawings implements Overlay {
     const v = this.view();
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, v.w, v.h); ctx.clip();
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    if (!this.hidden) for (const d of this.list) this.paint(ctx, d, v, d.id === this.sel);
+    if (!this.hidden) for (const d of this.list) if (!d.hide) this.paint(ctx, d, v, d.id === this.sel);
     if (this.draft) this.paint(ctx, this.draft, v, true);
     if (this.measure) this.paint(ctx, this.measure, v, false);
     ctx.restore();
@@ -592,7 +596,7 @@ export class Drawings implements Overlay {
         this.axisTime(ctx, v, Math.min(...xs), d.s.c); this.axisTime(ctx, v, Math.max(...xs), d.s.c);
       }
     };
-    if (!this.hidden) for (const d of this.list) marks(d, d.id === this.sel);
+    if (!this.hidden) for (const d of this.list) if (!d.hide) marks(d, d.id === this.sel);
     if (this.draft) marks(this.draft, true);
   }
   private axisPrice(ctx: CanvasRenderingContext2D, v: View, y: number, c: string) {
@@ -686,7 +690,7 @@ export class Drawings implements Overlay {
     if (this.hidden) return null;
     const v = this.view();
     for (let k = this.list.length - 1; k >= 0; k--) {
-      const d = this.list[k];
+      const d = this.list[k]; if (d.hide) continue;
       for (const p of this.prims(d, v)) {
         if ('nohit' in p && p.nohit) continue;
         if (p.k === 'line' && distSeg(x, y, p.a, p.b) <= tol) return d;
