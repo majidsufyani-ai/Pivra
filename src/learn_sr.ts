@@ -254,29 +254,29 @@ export function srView(b: Bar[], mode: number, side: number, max: number): Out {
   }
   if (mode === 3 || mode === 4) for (const l of lv) {
     if (l.edge) continue;
-    let flipped = false, brk = -1, up = false;
+    let brk = -1, up = false; const flips: { brk: number; ret: number; up: boolean }[] = [], ev: Mk[] = [];
     for (let i = Math.max(1, l.first + 1); i < n; i++) {
       const p = b[i - 1].c, c = b[i].c;
       const crossUp = p <= l.v && c > l.v + tol * 0.2, crossDn = p >= l.v && c < l.v - tol * 0.2;
       if (mode === 4) {
-        if (crossUp || crossDn) mks.push({ i, v: crossUp ? b[i].h : b[i].l, up: crossUp, col: SG, text: '✓', pos: crossUp ? 'above' : 'below' });
-        else if (p <= l.v && c <= l.v && b[i].h > l.v + tol * 0.4) mks.push({ i, v: b[i].h, up: false, col: SGR, text: '✗', pos: 'above' });
-        else if (p >= l.v && c >= l.v && b[i].l < l.v - tol * 0.4) mks.push({ i, v: b[i].l, up: true, col: SGR, text: '✗', pos: 'below' });
+        if (crossUp || crossDn) ev.push({ i, v: crossUp ? b[i].h : b[i].l, up: crossUp, col: SG, text: '✓', pos: crossUp ? 'above' : 'below' });
+        else if (p <= l.v && c <= l.v && b[i].h > l.v + tol * 0.4) ev.push({ i, v: b[i].h, up: false, col: SGR, text: '✗', pos: 'above' });
+        else if (p >= l.v && c >= l.v && b[i].l < l.v - tol * 0.4) ev.push({ i, v: b[i].l, up: true, col: SGR, text: '✗', pos: 'below' });
         continue;
       }
       if (crossUp || crossDn) { brk = i; up = crossUp; continue; }
       // after a break, price comes back to the level and holds on the new side = retest
-      if (brk >= 0 && i - brk >= 2 && (up ? b[i].l <= l.v + tol && c > l.v : b[i].h >= l.v - tol && c < l.v)) {
-        flipped = true;
-        lns.push({ i1: l.first, v1: l.v, i2: brk, v2: l.v, col: up ? SR : SG, w: 1.6, label: up ? 'Resistance' : 'Support' });
-        lns.push({ i1: brk, v1: l.v, i2: end, v2: l.v, col: up ? SG : SR, w: 1.6, dash: true, label: up ? 'Now support' : 'Now resistance' });
-        mks.push({ i: brk, v: up ? b[brk].h : b[brk].l, up, col: up ? SG : SR, text: 'Break', pos: up ? 'above' : 'below' });
-        mks.push({ i, v: up ? b[i].l : b[i].h, up: !up ? false : true, col: up ? SG : SR, text: 'Retest', pos: up ? 'below' : 'above' });
-        brk = -1;
-      }
+      if (brk >= 0 && i - brk >= 2 && (up ? b[i].l <= l.v + tol && c > l.v : b[i].h >= l.v - tol && c < l.v)) { flips.push({ brk, ret: i, up }); brk = -1; }
     }
-    if (mode === 4) lns.push({ i1: l.first, v1: l.v, i2: end, v2: l.v, col: col(l), w: 1.3, label: kind(l) });
-    else if (!flipped) lns.push({ i1: l.first, v1: l.v, i2: end, v2: l.v, col: hexA2(col(l)), w: 1, label: `${kind(l)} · not flipped yet` });
+    if (mode === 4) { mks.push(...ev.slice(-4)); lns.push({ i1: l.first, v1: l.v, i2: end, v2: l.v, col: col(l), w: 1.3, label: kind(l) }); continue; }
+    // only the latest flip of each level, so lines never pile up
+    const f = flips[flips.length - 1];
+    if (!f) { lns.push({ i1: l.first, v1: l.v, i2: end, v2: l.v, col: hexA2(col(l)), w: 1, label: `${kind(l)} · not flipped yet` }); continue; }
+    const from = flips.length > 1 ? flips[flips.length - 2].ret : l.first;
+    lns.push({ i1: from, v1: l.v, i2: f.brk, v2: l.v, col: f.up ? SR : SG, w: 1.6, label: f.up ? 'Was resistance' : 'Was support' });
+    lns.push({ i1: f.brk, v1: l.v, i2: end, v2: l.v, col: f.up ? SG : SR, w: 1.6, dash: true });
+    mks.push({ i: f.brk, v: f.up ? b[f.brk].h : b[f.brk].l, up: f.up, col: f.up ? SG : SR, text: 'Break', pos: f.up ? 'above' : 'below' });
+    mks.push({ i: f.ret, v: f.up ? b[f.ret].l : b[f.ret].h, up: f.up, col: f.up ? SG : SR, text: f.up ? 'Retest → support' : 'Retest → resistance', pos: f.up ? 'below' : 'above' });
   }
   if (mode === 5) for (const l of lv) {
     const st = l.touches >= 4 ? 'strong' : l.touches === 3 ? 'medium' : 'weak';
