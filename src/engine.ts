@@ -188,6 +188,9 @@ export class Chart {
   }
 
   resetPriceScale() { this.priceAuto = true; this.invalidate(); }
+  /** true when the price or any window scale was set by hand */
+  isManualScale() { return !this.priceAuto || this.paneManual.size > 0; }
+  resetAllScales() { this.priceAuto = true; this.paneManual.clear(); this.invalidate(); }
   scrollToLatest() { this.stopInertia(); this.animateOffset(6); }
 
   isAtLatest() { return this.rightOffset > -2; }

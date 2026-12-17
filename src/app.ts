@@ -134,7 +134,8 @@ chart.events.onNeedHistory = async (oldest) => {
 };
 chart.events.onCrosshair = (b, i) => { paintLegend(b); indLegend(b ? i : -1); if (CELL && !remoteCross) parent.postMessage({ pv: 'cross', t: b ? b.t : null }, '*'); };
 let remoteCross = false;
-chart.events.onViewChange = () => { $('latest').classList.toggle('show', !chart.isAtLatest()); };
+chart.events.onViewChange = () => { $('latest').classList.toggle('show', !chart.isAtLatest()); $('autoBtn').classList.toggle('show', chart.isManualScale()); };
+$('autoBtn').addEventListener('click', () => { chart.resetAllScales(); });
 
 const barCache = new Map<string, { t: number; b: any[] }>();
 async function load() {
