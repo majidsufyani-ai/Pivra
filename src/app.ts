@@ -1137,7 +1137,7 @@ function wlRow(k: string) {
   const sub = isDex(k) && dp ? `<small>${esc(dp.dex)} · ${esc(short(dp.addr))}</small>` : '';
   const right = wlEdit ? `<span class="wdel" data-del="${esc(k)}" aria-label="Remove">${svgX}</span><span class="wgrip" aria-label="Drag to reorder">${gripSvg}</span>`
     : `<span class="p">${t ? pxOf(k, t.c) : '—'}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span>`;
-  return `<div class="wsw">${wlEdit ? '' : `<button class="wdelbg" data-del="${esc(k)}"><span>Delete</span></button>`}<button class="row wrow${isDex(k) ? ' dexrow' : ''}${k === state.symbol ? ' cur' : ''}" data-s="${esc(k)}"><span class="n">${logo(nameOf(k), 'ic', imgOf(k))}<span class="dn2"><span>${esc(nameOf(k))}<span class="q">/${esc(quoteOf(k))}</span> ${badge}</span>${sub}</span></span>${right}</button></div>`;
+  return `<div class="wsw">${wlEdit ? '' : `<button class="wdelbg" data-del="${esc(k)}"><span>Delete</span></button>`}<button class="row wrow${isDex(k) ? ' dexrow' : ''}${k === state.symbol ? ' cur' : ''}" data-s="${esc(k)}"><span class="n">${logo(nameOf(k), 'ic', imgOf(k))}<span class="dn2"><span>${esc(nameOf(k))}${quoteOf(k) ? `<span class="q">/${esc(quoteOf(k))}</span>` : ''} ${badge}</span>${sub}</span></span>${right}</button></div>`;
 }
 const svgX = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 9l10 10M19 9 9 19"/></svg>';
 const gripSvg = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M7 10h14M7 14h14M7 18h14"/></svg>';
@@ -1181,6 +1181,26 @@ $('wlBtn').addEventListener('click', () => {
 });
 /** computers: like TradingView, the watchlist sits beside the chart instead of in a sheet */
 let sideOff = store.get('sideoff', false);
+const sideW = (w: number) => document.documentElement.style.setProperty('--sidew', Math.round(w) + 'px');
+sideW(store.get('sidew', 300));
+{
+  const h = document.createElement('div'); h.className = 'sideh'; h.title = 'Drag to resize'; $('wlS').appendChild(h);
+  let on = false, w = 300;
+  h.addEventListener('pointerdown', e => { on = true; h.setPointerCapture(e.pointerId); document.body.classList.add('sizing'); e.preventDefault(); });
+  h.addEventListener('pointermove', e => {
+    if (!on) return;
+    const raw = innerWidth - e.clientX, max = Math.min(640, innerWidth - 520);
+    h.classList.toggle('closing', raw < 150);
+    w = Math.max(240, Math.min(max, raw)); sideW(w);
+  });
+  const end = (e: PointerEvent) => {
+    if (!on) return; on = false; document.body.classList.remove('sizing'); h.classList.remove('closing');
+    if (innerWidth - e.clientX < 150) { sideW(store.get('sidew', 300)); sideOff = true; store.set('sideoff', true); paintSide(); return; }
+    store.set('sidew', Math.round(w));
+  };
+  h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
+  h.addEventListener('dblclick', () => { sideW(300); store.set('sidew', 300); });
+}
 function paintSide() {
   const desk = document.body.classList.contains('desk');
   $('wlBtn').hidden = !desk;
