@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 node scripts/icons.mjs
 python3 build.py
 tmp=$(mktemp -d)
-cp docs/index.html "$tmp/index.html"; cp -r public/icons "$tmp/icons"; touch "$tmp/.nojekyll"
+cp docs/index.html "$tmp/index.html"; cp -r public/icons "$tmp/icons"; cp -r public/brand "$tmp/brand"; touch "$tmp/.nojekyll"
 cd "$tmp"
 git init -q -b gh-pages
 git add -A
