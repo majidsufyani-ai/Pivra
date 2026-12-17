@@ -12,15 +12,15 @@ let cfg: Cfg | null = null;
 export function idxSetup(c: Cfg) { cfg = c; }
 
 export const INDEX_LIST: [string, string][] = [
-  ['TOTAL', 'Crypto total market cap'],
-  ['TOTAL2', 'Total market cap excluding BTC'],
-  ['TOTAL3', 'Total market cap excluding BTC and ETH'],
-  ['OTHERS', 'Market cap excluding the top 10'],
-  ['BTC.D', 'Bitcoin dominance, %'],
-  ['ETH.D', 'Ethereum dominance, %'],
-  ['USDT.D', 'USDT dominance, %'],
-  ['USDC.D', 'USDC dominance, %'],
-  ['STABLE.D', 'Stablecoin dominance, %'],
+  ['TOTAL', 'Value of the whole crypto market'],
+  ['TOTAL2', 'Whole market without Bitcoin'],
+  ['TOTAL3', 'Whole market without Bitcoin and Ethereum'],
+  ['OTHERS', 'Smaller coins: market without the top 10'],
+  ['BTC.D', "Bitcoin's share of the whole market"],
+  ['ETH.D', "Ethereum's share of the whole market"],
+  ['USDT.D', "Tether's share — rises when money hides in USDT"],
+  ['USDC.D', "USDC's share of the whole market"],
+  ['STABLE.D', 'All stablecoins\' share — money waiting on the side'],
 ];
 export const isCapIndex = (sym: string) => /^(TOTAL|TOTAL2|TOTAL3|OTHERS)$/.test(sym);
 /** market-cap indices are kept in billions of dollars; the chart axis shows them as 1.69T */

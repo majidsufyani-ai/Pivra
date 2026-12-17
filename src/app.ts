@@ -419,7 +419,7 @@ function addBtn(k: string) { const on = wlCur().items.includes(k); return `<span
 function rowHtml(s: string) {
   const t = tickers[s]; const p = t && t.o ? (t.c - t.o) / t.o * 100 : 0;
   const ix = s.startsWith('IDX:'), px = t ? pxOf(s, t.c) : '—';
-  return `<button class="row" data-s="${esc(s)}"><span class="n">${logo(nameOf(s))}${esc(nameOf(s))}${quoteOf(s) ? `<span class="q">/${esc(quoteOf(s))}</span>` : ''}<span class="ex ex-${exOf(s).id}">${ix ? 'Index' : exOf(s).name}</span></span><span class="p">${px}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span>${addBtn(s)}</button>`;
+  return `<button class="row" data-s="${esc(s)}"><span class="n">${logo(nameOf(s))}${esc(nameOf(s))}${quoteOf(s) ? `<span class="q">/${esc(quoteOf(s))}</span>` : ''}<span class="ex ex-${exOf(s).id}">${ix ? 'Index' : exOf(s).name}</span>${ix && idxNames[s.slice(4)] ? `<small class="idesc">${esc(idxNames[s.slice(4)])}</small>` : ''}</span><span class="p">${px}</span><span class="c ${p >= 0 ? 'up' : 'dn'}">${t ? (p >= 0 ? '+' : '') + p.toFixed(2) + '%' : ''}</span>${addBtn(s)}</button>`;
 }
 // ---------- EX / DEX: centralized exchanges and on-chain pools are searched separately, never mixed ----------
 let mkt: 'ex' | 'dex' = store.get<string>('mkt', 'ex') === 'dex' ? 'dex' : 'ex';
