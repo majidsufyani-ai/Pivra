@@ -3,7 +3,7 @@ import { mountDrawingUI } from './drawui';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
 import { Indicators, DEFS, DEF, divergences, hexA, type Inst, type Def, type Out } from './indicators';
 import { backtest, type BTResult } from './backtest';
-import { PATTERNS, scene, findPatterns, drawScene, TOPICS, KIND_TXT, CANDLE_INTRO, LESSON_NOTE, type Pattern } from './learn';
+import { PATTERNS, scene, findPatterns, verdict, drawScene, TOPICS, KIND_TXT, CANDLE_INTRO, LESSON_NOTE, type Pattern } from './learn';
 import { Flow, Liquidations, FearGreed, cum as flowCum, money as flowMoney } from './flow';
 import { compile, run, guessPane, PSError, COLORS as PS_COLORS, type PSProgram, type PSRunOpts } from './pscript';
 import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone, isContainer, mountGrid } from './layout';
@@ -1163,14 +1163,21 @@ async function renderDisc(quiet = false) {
 function openDisc() { openSheet('discS'); setExp(expView); }
 // ================= Learn: lessons with scenes drawn by our own renderer =================
 const CDL_COL = { bull: '#089981', bear: '#f23645', neutral: '#ff9800' } as const;
+let cdlStats = { yes: 0, no: 0 };
 {
   const d: Def = {
     id: 'cdl', name: 'Candlestick Patterns', short: 'Candles', desc: 'Marks classic candlestick patterns on the chart — green below for bullish, red above for bearish, orange for indecision', pane: false, hideInputs: true,
     inputs: [{ k: 'p', label: `Pattern (0 = all, 1–${PATTERNS.length} = one)`, def: 0, min: 0, max: PATTERNS.length, step: 1 }],
     lines: ['Bullish', 'Bearish', 'Indecision'], colors: [CDL_COL.bull, CDL_COL.bear, CDL_COL.neutral],
-    tag: ([only]) => only >= 1 && PATTERNS[Math.round(only) - 1] ? PATTERNS[Math.round(only) - 1].name : 'Candlestick patterns',
+    tag: ([only]) => (only >= 1 && PATTERNS[Math.round(only) - 1] ? PATTERNS[Math.round(only) - 1].name : 'Candlestick patterns') + (cdlStats.yes + cdlStats.no ? ` · ✓ ${cdlStats.yes} confirmed · ✗ ${cdlStats.no} not` : ''),
     calc(b, [only]) {
-      const out: Out = []; out.mks = findPatterns(b, Math.round(only)).map(({ i, p }) => ({ i, v: p.kind === 'bull' ? b[i].l : b[i].h, up: p.kind === 'bull', col: CDL_COL[p.kind], text: p.short, pos: p.kind === 'bull' ? 'below' as const : 'above' as const }));
+      const out: Out = []; let yes = 0, no = 0;
+      out.mks = findPatterns(b, Math.round(only)).map(({ i, p }) => {
+        const vd = verdict(b, i, p); if (vd === 'yes') yes++; else if (vd === 'no') no++;
+        // confirmed: full colour and ✓; not confirmed: grey and ✗ (the old move went on); last candle: still waiting
+        return { i, v: p.kind === 'bull' ? b[i].l : b[i].h, up: p.kind === 'bull', col: vd === 'no' ? '#8a90a0' : CDL_COL[p.kind], text: p.short + (vd === 'yes' ? ' ✓' : vd === 'no' ? ' ✗' : ' …'), pos: p.kind === 'bull' ? 'below' as const : 'above' as const };
+      });
+      cdlStats = { yes, no };
       return out;
     },
   };
