@@ -630,11 +630,12 @@ function rowSub(k: string) {
   return topList.find(c => c.s === nameOf(k))?.n ?? exOf(k).name;
 }
 function hListKind() {
+  if (hList === 'oc') return 'oc';
   if (hList.startsWith('f:') && FLAGS.some(f => 'f:' + f[0] === hList) && Object.values(flags).includes(hList.slice(2))) return 'flag';
   if (hList !== 'top' && wl.lists.some(l => l.id === hList)) return 'wl';
   return 'top';
 }
-function hListName() { const k = hListKind(); return k === 'flag' ? FLAGS.find(f => 'f:' + f[0] === hList)![1] + ' list' : k === 'wl' ? wl.lists.find(l => l.id === hList)!.name : 'Top 100'; }
+function hListName() { const k = hListKind(); return k === 'oc' ? 'On-chain' : k === 'flag' ? FLAGS.find(f => 'f:' + f[0] === hList)![1] + ' list' : k === 'wl' ? wl.lists.find(l => l.id === hList)!.name : 'Top 100'; }
 function hRows(): [string, string][] {
   const k = hListKind();
   if (k === 'wl') return wl.lists.find(l => l.id === hList)!.items.map(s => [s, rowSub(s)]);
@@ -643,9 +644,9 @@ function hRows(): [string, string][] {
 }
 let chipSig = '';
 function renderChips() {
-  const kind = hListKind(), cur = kind === 'top' ? 'top' : hList;
+  const kind = hListKind(), cur = kind === 'top' ? 'top' : kind === 'oc' ? 'oc' : hList;
   const used = FLAGS.filter(f => Object.values(flags).includes(f[0]));
-  const html = `<button class="hchip${cur === 'top' ? ' on' : ''}" data-hl="top">Top 100</button>`
+  const html = `<button class="hchip${cur === 'top' ? ' on' : ''}" data-hl="top">Top 100</button><button class="hchip${cur === 'oc' ? ' on' : ''}" data-hl="oc">On-chain</button>`
     + wl.lists.map(l => `<button class="hchip${cur === l.id ? ' on' : ''}" data-hl="${l.id}">${esc(l.name)}${l.items.length ? ` <em>${l.items.length}</em>` : ''}</button>`).join('')
     + used.map(f => `<button class="hchip${cur === 'f:' + f[0] ? ' on' : ''}" data-hl="f:${f[0]}"><i style="background:${f[2]}"></i>${f[1]}</button>`).join('')
     + `<button class="hchip add" data-hl="new" aria-label="Create new list">${IC.plus}</button>`;
@@ -656,12 +657,47 @@ function setHList(id: string) {
   if (hListKind() === 'wl') { wl.cur = id; wlSave(); wlStar(); wlLive(true); } else wlLive(false);
   $('homeBody').scrollTop = 0; homeSet = ''; renderHome();
 }
+let ocOn = false, ocTimer = 0;
+function mountOc() {
+  if (ocOn) return; ocOn = true;
+  const w = $('ocWrap'); $('homeBody').appendChild(w); w.classList.remove('off'); w.classList.add('inhome');
+  renderDexChips(); renderDisc();
+  clearInterval(ocTimer); ocTimer = window.setInterval(() => { if (homeOpen() && tab === 'mk' && hListKind() === 'oc') renderDisc(true); }, 120000);
+}
+function unmountOc() {
+  if (!ocOn) return; ocOn = false; clearInterval(ocTimer);
+  const w = $('ocWrap'); w.classList.remove('inhome'); $('expRes').after(w); w.classList.toggle('off', expView !== 'oc');
+}
+/** the market at a glance above the Top 100: total market cap, dominance and the big coins with a 24h sparkline */
+let hCardsSig = '', hCardsAt = 0;
+function paintHCards(on: boolean) {
+  const box = $('hCards'); box.hidden = !on; if (!on) return;
+  if (Date.now() - hCardsAt > 60000) { hCardsAt = Date.now(); void loadExpExtras().then(() => paintHCards(hListKind() === 'top' && homeOpen())); }
+  const pct = (k: string) => { const t = tickers[k]; return t && t.o ? (t.c - t.o) / t.o * 100 : 0; };
+  let cards = '';
+  if (dom) {
+    const bd = dom.caps.BTC ? dom.caps.BTC / dom.total * 100 : 0, ed = dom.caps.ETH ? dom.caps.ETH / dom.total * 100 : 0;
+    cards += `<div class="xcard"><span class="xt">Crypto market cap</span><span class="xv">$${(dom.total / 1e12).toFixed(2)}T</span><span class="xs">Top 125 coins</span></div>`;
+    if (bd) cards += `<div class="xcard"><span class="xt">Dominance</span><span class="xv">BTC ${bd.toFixed(1)}%</span><span class="xs">ETH ${ed.toFixed(1)}% · others ${(100 - bd - ed).toFixed(1)}%</span></div>`;
+  }
+  for (const b of EXP_COINS) {
+    const k = b + 'USDT', t = tickers[k]; if (!t) continue; const p = pct(k), sp = expSpark.get(k) ?? [];
+    cards += `<button class="xcard" data-s="${k}"><span class="xt">${logo(b)}${b}</span><span class="xv">${fmtW(t.c)}</span><span class="xc ${p >= 0 ? 'up' : 'dn'}">${(p >= 0 ? '+' : '') + p.toFixed(2)}%</span>${sparkSvg(sp.length ? [...sp.slice(0, -1), t.c] : [], p >= 0)}</button>`;
+  }
+  const html = cards ? `<div class="xcards">${cards}</div>` : '';
+  if (html !== hCardsSig) { hCardsSig = html; const x = box.querySelector('.xcards')?.scrollLeft ?? 0; box.innerHTML = html; const n = box.querySelector('.xcards'); if (n) n.scrollLeft = x; }
+}
 let homeSig = '', homeSet = '';
 function renderHome() {
   if (!homeOpen()) return;
   renderChips(); paintBanner();
   const kind = hListKind(), name = hListName();
   $('hTitle').textContent = name; document.querySelector('.hsmall')!.textContent = name;
+  paintHCards(kind === 'top');
+  // On-chain: the DEX discovery lives right here in the markets page, under the list chips
+  $('homeList').hidden = kind === 'oc';
+  if (kind === 'oc') { $('hSortLbl').textContent = 'every chain, live'; mountOc(); return; }
+  unmountOc();
   $('hSortLbl').textContent = kind === 'top' ? hSortLabel() : hSort.k === 'mcap' && hSort.d === 1 ? '' : hSortLabel().replace('by market cap', 'your order');
   const box = $('homeList'), rows = sortRows(hRows());
   const addRow = kind === 'wl' ? `<button class="maddrow" data-add="1"><span>${IC.plus}</span><span>Add symbol</span></button>` : '';
@@ -1128,6 +1164,7 @@ let expView: 'mk' | 'oc' = store.get<string>('expv', 'mk') === 'oc' ? 'oc' : 'mk
 const EXP_COINS = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP'];
 const expSpark = new Map<string, number[]>();
 function setExp(v: 'mk' | 'oc') {
+  unmountOc();
   expView = v; store.set('expv', v); clearInterval(discTimer);
   for (const b of document.querySelectorAll<HTMLElement>('#expTabs [data-v]')) b.classList.toggle('on', b.dataset.v === v);
   $('expRes').classList.toggle('off', v !== 'mk'); $('ocWrap').classList.toggle('off', v !== 'oc'); $('dock').classList.remove('cl');
