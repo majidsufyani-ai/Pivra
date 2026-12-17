@@ -990,7 +990,7 @@ $('axBtn').addEventListener('click', () => { state.axis = state.axis === 'mcap' 
 const DUP = /wrapped|bridged|staked|restak|liquid-stak|binance-peg|-peg-|(^|-)w(eth|btc|steth|eeth|bnb|sol|trx)$|cbbtc|lbtc|solv-btc|tbtc|rocket-pool-eth|coinbase-wrapped/i;
 // Tokenized real-world assets (loans, money-market and treasury funds, gold) are listed by CoinGecko with crypto
 // but are not part of TradingView's TOTAL (Figure HELOC alone is ~$30B), so they are left out of the total too.
-const RWA = /heloc|fund|treasur|t-?bills?|(^|[-\s])gold|usyc|usdy|buidl|ustb|jaaa|jtrsy|eutbl|spiko|ousg|benji|xstock|tokenized|silver|bond/i;
+const RWA = /heloc|fund|treasur|t-?bills?|(^|[-\s])gold($|[-\s])|dollar[-\s]yield|usyc|usdy|buidl|ustb|jaaa|jtrsy|eutbl|spiko|ousg|benji|xstock|tokenized|silver|bond/i;
 interface Cap { key: string; sym: string; name: string; cap: number }
 interface Dom { total: number; caps: Record<string, number> }
 // total = market cap of the top-125 coins (TradingView method); caps = market cap per ticker symbol
