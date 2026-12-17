@@ -426,7 +426,8 @@ const nameOf = (k: string) => meta[k]?.base ?? pairOf[k]?.base ?? splitPair(pars
 const quoteOf = (k: string) => meta[k]?.quote ?? pairOf[k]?.quote ?? splitPair(parseSym(k).sym).quote;
 const exOf = (k: string) => parseSym(k).src;
 /** price text for any symbol: market indices show $T or % */
-const pxOf = (k: string, v: number) => !k.startsWith('IDX:') ? fmtW(v) : isCapIndex(k.slice(4)) ? '$' + (v * IDX_SCALE / 1e12).toFixed(3) + 'T' : v.toFixed(2) + '%';
+const capTB = (u: number) => u >= 1e12 ? (u / 1e12).toFixed(3) + 'T' : (u / 1e9).toFixed(1) + 'B';
+const pxOf = (k: string, v: number) => !k.startsWith('IDX:') ? fmtW(v) : isCapIndex(k.slice(4)) ? '$' + capTB(v * IDX_SCALE) : v.toFixed(2) + '%';
 const fmtW = (v: number) => { const pp = v >= 1000 ? 2 : v >= 1 ? 3 : v >= 0.01 ? 5 : 8; return v.toLocaleString('en-US', { maximumFractionDigits: pp, minimumFractionDigits: Math.min(pp, 2) }); };
 async function loadAll() {
   const res = await Promise.allSettled(SOURCES.map(async src => {
@@ -784,7 +785,7 @@ function paintHCards(on: boolean) {
   let cards = '';
   if (dom) {
     const bd = dom.caps.BTC ? dom.caps.BTC / dom.total * 100 : 0, ed = dom.caps.ETH ? dom.caps.ETH / dom.total * 100 : 0;
-    cards += `<button class="xcard" data-s="IDX:TOTAL"><span class="xt">Crypto market cap</span><span class="xv">$${(dom.total / 1e12).toFixed(2)}T</span><span class="xs">Top 125 coins</span></button>`;
+    cards += `<button class="xcard" data-s="IDX:TOTAL"><span class="xt">Crypto market cap</span><span class="xv">$${capTB(dom.total)}</span><span class="xs">Top 125 coins</span></button>`;
     if (bd) cards += `<button class="xcard" data-s="IDX:BTC.D"><span class="xt">Dominance</span><span class="xv">BTC ${bd.toFixed(1)}%</span><span class="xs">ETH ${ed.toFixed(1)}% · others ${(100 - bd - ed).toFixed(1)}%</span></button>`;
   }
   for (const b of EXP_COINS) {
@@ -1529,7 +1530,7 @@ function renderExplore() {
   let cards = '';
   if (dom) {
     const bd = dom.caps.BTC ? dom.caps.BTC / dom.total * 100 : 0, ed = dom.caps.ETH ? dom.caps.ETH / dom.total * 100 : 0;
-    cards += card('Crypto market cap', '', '$' + (dom.total / 1e12).toFixed(2) + 'T', '<span class="xs">Top 125 coins</span>');
+    cards += card('Crypto market cap', '', '$' + capTB(dom.total), '<span class="xs">Top 125 coins</span>');
     if (bd) cards += card('Dominance', '', `BTC ${bd.toFixed(1)}%`, `<span class="xs">ETH ${ed.toFixed(1)}% · others ${(100 - bd - ed).toFixed(1)}%</span>`);
   }
   for (const b of EXP_COINS) {
