@@ -9,7 +9,7 @@ import { PATTERNS, scene, findPatterns, verdict, drawScene, TOPICS, KIND_TXT, CA
 import { Flow, Liquidations, FearGreed, cum as flowCum, money as flowMoney } from './flow';
 import { compile, run, guessPane, PSError, COLORS as PS_COLORS, type PSProgram, type PSRunOpts } from './pscript';
 import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone, isContainer, mountGrid } from './layout';
-import { parseTf as psParseTf, bucketStart as psBucket } from './sources';
+import { dOpen, parseTf as psParseTf, bucketStart as psBucket } from './sources';
 import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, dexDiscover, dexPrices, chainDexes, type DexPool, type DiscKind, type Win } from './sources';
 
 let lastErr = '';
@@ -516,7 +516,7 @@ function liveList(on: boolean) {
   const open = () => {
     if (stop) return;
     ws = new WebSocket(`${hosts[i % hosts.length]}/ws/!miniTicker@arr`);
-    ws.onmessage = ev => { try { for (const d of JSON.parse(ev.data)) tickers[d.s] = { c: +d.c, o: +d.o, v: +d.q }; queueRows(); } catch { /* ignore */ } };
+    ws.onmessage = ev => { try { for (const d of JSON.parse(ev.data)) tickers[d.s] = { c: +d.c, o: dOpen(d.s, +d.o), v: +d.q }; queueRows(); } catch { /* ignore */ } };
     ws.onclose = () => { if (!stop) { i++; setTimeout(open, 2000); } };
   };
   open();

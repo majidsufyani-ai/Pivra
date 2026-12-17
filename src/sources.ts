@@ -83,7 +83,7 @@ function loadDayOpens(syms: string[]) {
     dayBusy = false;
   })();
 }
-const dOpen = (sym: string, fallback: number) => (dayKey === new Date().toISOString().slice(0, 10) && dayOpen[sym] > 0) ? dayOpen[sym] : fallback;
+export const dOpen = (sym: string, fallback: number) => (dayKey === new Date().toISOString().slice(0, 10) && dayOpen[sym] > 0) ? dayOpen[sym] : fallback;
 const binance: Source = {
   id: 'binance', name: 'Binance', tfs: new Set(ALL_TFS),
   async info(sym) {
