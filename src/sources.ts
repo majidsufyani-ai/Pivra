@@ -1,4 +1,5 @@
 import type { Bar } from './engine';
+import { markEstablished } from './safety';
 
 /** One exchange's public market data, in a common shape. All endpoints are public: no keys, no accounts. */
 export interface Info { base: string; quote: string; pp: number }
@@ -420,6 +421,8 @@ function gtPools(j: any): DexPool[] {
     const W: Win[] = ['m5', 'h1', 'h6', 'h24'], per = (o: any, f: (x: any) => number) => Object.fromEntries(W.map(w => [w, f(o?.[w]) || 0])) as Record<Win, number>;
     p.st = { chg: per(a.price_change_percentage, x => +x), vol: per(a.volume_usd, x => +x), buys: per(a.transactions, x => +x?.buys), sells: per(a.transactions, x => +x?.sells), buyers: per(a.transactions, x => +x?.buyers), sellers: per(a.transactions, x => +x?.sellers), created: Date.parse(a.pool_created_at ?? '') || 0, fdv: +a.fdv_usd || 0 };
     if (net && addr) DEX_POOLS[p.key] = p;
+    // an old pool holding real money marks its coin as established (see safety.ts)
+    if (p.token && p.st.created && Date.now() - p.st.created > 60 * 864e5 && ((+a.market_cap_usd || 0) >= 20e6 || p.liq >= 1e6)) markEstablished(net, p.token);
     return p;
   }).filter((p: DexPool) => p.net && p.addr);
 }
