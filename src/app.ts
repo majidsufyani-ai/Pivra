@@ -1356,7 +1356,7 @@ function discRow(p: DexPool, i: number) {
   tickers[p.key] = dexTicker(p); pairOf[p.key] = { base: p.base, quote: 'USD' };
   const w = disc.w, st = p.st, c = st ? st.chg[w] : p.chg, v = st ? st.vol[w] : p.vol, age = st ? ageOf(st.created) : '';
   const tx = st ? `<span class="by">${st.buys[w].toLocaleString('en-US')}</span>/<span class="sl">${st.sells[w].toLocaleString('en-US')}</span>` : '';
-  return `<button class="drow" data-s="${esc(p.key)}"><span class="rk">${i + 1}</span><span class="mid"><span class="t1">${logo(p.base, 'ic', p.img)}<span>${esc(p.base)}<span class="q">/${esc(p.quote || 'USD')}</span></span><span class="ch">${esc(chainName(p.net))}</span>${age ? `<span class="age">${age}</span>` : ''}${sfBadge(p.net, p.token, i < 30)}</span>`
+  return `<button class="drow" data-s="${esc(p.key)}"><span class="rk">${i + 1}</span>${logo(p.base, 'ic', p.img)}<span class="mid"><span class="t1"><span class="nm">${esc(p.base)}<span class="q">/${esc(p.quote || 'USD')}</span></span><span class="ch">${esc(chainName(p.net))}</span>${age ? `<span class="age">${age}</span>` : ''}${sfBadge(p.net, p.token, i < 30)}</span>`
     + `<span class="t2">${p.dex ? dexIcon(p.dexId, p.dex) + esc(p.dex) + ' · ' : ''}Vol <b>${money(v)}</b> · Liq <b>${money(p.liq)}</b> · MC <b>${p.mcap ? money(p.mcap) : '—'}</b>${tx ? ' · Txns ' + tx : ''}</span></span>`
     + `<span class="rt"><span class="pr">${p.price ? '$' + fmtW(p.price) : '—'}</span><span class="pc ${c >= 0 ? 'up' : 'dn'}">${pctTxt(c)}</span></span></button>`;
 }
