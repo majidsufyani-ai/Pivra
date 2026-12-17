@@ -337,7 +337,7 @@ function renderMenu() {
   $('menuV').innerHTML = `<div class="macct"><span class="mav">P</span><span><b>Guest</b><small>Your lists and settings are saved on this device</small></span></div>`
     + `<div class="mgh">Charts</div><div class="mgrp">${it('lay', MI.lay, '#5b4bff', 'Layout', esc(lay))}${it('th', MI.th, '#7b5cff', 'Theme', th)}${it('eye', MI.eye, '#00a389', 'Market Eye', eyeOpts.on ? 'On' : 'Off')}</div>`
     + `<div class="mgh">Lists</div><div class="mgrp">${it('wl', MI.wl, '#f5a623', 'Watchlists', wl.lists.length + (wl.lists.length === 1 ? ' list' : ' lists'))}${it('fl', MI.fl, '#f23645', 'Flagged coins', nf ? String(nf) : 'None')}</div>`
-    + `<div class="mgh">About</div><div class="mgrp">${it('src', MI.db, '#5d6b82', 'Data sources', '')}${it('about', MI.inf, '#5d6b82', 'About Pivra', '')}</div>`;
+    + `<div class="mgh">About</div><div class="mgrp">${it('src', MI.db, '#5d6b82', 'Data sources', '')}${it('about', MI.inf, '#5d6b82', 'About Pivra', '')}${it('privacy', MI.db.replace('ellipse cx="12" cy="6" rx="7" ry="2.8"', 'rect x="5" y="10" width="14" height="10" rx="2"').replace(/<path[^>]*>/, '<path d="M8 10V7a4 4 0 0 1 8 0v3"/>'), '#5d6b82', 'Privacy Policy', '')}${it('terms', MI.inf, '#5d6b82', 'Terms of Use', '')}</div>`;
 }
 function menuSub(s: '' | 'chart' | 'src' | 'about', focus = '') {
   const S = $('setS'); S.classList.toggle('sub', !!s); S.dataset.sub = s;
@@ -364,6 +364,7 @@ $('menuV').addEventListener('click', e => {
   else if (m === 'wl') setTab('wl');
   else if (m === 'fl') { const f = FLAGS.find(x => Object.values(flags).includes(x[0])); if (!f) toast('Hold a coin in any list to flag it'); else { setTab('mk'); setHList('f:' + f[0]); } }
   else if (m === 'src' || m === 'about') menuSub(m);
+  else if (m === 'privacy' || m === 'terms') window.open(`legal/${m}.html`, '_blank', 'noopener');
 });
 $('setClose').addEventListener('click', () => closeSheets());
 $('thGrid').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-th]'); if (!b) return; theme = b.dataset.th as Theme; store.set('theme', theme); applyTheme(theme); paintThemes(); });
