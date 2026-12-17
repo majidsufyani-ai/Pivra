@@ -5,5 +5,7 @@ subprocess.run(['npx', 'esbuild', 'src/main.ts', '--bundle', '--minify', '--form
 html = open('src/index.html').read()
 js = open('dist/app.js').read()
 assert '/*APP*/' in html
+import time
+html = html.replace('__BUILD__', str(int(time.time())))
 open('docs/index.html', 'w').write(html.replace('/*APP*/', js.replace('</script', '<\\/script')))
 print('built docs/index.html', len(js), 'bytes of JS')
