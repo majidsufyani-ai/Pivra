@@ -184,23 +184,38 @@ export function drawSR(cv: HTMLCanvasElement, sc: SRScene, upto: number) {
   }
 }
 
-/** key support and resistance levels: turning points (pivots) at about the same price, grouped; strongest first */
-export function findLevels(b: Bar[], side = 4, max = 6): { v: number; touches: number; first: number; last: number }[] {
+/** key support and resistance levels near the current price: turning points (pivots) at about the same price grouped into one level.
+ *  Levels closer than a minimum gap are merged so lines never stack; split between levels below (support) and above (resistance). */
+export function findLevels(b: Bar[], side = 4, max = 6, look = 500): { v: number; touches: number; first: number; last: number }[] {
   const n = b.length; if (n < side * 2 + 5) return [];
+  const start = Math.max(1, n - look), last = b[n - 1].c;
   let atr = 0; for (let i = Math.max(1, n - 100); i < n; i++) atr += Math.max(b[i].h - b[i].l, Math.abs(b[i].h - b[i - 1].c), Math.abs(b[i].l - b[i - 1].c));
-  atr /= Math.min(99, n - 1); const tol = atr * 0.6;
+  atr /= Math.min(99, n - 1);
+  const tol = Math.max(atr * 0.5, last * 0.003), gap = Math.max(tol * 3, last * 0.015);
   const piv: { i: number; v: number }[] = [];
-  for (let i = side; i < n - side; i++) {
+  for (let i = Math.max(side, start); i < n - side; i++) {
     let ph = true, pl = true;
     for (let k = 1; k <= side; k++) { if (b[i - k].h >= b[i].h || b[i + k].h > b[i].h) ph = false; if (b[i - k].l <= b[i].l || b[i + k].l < b[i].l) pl = false; }
     if (ph) piv.push({ i, v: b[i].h }); if (pl) piv.push({ i, v: b[i].l });
   }
   piv.sort((x, y) => x.v - y.v);
-  const groups: { v: number; touches: number; first: number; last: number }[] = [];
+  const groups: { v: number; touches: number; first: number; last: number; score: number }[] = [];
   let cur: { i: number; v: number }[] = [];
-  const flush = () => { if (cur.length >= 2) groups.push({ v: cur.reduce((s, p) => s + p.v, 0) / cur.length, touches: cur.length, first: Math.min(...cur.map(p => p.i)), last: Math.max(...cur.map(p => p.i)) }); cur = []; };
+  const flush = () => {
+    if (cur.length >= 2) {
+      const lastI = Math.max(...cur.map(p => p.i));
+      groups.push({ v: cur.reduce((s, p) => s + p.v, 0) / cur.length, touches: cur.length, first: Math.min(...cur.map(p => p.i)), last: lastI,
+        score: cur.length * (1 + (lastI - start) / Math.max(1, n - start)) });
+    }
+    cur = [];
+  };
   for (const p of piv) { if (cur.length && p.v - cur[0].v > tol) flush(); cur.push(p); }
   flush();
-  const last = b[n - 1].c;
-  return groups.sort((x, y) => y.touches - x.touches || y.last - x.last || Math.abs(x.v - last) - Math.abs(y.v - last)).slice(0, max);
+  groups.sort((x, y) => y.score - x.score);
+  const keep: typeof groups = [];
+  for (const g of groups) if (keep.every(k => Math.abs(k.v - g.v) >= gap)) keep.push(g);
+  // nearest to the price on each side, up to half of `max` each (the rest goes to whichever side has more)
+  const below = keep.filter(g => g.v <= last).sort((x, y) => y.v - x.v), above = keep.filter(g => g.v > last).sort((x, y) => x.v - y.v);
+  const half = Math.ceil(max / 2), nb = Math.min(below.length, Math.max(half, max - above.length)), na = Math.min(above.length, max - nb);
+  return [...below.slice(0, nb), ...above.slice(0, na)].map(({ score, ...g }) => g);
 }
