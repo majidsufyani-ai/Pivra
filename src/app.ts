@@ -521,7 +521,7 @@ function renderRes() {
 function openSheet(id: string) { const adding = wlAdding, cmpMode = cmpAdding; closeSheets(); wlAdding = adding && id === 'srch'; cmpAdding = cmpMode && id === 'srch'; $('srchTitle').textContent = wlAdding ? 'Tap a coin to add it to ' + wlCur().name : cmpAdding ? 'Tap a coin to compare with ' + nameOf(state.symbol) : ''; $('srchTitle').hidden = !wlAdding && !cmpAdding; $('sPop').classList.remove('open'); $('qClr').hidden = true; $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; dexQ = '\u0000'; setMkt(mkt); liveList(true); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
 function closeSheets() {
   // the Watchlist / Discover / Menu tabs reuse their sheets as full pages: those stay open under a sheet opened on top
-  const pg = (id: string) => $(id).classList.contains('pg');
+  const pg = (id: string) => $(id).classList.contains('pg') || $(id).classList.contains('side');
   for (const id of ['srch', 'tfS', 'setS', 'wlS', 'eyeS', 'indS', 'indE', 'psS', 'btS', 'discS', 'veil']) if (!pg(id)) $(id).classList.remove('open');
   if (!$('home').classList.contains('open')) liveList(false); if (!pg('wlS')) wlLive(false); if (!pg('discS')) clearInterval(discTimer);
 }
@@ -839,7 +839,7 @@ let sheetBusy = false;
 function showHome(anim = true) {
   if (CELL || sheetBusy) return;
   const wasOpen = homeOpen();
-  document.body.classList.add('homeon'); $('home').classList.add('open'); liveList(true); setTab(tab); paintMini();
+  document.body.classList.add('homeon'); $('home').classList.add('open'); paintSide(); liveList(true); setTab(tab); paintMini();
   if (!anim || wasOpen || calm()) return;
   // the chart is still on top: slide it down while the list behind brightens and the dock comes back
   const el = chartLayer(); sheetBusy = true; el.classList.add('chup');
@@ -853,6 +853,7 @@ function hideHome(anim = true) {
     document.body.classList.remove('homeon'); $('home').classList.remove('open');
     closePages();
     wlLive(false); clearInterval(discTimer); if (!$('srch').classList.contains('open')) liveList(false);
+    paintSide();
   };
   if (!anim || !homeOpen() || CELL || calm()) { finish(); return; }
   if (sheetBusy) return;
@@ -973,7 +974,7 @@ if (isContainer()) split = mountGrid((m, _from) => {
 });
 // computer or phone: wide screens with a mouse get the desktop layout (decided on open, kept in step on resize)
 const deskQ = matchMedia('(min-width: 1000px) and (hover: hover) and (pointer: fine)');
-const setDesk = () => document.body.classList.toggle('desk', deskQ.matches && !CELL);
+const setDesk = () => { document.body.classList.toggle('desk', deskQ.matches && !CELL); setTimeout(paintSide); };
 setDesk(); deskQ.addEventListener?.('change', setDesk);
 const goChart = sessionStorage.getItem('pv_chart') === '1'; sessionStorage.removeItem('pv_chart');
 setTimeout(() => CELL || goChart ? hideHome(false) : showHome(false), 0);
@@ -1158,7 +1159,21 @@ function wlFormOk() {
   if (wlFormMode === 'new') { const id = 'w' + Date.now().toString(36); wl.lists.push({ id, name, items: [] }); wl.cur = id; hList = id; store.set('hlist', id); } else wlCur().name = name;
   wlSave(); $('wlForm').classList.remove('show'); renderWl(); wlStar();
 }
-$('wlBtn').addEventListener('click', openWl);
+$('wlBtn').addEventListener('click', () => {
+  if (!document.body.classList.contains('desk') || homeOpen()) { openWl(); return; }
+  sideOff = !sideOff; store.set('sideoff', sideOff); paintSide();
+});
+/** computers: like TradingView, the watchlist sits beside the chart instead of in a sheet */
+let sideOff = store.get('sideoff', false);
+function paintSide() {
+  const desk = document.body.classList.contains('desk');
+  $('wlBtn').hidden = !desk;
+  $('wlBtn').classList.toggle('on', desk && !sideOff);
+  const on = desk && !homeOpen() && !sideOff, w = $('wlS');
+  document.body.classList.toggle('side', on);
+  if (on) { if (!w.classList.contains('side')) { w.classList.add('side', 'open'); wlEdit = false; renderWl(); wlLive(true); liveList(true); } }
+  else if (w.classList.contains('side')) { w.classList.remove('side', 'open'); if (!w.classList.contains('pg')) wlLive(false); }
+}
 
 // ================= Discover (on-chain): trending, new pairs, gainers, losers, top volume =================
 const DISC_NETS: [string, string][] = [['all', 'All chains'], ['solana', 'Solana'], ['eth', 'Ethereum'], ['bsc', 'BNB Chain'], ['base', 'Base'], ['arbitrum', 'Arbitrum'], ['ton', 'TON'], ['tron', 'Tron'], ['sui-network', 'Sui'], ['polygon_pos', 'Polygon'], ['avax', 'Avalanche'], ['hyperevm', 'HyperEVM']];

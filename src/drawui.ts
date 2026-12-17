@@ -32,6 +32,7 @@ const UTIL: Record<string, string> = {
   redo: '<path d="M19 9H10a6 6 0 0 0 0 12h6M19 9l-4-4M19 9l-4 4"/>',
   clone: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M6 18V8a2 2 0 0 1 2-2h10"/>',
   close: '<path d="M7 7l14 14M21 7 7 21"/>',
+  cross: '<path d="M14 4v20M4 14h20"/>',
   unlock: '<rect x="7" y="13" width="14" height="11" rx="2"/><path d="M10 13V9a4 4 0 0 1 7.5-2"/>',
 };
 
@@ -65,6 +66,7 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
     <label class="dfoot"><span>${svg(UTIL.pencil)}Show favorites on chart</span><input type="checkbox" id="dFavBar"><i class="sw"></i></label>
   </div>
   <div class="dfavs" id="dFavs"></div>
+  <div class="dleft" id="dLeft"></div>
   <div class="dpill" id="dPill"><span id="dPillTxt"></span><button class="ddone" id="dDone">Done</button><button id="dPillX" aria-label="Cancel">${svg(UTIL.close)}</button></div>
   <div class="dbar" id="dBar">
     <span class="dgrip" id="dbGrip" aria-label="Move toolbar"><i></i><i></i><i></i><i></i><i></i><i></i></span>
@@ -129,6 +131,7 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
     } else html = `<div class="dgrid">${TOOLS.filter(x => x.cat === tab).map(card).join('')}</div>`;
     $('dBody').innerHTML = html;
     ($('dFavBar') as HTMLInputElement).checked = favBar;
+    renderLeft();
   }
   const open = () => { query = ''; ($('dQ') as HTMLInputElement).value = ''; renderBody(); $('dsheet').classList.add('open'); $('veil').classList.add('open'); requestAnimationFrame(() => $('dTabs').querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' })); };
   const close = () => { $('dsheet').classList.remove('open'); $('veil').classList.remove('open'); };
@@ -156,6 +159,7 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
   });
   /** start a tool; emoji, sticker, icon and image tools ask for their choice first */
   function begin(tl: Tool) {
+    store.set('dlast_' + tl.cat, tl.id); renderLeft();
     if (tl.pick === 'image') { ($('dImg') as HTMLInputElement).value = ''; $('dImg').click(); return; }
     if (tl.pick) { openPick(tl); return; }
     dw.startTool(tl.id);
@@ -217,11 +221,45 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
     renderBody();
   }
 
+  // ---------- left toolbar (computers): cursor, one button per tool group, then the helpers ----------
+  function renderLeft() {
+    const el = document.getElementById('dLeft'); if (!el) return;
+    const pick = (cat: string) => TOOL[store.get('dlast_' + cat, '')] ?? TOOLS.find(x => x.cat === cat && x.ready) ?? TOOLS.find(x => x.cat === cat)!;
+    const curCat = dw.tool ? TOOL[dw.tool]?.cat : '';
+    const u = (id: string, icon: string, title: string, on: boolean) => `<button data-util="${id}" class="${on ? 'on' : ''}" title="${esc(title)}">${svg(icon)}</button>`;
+    el.innerHTML = `<button data-cur class="${!dw.tool && !dw.eraser ? 'on' : ''}" title="Cross">${svg(UTIL.cross)}</button><i class="dsep"></i>`
+      + CATS.map(([cat, name]) => { const tl = pick(cat); return `<button data-tool="${tl.id}" class="${curCat === cat ? 'on' : ''}${tl.ready ? '' : ' soon'}" title="${esc(tl.name)}">${svg(tl.icon)}<i class="dla" data-open="${cat}" title="${esc(name)}"></i></button>`; }).join('')
+      + '<i class="dsep"></i>'
+      + u('measure', UTIL.measure, 'Measure', dw.tool === 'measure')
+      + u('zin', UTIL.zin, 'Zoom in', false)
+      + '<i class="dsep"></i>'
+      + u('magnet', UTIL.magnet, 'Magnet', dw.magnet > 0)
+      + u('keep', UTIL.keep, 'Keep drawing', dw.keep)
+      + u('lock', dw.lockAll ? UTIL.lock : UTIL.unlock, dw.lockAll ? 'Unlock drawings' : 'Lock all drawings', dw.lockAll)
+      + u('hide', UTIL.hide, dw.hidden ? 'Show drawings' : 'Hide drawings', dw.hidden)
+      + '<i class="dsep"></i>'
+      + u('remove', UTIL.trash, confirmRemove > Date.now() ? 'Click again to remove all' : 'Remove drawings', confirmRemove > Date.now())
+      + `<button data-all title="All drawing tools">${svg('<path d="M6 6h6v6H6zM16 6h6v6h-6zM6 16h6v6H6zM16 16h6v6h-6z"/>')}</button>`;
+  }
+  $('dLeft').addEventListener('click', e => {
+    const t = e.target as HTMLElement;
+    const op = t.closest<HTMLElement>('[data-open]');
+    if (op) { tab = op.dataset.open!; store.set('dtab', tab); open(); sheetAt = Date.now(); return; }
+    if (t.closest('[data-all]')) { open(); sheetAt = Date.now(); return; }
+    if (t.closest('[data-cur]')) { if (dw.eraser) dw.setEraser(false); dw.startTool(null); renderLeft(); return; }
+    const u = t.closest<HTMLElement>('[data-util]'); if (u) { utilAction(u.dataset.util!); renderLeft(); return; }
+    const b = t.closest<HTMLElement>('[data-tool]'); if (!b) return;
+    const tl = TOOL[b.dataset.tool!];
+    if (!tl.ready) { toast(`${tl.name} — coming in the next update`); return; }
+    if (dw.tool === tl.id) dw.startTool(null); else begin(tl);
+    renderLeft();
+  });
+
   // ---------- favorites bar on the chart ----------
   function renderFavs() {
     const el = $('dFavs');
     const items = favs.map(id => TOOL[id]).filter(Boolean);
-    el.classList.toggle('show', favBar && items.length > 0);
+    el.classList.toggle('show', favBar && items.length > 0); renderLeft();
     el.innerHTML = items.map(tl => `<button class="${dw.tool === tl.id ? 'on' : ''}${tl.ready ? '' : ' soon'}" data-tool="${tl.id}" title="${esc(tl.name)}">${svg(tl.icon)}</button>`).join('');
   }
   $('dFavs').addEventListener('click', e => {
