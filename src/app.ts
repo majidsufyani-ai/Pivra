@@ -584,6 +584,9 @@ function cexCoins() {
   for (const s of all) { const b = nameOf(s), q = quoteOf(s); if (q !== 'USDT' || STABLE.has(b) || HOME_SKIP.test(b) || seen.has(b)) continue; seen.add(b); out.push(s); }
   return out;
 }
+// Tokenized real-world assets (loans, money-market and treasury funds, gold) are listed by CoinGecko with crypto
+// but are not part of TradingView's TOTAL (Figure HELOC alone is ~$30B), so they are left out of the total too.
+const RWA = /heloc|fund|treasur|t-?bills?|(^|[-\s])gold($|[-\s])|dollar[-\s]yield|usyc|usdy|buidl|ustb|jaaa|jtrsy|eutbl|spiko|ousg|benji|xstock|tokenized|silver|bond/i;
 interface Top { s: string; n: string; m: number; p?: number }
 /** coins ranked by market cap (CoinGecko, CoinLore as fallback); refreshed with the dominance data every 3 minutes */
 var topList: Top[] = store.get<Top[]>('top', []);
@@ -592,14 +595,14 @@ function setTop(list: Top[]) { if (list.length < 50) return; topList = list; sto
 function top100(): [string, string][] {
   // every USDT pair of each coin, so a dead or wrongly-named pair on one exchange can be skipped
   const pairs = new Map<string, string[]>();
-  for (const s of all) { if (quoteOf(s) !== 'USDT') continue; const b = nameOf(s); (pairs.get(b) ?? pairs.set(b, []).get(b)!).push(s); }
+  for (const s of all) { if (!/^(USDT|USDC|USD|FDUSD)$/.test(quoteOf(s))) continue; const b = nameOf(s); (pairs.get(b) ?? pairs.set(b, []).get(b)!).push(s); }
   const pickPair = (c: Top) => {
     const ok = (pairs.get(c.s) ?? []).filter(k => { const t = tickers[k]; if (!t || !(t.c > 0)) return false; return !c.p || Math.abs(t.c / c.p - 1) < 0.2; });
-    return ok.sort((a, b) => (tickers[b]?.v ?? 0) - (tickers[a]?.v ?? 0))[0];
+    return ok.sort((a, b) => (+(quoteOf(b) === 'USDT') - +(quoteOf(a) === 'USDT')) || (tickers[b]?.v ?? 0) - (tickers[a]?.v ?? 0))[0];
   };
   const out: [string, string][] = [], seen = new Set<string>();
   if (topList.length) for (const c of topList) {
-    if (seen.has(c.s) || STABLE.has(c.s) || HOME_SKIP.test(c.s)) continue;
+    if (seen.has(c.s) || STABLE.has(c.s) || HOME_SKIP.test(c.s) || RWA.test(c.n)) continue;
     const k = pickPair(c); if (!k) continue;
     // dollar-pegged tokens (stablecoins and yield dollars) stay off the list
     const px = tickers[k]?.c ?? 0; if (px > 0.9 && px < 1.3 && (/usd|dollar|stables|euro/i.test(c.n) || /^(GHO|U|USAT|USDY)$/.test(c.s))) continue;
@@ -995,9 +998,6 @@ $('axBtn').addEventListener('click', () => { state.axis = state.axis === 'mcap' 
 // Wrapped, bridged and staked copies (WBTC, WETH, stETH, bridged USDT...) re-count assets already in
 // the total, so they are left out before taking the top 125.
 const DUP = /wrapped|bridged|staked|restak|liquid-stak|binance-peg|-peg-|(^|-)w(eth|btc|steth|eeth|bnb|sol|trx)$|cbbtc|lbtc|solv-btc|tbtc|rocket-pool-eth|coinbase-wrapped/i;
-// Tokenized real-world assets (loans, money-market and treasury funds, gold) are listed by CoinGecko with crypto
-// but are not part of TradingView's TOTAL (Figure HELOC alone is ~$30B), so they are left out of the total too.
-const RWA = /heloc|fund|treasur|t-?bills?|(^|[-\s])gold($|[-\s])|dollar[-\s]yield|usyc|usdy|buidl|ustb|jaaa|jtrsy|eutbl|spiko|ousg|benji|xstock|tokenized|silver|bond/i;
 interface Cap { key: string; sym: string; name: string; cap: number }
 interface Dom { total: number; caps: Record<string, number> }
 // total = market cap of the top-125 coins (TradingView method); caps = market cap per ticker symbol
@@ -1048,7 +1048,11 @@ function paintDominance() {
 let domRetry = 0;
 async function loadDominance() {
   let d: Dom | null = null;
-  for (const src of [fromCoinGecko, fromCoinLore]) { try { d = await src(); if (d) break; } catch { /* next source */ } }
+  // CoinGecko is the reference (same coin set as TradingView); CoinLore counts different coins, so it is only
+  // used when there is no recent CoinGecko result — otherwise the totals would jump between the two
+  try { d = await fromCoinGecko(); if (d) store.set('domGeckoAt', Date.now()); } catch { /* fall back below */ }
+  if (!d && Date.now() - store.get('domGeckoAt', 0) < 3600_000) { if (domRetry++ < 5) setTimeout(loadDominance, 20000 * domRetry); return; }
+  if (!d) try { d = await fromCoinLore(); } catch { /* none */ }
   if (d) { dom = d; paintDominance(); store.set('dom2', d); domRetry = 0; }
   else if (domRetry++ < 5) setTimeout(loadDominance, 20000 * domRetry);
 }
