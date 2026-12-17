@@ -41,7 +41,7 @@ function view(k: string, r: Report): Report {
 export function safetyOf(net: string, token: string): Report | undefined {
   if (!token) return undefined;
   const k = key(net, token), m = mem.get(k); if (m) return view(k, m);
-  try { const s = localStorage.getItem('pivra_sf2_' + k); if (s) { const r = JSON.parse(s) as Report; if (Date.now() - r.at < TTL) { mem.set(k, r); return view(k, r); } } } catch { /* ignore */ }
+  try { const s = localStorage.getItem('pivra_sf3_' + k); if (s) { const r = JSON.parse(s) as Report; if (Date.now() - r.at < TTL) { mem.set(k, r); return view(k, r); } } } catch { /* ignore */ }
   return undefined;
 }
 
@@ -63,7 +63,7 @@ export function checkSafety(net: string, token: string): Promise<Report> {
       else if (EVM[net]) r = fromGoplus(await getJson(`https://api.gopluslabs.io/api/v1/token_security/${EVM[net]}?contract_addresses=${token.toLowerCase()}`), token.toLowerCase());
       else r = unknown('This chain is not checked yet');
     } catch { r = unknown('The safety check could not be reached — try again later'); }
-    if (r.level !== 'unknown') { mem.set(k, r); try { localStorage.setItem('pivra_sf2_' + k, JSON.stringify(r)); } catch { /* full */ } }
+    if (r.level !== 'unknown') { mem.set(k, r); try { localStorage.setItem('pivra_sf3_' + k, JSON.stringify(r)); } catch { /* full */ } }
     const v = view(k, r); for (const f of listeners) f(net, token, v);
     return v;
   }).finally(() => live.delete(k));
