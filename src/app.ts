@@ -2087,7 +2087,7 @@ function closeSym(anim = true) {
 function symToChart() { const k = symKey; closeSym(false); pick(k); }
 function renderSymHead() {
   const k = symKey, ex = isDex(k) ? `${DEX_POOLS[k]?.dex ?? 'DEX'} · ${chainName(parseSym(k).sym.split(':')[0])}` : exOf(k).name;
-  $('symHead').innerHTML = `${logo(nameOf(k), 'ic', imgOf(k))}<span class="nm"><b>${esc(coinName(k))}${isDex(k) ? '' : ` / ${esc(quoteOf(k))}`}</b><small>${esc(nameOf(k))}${isDex(k) ? '' : esc(quoteOf(k))} · ${esc(ex)}</small></span>`
+  $('symHead').innerHTML = `${logo(nameOf(k), 'ic', imgOf(k))}<span class="nm"><b>${esc(coinName(k))}${isDex(k) || !quoteOf(k) ? '' : ` / ${esc(quoteOf(k))}`}</b><small>${esc(nameOf(k))}${isDex(k) ? '' : esc(quoteOf(k))} · ${esc(ex)}</small></span>`
     + `<button class="symb" data-sa="star" aria-label="Watchlist">${symStar()}</button><button class="symb" data-sa="close" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>`;
 }
 function symPriceHtml() {
@@ -2097,7 +2097,7 @@ function symPriceHtml() {
   else if (symRange === '1D') base = t?.o ?? symPts[0]?.o ?? 0;
   else base = symPts[0]?.c ?? 0;
   const d = base ? p - base : 0, pc = base ? d / base * 100 : 0, cls = d < 0 ? 'dn' : 'up';
-  return `<div class="symprice"><b>${p ? fmtW(p) : '—'}</b><small>${isDex(k) ? 'USD' : esc(quoteOf(k))}</small></div>`
+  return `<div class="symprice"><b>${p ? pxOf(k, p) : '—'}</b><small>${isDex(k) ? 'USD' : esc(quoteOf(k))}</small></div>`
     + `<div class="symchg ${cls}">${base ? `${fmtD(d, p)} (${d >= 0 ? '+' : '−'}${Math.abs(pc).toFixed(2)}%)` : ''} <span>${esc(lbl)}</span></div>`;
 }
 function symChartSvg() {
@@ -2172,10 +2172,11 @@ function gaugeSvg(score: number, label: string) {
 const fmtBig = (v: number) => v >= 1e12 ? (v / 1e12).toFixed(2) + 'T' : v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(2) + 'K' : v.toFixed(2);
 function paintSymData() {
   const el = document.getElementById('symData'); if (!el || symTab !== 'ov') return;
-  const k = symKey, t = tickers[k], q = isDex(k) ? 'USD' : quoteOf(k), rows: [string, string][] = [];
-  const top = topList.findIndex(c => c.s === nameOf(k)), cap = top >= 0 ? topList[top].m : 0;
+  const k = symKey, t = tickers[k], q = isDex(k) ? 'USD' : quoteOf(k), rows: [string, string][] = [], ix = k.startsWith('IDX:');
+  const fmtW = (v: number) => pxOf(k, v);
+  const top = ix ? -1 : topList.findIndex(c => c.s === nameOf(k)), cap = top >= 0 ? topList[top].m : 0;
   if (cap) rows.push(['Market cap', '$' + fmtBig(cap)], ['Rank', '#' + (top + 1)]);
-  if (t) rows.push(['Volume (24h)', fmtBig(t.v) + ' ' + q], ['Open', fmtW(t.o) + ' ' + q]);
+  if (t) { if (!ix) rows.push(['Volume (24h)', fmtBig(t.v) + ' ' + q]); rows.push(['Open', fmtW(t.o) + (q ? ' ' + q : '')]); }
   const day = symRange === '1D' && symPts.length > 1 ? symPts : [];
   if (day.length) rows.push(["Day's range", `${fmtW(Math.min(...day.map(b => b.l)))} — ${fmtW(Math.max(...day.map(b => b.h)))}`]);
   const yr = symDaily.slice(-365); if (yr.length > 30) rows.push(['52-week range', `${fmtW(Math.min(...yr.map(b => b.l)))} — ${fmtW(Math.max(...yr.map(b => b.h)))}`]);
