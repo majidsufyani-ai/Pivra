@@ -1519,6 +1519,8 @@ function addCmp(k: string) {
 function rmCmp(k: string) { const i = cmps.findIndex(c => c.k === k); if (i < 0) return; cmps.splice(i, 1); cmpSave(); paintCmp(); chart.invalidate(); }
 /** the compared coin rescaled so it starts at the same point as the chart's first candle on screen */
 function cmpSeries(c: Cmp, from: number, to: number): { i: number; v: number }[] {
+  // the coin that is on the chart itself is not drawn again
+  if (c.k === state.symbol) return [];
   const b = chart.bars; let base = -1;
   for (let i = from; i <= to; i++) { if (b[i] && c.byT.has(b[i].t)) { base = i; break; } }
   if (base < 0) return [];
@@ -1553,6 +1555,7 @@ function paintCmp() {
   const pct = (a: number, z: number) => { const p = (z / a - 1) * 100; return `${p >= 0 ? '+' : '−'}${Math.abs(p).toFixed(2)}%`; };
   const b = chart.bars, rows: string[] = [];
   for (const c of cmps) {
+    if (c.k === state.symbol) continue;
     const s = cmpSeries(c, from, to);
     const txt = s.length > 1 ? pct(s[0].v, s[s.length - 1].v) : c.byT.size ? '' : 'loading…';
     rows.push(`<span class="cmpi" style="--c:${c.col}"><i></i><b>${esc(nameOf(c.k))}</b>${txt ? `<em>${txt}</em>` : ''}<button data-cmprm="${esc(c.k)}" aria-label="Remove ${esc(nameOf(c.k))}">${svgX}</button></span>`);
