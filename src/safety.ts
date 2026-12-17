@@ -4,7 +4,7 @@
  * EVM chains: GoPlus. Solana: RugCheck first, GoPlus as a fallback. Results are cached on the device.
  */
 export type Level = 'safe' | 'warn' | 'danger' | 'unknown';
-export interface Flag { ok: true | false | 'warn'; t: string; k?: 'auth' | 'lp' | 'meta' }
+export interface Flag { ok: true | false | 'warn'; t: string; k?: 'auth' | 'lp' | 'meta' | 'conc' }
 export interface Holder { addr: string; pct: number; tag: string }
 export interface Report { level: Level; score: number; flags: Flag[]; holders: Holder[]; top10: number; lpLocked: number; buyTax: number; sellTax: number; holderCount: number; at: number; src: string }
 
@@ -31,7 +31,8 @@ function view(k: string, r: Report): Report {
   const flags: Flag[] = [];
   for (const f of r.flags) {
     if (f.k === 'lp' || f.k === 'meta') continue;
-    flags.push(f.k === 'auth' && f.ok !== true ? { ok: true, t: f.t.replace(/ \(.*\)$/, '') + NOTE, k: 'auth' } : f);
+    flags.push(f.k === 'auth' && f.ok !== true ? { ok: true, t: f.t.replace(/ \(.*\)$/, '') + NOTE, k: 'auth' }
+      : f.k === 'conc' && f.ok === false ? { ...f, ok: 'warn' } : f); // big holders of an established coin are often bridges or exchanges
   }
   return { ...r, ...grade(flags), flags };
 }
@@ -116,7 +117,7 @@ function fromRugcheck(j: any): Report {
   const seen = new Set(flags.map(f => f.t.toLowerCase()));
   for (const r of j.risks ?? []) {
     const name = String(r.name ?? ''); if (!name || /mint authority|freeze authority|lp unlocked|liquidity/i.test(name) || seen.has(name.toLowerCase())) continue;
-    flags.push({ ok: r.level === 'danger' ? false : 'warn', t: name + (r.value ? ` (${r.value})` : ''), ...(/metadata/i.test(name) ? { k: 'meta' as const } : {}) });
+    flags.push({ ok: r.level === 'danger' ? false : 'warn', t: name + (r.value ? ` (${r.value})` : ''), ...(/metadata/i.test(name) ? { k: 'meta' as const } : /holder|ownership/i.test(name) ? { k: 'conc' as const } : {}) });
   }
   const holders: Holder[] = (j.topHolders ?? []).slice(0, 15).map((h: any) => ({ addr: String(h.owner ?? h.address ?? ''), pct: +h.pct || 0, tag: h.insider ? 'Insider' : '' }));
   const lpOwners = new Set(mk.map(m => m?.liquidityAAccount?.owner ?? m?.pubkey).filter(Boolean));
