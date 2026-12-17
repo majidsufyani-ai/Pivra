@@ -9,7 +9,8 @@ import { PATTERNS, scene, findPatterns, verdict, drawScene, TOPICS, KIND_TXT, CA
 import { Flow, Liquidations, FearGreed, cum as flowCum, money as flowMoney } from './flow';
 import { compile, run, guessPane, PSError, COLORS as PS_COLORS, type PSProgram, type PSRunOpts } from './pscript';
 import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone, isContainer, mountGrid } from './layout';
-import { dOpen, parseTf as psParseTf, bucketStart as psBucket } from './sources';
+import { dOpen, parseTf as psParseTf, bucketStart as psBucket, SRC } from './sources';
+import { idxSetup, makeIndexSource, INDEX_LIST, isCapIndex, IDX_SCALE } from './indices';
 import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, dexDiscover, dexPrices, chainDexes, type DexPool, type DiscKind, type Win } from './sources';
 
 let lastErr = '';
@@ -76,6 +77,7 @@ const tickers: Record<string, { c: number; o: number; v: number }> = {};
 let stopKl: (() => void) | null = null, stopTick: (() => void) | null = null; let req = 0;
 /** base/quote of every listed pair, from the exchanges' ticker lists */
 const pairOf: Record<string, { base: string; quote: string }> = {};
+const idxNames: Record<string, string> = {};
 
 const chart = new Chart($('chart'));
 
@@ -167,6 +169,7 @@ async function load() {
     if (!j.length) throw new Error('no candles from ' + src.name);
     if (isDex(key) && !cached) barCache.set(key + '|' + state.tf, { t: Date.now(), b: j });
     chart.pricePrecision = m.pp;
+    chart.setAxisFactor(isCapIndex(parseSym(key).sym) && key.startsWith('IDX:') ? IDX_SCALE : 1);
     chart.setData(j, tfMs(state.tf));
     try { indLegend(-1); } catch { /* legend not ready yet */ }
     if (pendingRange != null) {
@@ -230,7 +233,7 @@ function setStatus(c: string) { $('dot').className = 'dot ' + c; }
 
 // legend
 let crossOn = false;
-const fmtP = (v: number) => { const pp = meta[state.symbol]?.pp ?? 2; return v.toLocaleString('en-US', { minimumFractionDigits: pp, maximumFractionDigits: pp }); };
+const fmtP = (v: number) => { if (state.symbol.startsWith('IDX:') && isCapIndex(state.symbol.slice(4))) { const u = v * IDX_SCALE; return u >= 1e12 ? (u / 1e12).toFixed(3) + 'T' : (u / 1e9).toFixed(2) + 'B'; } const pp = meta[state.symbol]?.pp ?? 2; return v.toLocaleString('en-US', { minimumFractionDigits: pp, maximumFractionDigits: pp }); };
 const fmtV = (v: number) => v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(2) + 'K' : v.toFixed(2);
 let indTick = () => {};
 function paintLegend(b: Bar | null) {
@@ -239,7 +242,7 @@ function paintLegend(b: Bar | null) {
   const m = meta[state.symbol];
   const lgKey = state.symbol + (imgOf(state.symbol) ?? '');
   if ($('lgLogo').dataset.k !== lgKey) { $('lgLogo').dataset.k = lgKey; $('lgLogo').innerHTML = logo(m ? m.base : nameOf(state.symbol), 'ic lg', imgOf(state.symbol)); }
-  $('lgSym').textContent = m ? `${m.base}/${m.quote}` : state.symbol;
+  $('lgSym').textContent = m ? (m.quote ? `${m.base}/${m.quote}` : m.base) : state.symbol;
   $('lgTf').textContent = '· ' + tfLabel(state.tf);
   const ch = d.c - d.o, pc = d.o ? ch / d.o * 100 : 0, cl = ch >= 0 ? 'up' : 'dn';
   $('lgOhlc').innerHTML = `<i>O <em class="${cl}">${fmtP(d.o)}</em></i><i>H <em class="${cl}">${fmtP(d.h)}</em></i><i>L <em class="${cl}">${fmtP(d.l)}</em></i><i>C <em class="${cl}">${fmtP(d.c)}</em></i><i class="${cl} nm">${pc >= 0 ? '+' : ''}${pc.toFixed(2)}%</i><i class="nm">Vol <em>${fmtV(d.v)}</em></i>`;
@@ -389,11 +392,24 @@ async function loadAll() {
     return Object.keys(list).map(sym => keyOf(src, sym));
   }));
   const keys = res.flatMap(r => r.status === 'fulfilled' ? r.value : []);
+  if (keys.length) { await idxTickers(); keys.push(...IDX_KEYS); }
   if (keys.length && homeOpen() && !$('homeList').querySelector('.mrow')) setTimeout(renderHome, 0);
   if (keys.length) { const first = !all.length; all = keys.sort((a, b) => vol(b) - vol(a)); if (first) setTimeout(eyePeers, 0); paintPrice(); if ($('srch').classList.contains('open')) { if ($('res').querySelector('[data-s]')) queueRows(); else renderRes(); } }
 }
 const POPULAR = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'TRX', 'AVAX', 'LINK', 'TON', 'SUI', 'DOT', 'LTC', 'SHIB', 'PEPE', 'NEAR', 'APT', 'ARB', 'OP'];
 const STABLE = new Set(['USDC', 'FDUSD', 'TUSD', 'USDP', 'DAI', 'EUR', 'AEUR', 'EURI', 'USD1', 'BFUSD', 'XUSD', 'USDE', 'PAXG']);
+// ---- market indices (TOTAL, BTC.D, USDT.D...) as symbols like any coin ----
+const IDX = makeIndexSource(SRC.binance.tfs, (tf, t) => { const f = psParseTf(tf); return f ? psBucket(f, t) : t; });
+SRC.idx = IDX;
+idxSetup({
+  coins: () => topList.filter(c => !RWA.test(c.n)).map(c => ({ s: c.s, cap: c.m, price: c.p || tickers[c.s + 'USDT']?.c || 0,
+    stable: c.s === 'USDT' || STABLE.has(c.s) || (/usd|dollar|stable|euro/i.test(c.n) && (c.p ?? 0) > 0.85 && (c.p ?? 0) < 1.2) })),
+  hasPair: s => !!tickers[s], binance: SRC.binance, dayOpen: dOpen,
+});
+const IDX_KEYS = INDEX_LIST.map(([s]) => 'IDX:' + s);
+for (const [s, n] of INDEX_LIST) pairOf['IDX:' + s] = { base: s, quote: '' }, idxNames[s] = n;
+setInterval(() => { if (!document.hidden) void idxTickers(); }, 15000);
+async function idxTickers() { try { const t = await IDX.tickers(); for (const [s, v] of Object.entries(t)) tickers['IDX:' + s] = { c: v.c, o: v.o, v: 0 }; } catch { /* market data not ready yet */ } }
 const vol = (s: string) => tickers[s]?.v ?? 0;
 const PLUS_SVG = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M14 7v14M7 14h14"/></svg>';
 const TICK_SVG = '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m8 14.5 4 4 8-9"/></svg>';
@@ -590,7 +606,7 @@ const RWA = /heloc|fund|treasur|t-?bills?|(^|[-\s])gold($|[-\s])|dollar[-\s]yiel
 interface Top { s: string; n: string; m: number; p?: number }
 /** coins ranked by market cap (CoinGecko, CoinLore as fallback); refreshed with the dominance data every 3 minutes */
 var topList: Top[] = store.get<Top[]>('top', []);
-function setTop(list: Top[]) { if (list.length < 50) return; topList = list; store.set('top', list); if (homeOpen() && tab === 'mk') renderHome(); }
+function setTop(list: Top[]) { if (list.length < 50) return; topList = list; store.set('top', list); void idxTickers(); if (homeOpen() && tab === 'mk') renderHome(); }
 /** the top 100 coins that trade on our exchanges: [market key, coin name] */
 function top100(): [string, string][] {
   // every USDT pair of each coin, so a dead or wrongly-named pair on one exchange can be skipped
@@ -692,8 +708,8 @@ function paintHCards(on: boolean) {
   let cards = '';
   if (dom) {
     const bd = dom.caps.BTC ? dom.caps.BTC / dom.total * 100 : 0, ed = dom.caps.ETH ? dom.caps.ETH / dom.total * 100 : 0;
-    cards += `<div class="xcard"><span class="xt">Crypto market cap</span><span class="xv">$${(dom.total / 1e12).toFixed(2)}T</span><span class="xs">Top 125 coins</span></div>`;
-    if (bd) cards += `<div class="xcard"><span class="xt">Dominance</span><span class="xv">BTC ${bd.toFixed(1)}%</span><span class="xs">ETH ${ed.toFixed(1)}% · others ${(100 - bd - ed).toFixed(1)}%</span></div>`;
+    cards += `<button class="xcard" data-s="IDX:TOTAL"><span class="xt">Crypto market cap</span><span class="xv">$${(dom.total / 1e12).toFixed(2)}T</span><span class="xs">Top 125 coins</span></button>`;
+    if (bd) cards += `<button class="xcard" data-s="IDX:BTC.D"><span class="xt">Dominance</span><span class="xv">BTC ${bd.toFixed(1)}%</span><span class="xs">ETH ${ed.toFixed(1)}% · others ${(100 - bd - ed).toFixed(1)}%</span></button>`;
   }
   for (const b of EXP_COINS) {
     const k = b + 'USDT', t = tickers[k]; if (!t) continue; const p = pct(k), sp = expSpark.get(k) ?? [];
@@ -983,6 +999,7 @@ async function fetchSupply(base: string): Promise<number | null> {
 async function applyAxis() {
   const btn = $('axBtn');
   const m = meta[state.symbol];
+  if (state.symbol.startsWith('IDX:')) { chart.setAxisFactor(isCapIndex(parseSym(state.symbol).sym) ? IDX_SCALE : 1); btn.textContent = 'USD'; btn.classList.remove('on'); paintPrice(); return; }
   if (state.axis !== 'mcap' || !m) { chart.setAxisFactor(1); btn.textContent = 'USD'; btn.classList.remove('on'); paintPrice(); return; }
   btn.textContent = 'MCap'; btn.classList.add('on');
   const dp = DEX_POOLS[state.symbol];
@@ -2209,4 +2226,4 @@ $('symDim').addEventListener('click', () => closeSym());
 // live price while the page is open
 setInterval(() => { if (symKey && symScrub < 0) { paintSymPrice(); if (symRange === '1D' && symPts.length > 1 && tickers[symKey]) { const p = tickers[symKey].c, last = symPts[symPts.length - 1]; if (last.c !== p) { last.c = p; paintSymChart(); } } } }, 1500);
 /** tapping a coin in the markets, watchlist or discover pages opens its coin page; elsewhere it goes straight to the chart */
-function goSym(k: string) { if (homeOpen() && !CELL) openSym(k); else { pick(k); closeSheets(); } }
+function goSym(k: string) { if (homeOpen() && !CELL && !k.startsWith('IDX:')) openSym(k); else { pick(k); closeSheets(); } }
