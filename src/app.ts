@@ -2,6 +2,7 @@ import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
 import { Indicators, DEFS, DEF, type Inst, type Def, type Out } from './indicators';
+import { backtest, type BTResult } from './backtest';
 import { compile, run, guessPane, PSError, COLORS as PS_COLORS, type PSProgram, type PSRunOpts } from './pscript';
 import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone, isContainer, mountGrid } from './layout';
 import { parseTf as psParseTf, bucketStart as psBucket } from './sources';
@@ -495,7 +496,7 @@ function openSheet(id: string) { const adding = wlAdding; closeSheets(); wlAddin
 function closeSheets() {
   // the Watchlist / Discover / Menu tabs reuse their sheets as full pages: those stay open under a sheet opened on top
   const pg = (id: string) => $(id).classList.contains('pg');
-  for (const id of ['srch', 'tfS', 'setS', 'wlS', 'eyeS', 'indS', 'indE', 'psS', 'discS', 'veil']) if (!pg(id)) $(id).classList.remove('open');
+  for (const id of ['srch', 'tfS', 'setS', 'wlS', 'eyeS', 'indS', 'indE', 'psS', 'btS', 'discS', 'veil']) if (!pg(id)) $(id).classList.remove('open');
   if (!$('home').classList.contains('open')) liveList(false); if (!pg('wlS')) wlLive(false); if (!pg('discS')) clearInterval(discTimer);
 }
 
@@ -743,7 +744,7 @@ function setTab(t: typeof tab) {
   for (const b of document.querySelectorAll<HTMLElement>('#tabs [data-t]')) b.classList.toggle('on', b.dataset.t === t);
   $('tabCur').innerHTML = document.querySelector(`#tabs [data-t="${t}"] svg`)?.outerHTML ?? '';
   closePages();
-  for (const id of ['srch', 'tfS', 'eyeS', 'indS', 'indE', 'psS', 'veil']) $(id).classList.remove('open');
+  for (const id of ['srch', 'tfS', 'eyeS', 'indS', 'indE', 'psS', 'btS', 'veil']) $(id).classList.remove('open');
   wlLive(false); clearInterval(discTimer);
   if (t === 'wl') { wlEdit = false; $('wlMenu').classList.remove('show'); $('wlForm').classList.remove('show'); $('wlS').classList.add('pg', 'open'); renderWl(); wlLive(true); }
   else if (t === 'disc') { $('discS').classList.add('pg', 'open'); setExp(expView); }
@@ -1343,7 +1344,7 @@ function openIndEdit(u: string) {
   const d = DEF[x.id]; $('indETitle').textContent = d.name;
   const fields = d.inputs.map((inp, k) => `<div class="ifield"><span>${esc(inp.label)}</span><div class="istep"><button data-st="${k}" data-d="-1">−</button><input inputmode="decimal" data-in="${k}" value="${x.inp[k]}"><button data-st="${k}" data-d="1">+</button></div></div>`).join('');
   const cols = d.lines.map((ln, k) => `<div class="ifield"><span>${esc(ln)}</span><div class="icols">${IND_COLS.map(c => `<button data-cl="${k}" data-c="${c}" class="${x.col[k].toLowerCase() === c ? 'on' : ''}" style="background:${c}"></button>`).join('')}</div></div>`).join('');
-  $('indEBody').innerHTML = fields + cols + `<div class="iacts">${x.id.startsWith('ps_') ? '<button id="indPsEdit">Edit indicator</button>' : '<button id="indReset">Defaults</button>'}<button id="indRm" class="dn">Remove</button></div>`;
+  $('indEBody').innerHTML = fields + cols + `<div class="iacts">${x.id.startsWith('ps_') ? `${(inds.values(x) as Out).mks?.length ? '<button id="indTest">Test</button>' : ''}<button id="indPsEdit">Edit</button>` : '<button id="indReset">Defaults</button>'}<button id="indRm" class="dn">Remove</button></div>`;
   openSheet('indE');
 }
 function setInput(k: number, raw: number) {
@@ -1397,6 +1398,7 @@ $('indEBody').addEventListener('click', e => {
   if (el.id === 'indReset') { const d = DEF[x.id]; inds.update(x.u, { inp: d.inputs.map(i => i.def), col: [...d.colors] }); openIndEdit(x.u); return; }
   if (el.id === 'indRm') { inds.remove(x.u); closeSheets(); }
   if (el.id === 'indPsEdit') psOpen(scripts.find(s => 'ps_' + s.id === x.id) ?? null);
+  if (el.id === 'indTest') btOpen(inds.label(x), ((inds.values(x) as Out).mks ?? []).map(m => ({ i: m.i, buy: m.up })));
 });
 $('indEBody').addEventListener('change', e => { const el = e.target as HTMLInputElement; if (el.dataset.in != null && el.value.trim() !== '' && isFinite(+el.value)) setInput(+el.dataset.in, +el.value); });
 
@@ -1439,16 +1441,17 @@ function psRenderBuild() {
   $('psBuild').innerHTML = `<div class="psh">Lines on the chart</div>${lines}<button class="psadd" data-ladd="1">${plus}Add line</button><div class="psh">Signals</div>${rules}<button class="psadd" data-radd="1">${plus}Add signal</button>`;
 }
 function psFromBuild() { ($('psCode') as HTMLInputElement).value = psGen(psModel); psCheck(); }
-let psCheckT = 0;
+let psCheckT = 0, psLastMarks: { i: number; buy: boolean }[] = [];
 /** compile as the user types and show the first problem with its line, or a ready note */
 function psCheck(): boolean {
   const code = ($('psCode') as HTMLInputElement).value, m = $('psMsg');
   try {
     const p = compile(code); const o = run(p, chart.bars, psOpts());
     const pane = guessPane(p, o, chart.bars);
+    $('psTest').hidden = !(o.marks.some(k => k.buy) && o.marks.some(k => !k.buy)); psLastMarks = o.marks.map(k => ({ i: k.i, buy: k.buy }));
     m.className = 'psmsg'; m.textContent = `✓ Ready · ${o.plots.length} line${o.plots.length === 1 ? '' : 's'}${o.marks.length ? ` · ${o.marks.length} signal${o.marks.length === 1 ? '' : 's'} on this chart` : ''} · ${pane ? 'own window' : 'on the price'}`;
     return true;
-  } catch (e) { m.className = 'psmsg err'; m.textContent = e instanceof PSError ? `Line ${e.line}: ${e.message}` : 'Something went wrong with this code.'; return false; }
+  } catch (e) { $('psTest').hidden = true; m.className = 'psmsg err'; m.textContent = e instanceof PSError ? `Line ${e.line}: ${e.message}` : 'Something went wrong with this code.'; return false; }
 }
 $('psTabs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (b) psSetView(b.dataset.v as 'build'); });
 $('psCancel').addEventListener('click', () => { closeSheets(); renderInds(); openSheet('indS'); });
@@ -1498,6 +1501,63 @@ $('psDel').addEventListener('click', () => {
   for (const x of inds.list.filter(x => x.id === id)) inds.remove(x.u);
   delete DEF[id]; closeSheets(); renderInds(); openSheet('indS'); toast('Indicator deleted');
 });
+
+// ---- backtest: how the buy / sell marks would have done on the loaded candles ----
+let btRes: BTResult | null = null, btKey = '', btShow = true, btFromEditor = false;
+const btPct = (v: number) => (v >= 0 ? '+' : '−') + Math.abs(v * 100).toFixed(2) + '%';
+const btCls = (v: number) => v > 0 ? 'up' : v < 0 ? 'dn' : '';
+function btDate(t: number) { const daily = /[dwM]$/.test(state.tf); return new Date(t).toLocaleString('en-GB', daily ? { day: 'numeric', month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); }
+function btOpen(name: string, marks: { i: number; buy: boolean }[], fromEditor = false) {
+  btFromEditor = fromEditor;
+  btRes = backtest(chart.bars, marks); btKey = state.symbol + '|' + state.tf; btShow = true; chart.invalidate();
+  $('btTitle').textContent = 'Backtest · ' + name; btRender(); openSheet('btS');
+}
+function btRender() {
+  const r = btRes; if (!r) return;
+  const n = r.trades.length, closed = r.trades.filter(t => !t.open).length;
+  const eq = r.equity, lo = Math.min(...eq), hi = Math.max(...eq), W = 300, H = 90;
+  const path = eq.map((v, i) => `${i ? 'L' : 'M'}${(i / Math.max(1, eq.length - 1) * W).toFixed(1)} ${(H - 4 - (v - lo) / (hi - lo || 1) * (H - 8)).toFixed(1)}`).join('');
+  const col = r.ret >= 0 ? '#0a9f77' : '#e5384c', y1 = (H - 4 - (1 - lo) / (hi - lo || 1) * (H - 8)).toFixed(1);
+  const sym = esc(state.symbol), tf = tfLabel(state.tf);
+  $('btBody').innerHTML = n === 0
+    ? `<div class="btsum">${sym} · ${tf} · ${btDate(r.from)} → ${btDate(r.to)}</div><div class="psnote">No trades: there was no buy mark followed by a candle on this chart. Try a longer history (zoom out) or another timeframe.</div>`
+    : `<div class="btsum">${sym} · ${tf} · ${btDate(r.from)} → ${btDate(r.to)} · ${chart.bars.length} candles</div>
+<div class="btgrid">
+<div class="btc big"><span>Total return</span><b class="${btCls(r.ret)}">${btPct(r.ret)}</b><small>Buy and hold: <span class="${btCls(r.hold)}">${btPct(r.hold)}</span></small></div>
+<div class="btc"><span>Win rate</span><b>${n ? Math.round(r.wins / n * 100) : 0}%</b><small>${r.wins} of ${n} trades</small></div>
+<div class="btc"><span>Max drawdown</span><b class="dn">${r.maxDD ? '−' + (r.maxDD * 100).toFixed(2) + '%' : '0%'}</b><small>Biggest drop from a peak</small></div>
+<div class="btc"><span>Average trade</span><b class="${btCls(r.avg)}">${btPct(r.avg)}</b><small>In the market ${Math.round(r.inMarket * 100)}% of the time</small></div>
+<div class="btc"><span>Best / worst</span><b class="${btCls(r.best)}">${btPct(r.best)}</b><small class="${btCls(r.worst)}">${btPct(r.worst)}</small></div>
+</div>
+<div class="bteq"><span>Equity</span><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><path d="M0 ${y1}H${W}" stroke="#9aa0ab" stroke-dasharray="3 3" stroke-width="1" fill="none"/><path d="${path}L${W} ${H}L0 ${H}Z" fill="${col}" opacity=".12"/><path d="${path}" fill="none" stroke="${col}" stroke-width="1.8" stroke-linejoin="round"/></svg></div>
+<div class="btacts"><button id="btToggle" class="${btShow ? 'on' : ''}">${btShow ? 'Shown on chart' : 'Show on chart'}</button><button id="btDone">Done</button></div>
+<div class="ish" style="padding-left:2px">Trades (${closed} closed${n > closed ? ', 1 open' : ''})</div>
+<div class="btlist">${[...r.trades].reverse().map(t => `<div class="btt"><span class="d">${btDate(t.t1)} → ${btDate(t.t2)}<small>${chart.fmtP(t.p1)} → ${chart.fmtP(t.p2)}</small></span><b class="${btCls(t.pct)}">${btPct(t.pct)}</b>${t.open ? '<i>open</i>' : ''}</div>`).join('')}</div>`;
+  $('btBody').innerHTML += `<div class="btnote">Long only. A buy mark enters at the next candle's open; the next sell mark exits at the open after it. ${(r.fee * 100).toFixed(1)}% fee on each side. Uses only the candles loaded on this chart. Past results don't promise future results, and this is not financial advice.</div>`;
+}
+function btIdx(t: number) { const b = chart.bars; let lo = 0, hi = b.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (b[m].t < t) lo = m + 1; else hi = m; } return b[lo]?.t === t ? lo : -1; }
+chart.mains.push(ctx => {
+  if (!btRes || !btShow || btKey !== state.symbol + '|' + state.tf) return;
+  ctx.save(); ctx.lineWidth = 1.5; ctx.font = '600 10px Manrope, Inter, system-ui, sans-serif'; ctx.textAlign = 'center';
+  for (const t of btRes.trades) {
+    const i1 = btIdx(t.t1), i2 = btIdx(t.t2); if (i1 < 0 || i2 < 0) continue;
+    const x1 = chart.indexToX(i1), x2 = chart.indexToX(i2), y1 = chart.py(t.p1), y2 = chart.py(t.p2), c = t.pct >= 0 ? '#0a9f77' : '#e5384c';
+    if (x2 < -20 || x1 > chart.plotWidth + 20) continue;
+    ctx.strokeStyle = c; ctx.fillStyle = c; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.setLineDash([]);
+    for (const [x, y] of [[x1, y1], [x2, y2]]) { ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill(); }
+    ctx.textBaseline = y2 < y1 ? 'bottom' : 'top'; ctx.fillText(btPct(t.pct), x2, y2 + (y2 < y1 ? -6 : 6));
+  }
+  ctx.restore();
+});
+$('btBody').addEventListener('click', e => {
+  const el = e.target as HTMLElement;
+  if (el.id === 'btToggle') { btShow = !btShow; chart.invalidate(); btRender(); }
+  if (el.id === 'btDone') btBack();
+});
+/** closing the result goes back to the editor when the test started there, so unsaved code isn't lost */
+function btBack() { if (btFromEditor) openSheet('psS'); else closeSheets(); }
+$('btClose').addEventListener('click', btBack);
+$('psTest').addEventListener('click', () => btOpen(($('psName') as HTMLInputElement).value.trim() || 'My indicator', psLastMarks, true));
 indLegend();
 let indLast = 0; indTick = () => { if (chart.getCross() || !inds.list.length) return; const n = performance.now(); if (n - indLast > 250) { indLast = n; indLegend(-1); } };
 

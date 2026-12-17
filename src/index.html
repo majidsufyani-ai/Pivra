@@ -181,6 +181,16 @@ svg{display:block}
 .psadd{display:flex;align-items:center;gap:8px;color:var(--pa);font-weight:700;font-size:15px;padding:8px 4px}.psadd svg{width:18px;height:18px}
 .psnote{background:var(--pa-soft);color:var(--t-2);border-radius:14px;padding:12px;font-size:14px;line-height:1.5;margin-top:10px}.psnote button{display:block;margin-top:8px;color:var(--pa);font-weight:700}
 .irow.new b{color:var(--pa)}.irow .pse{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:var(--t-4)}.irow .pse svg{width:18px;height:18px}
+.pstest{display:flex;align-items:center;justify-content:center;gap:8px;margin:8px 14px 0;height:44px;border-radius:14px;background:var(--pa-soft);color:var(--pa);font-weight:700;font-size:15px}.pstest svg{width:16px;height:16px}.pstest[hidden]{display:none}
+.dsheet.btsheet{height:min(88vh,800px);display:flex;flex-direction:column}.btbody{flex:1;overflow-y:auto;padding:4px 16px calc(20px + env(safe-area-inset-bottom))}
+.btsum{font-size:13.5px;color:var(--t-4);line-height:1.5;margin:2px 2px 12px}
+.btgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.btc{background:var(--s-card);border-radius:16px;padding:12px 14px;display:flex;flex-direction:column;gap:2px}.btc span{font-size:12.5px;font-weight:650;color:var(--t-4)}.btc b{font-size:20px;font-weight:800;color:var(--t-hi);font-variant-numeric:tabular-nums}.btc small{font-size:12px;color:var(--t-4)}
+.btc .up{color:var(--up)!important}.btc .dn{color:var(--dn)!important}.btc.big{grid-column:1/-1}.btc.big b{font-size:28px}
+.bteq{background:var(--s-card);border-radius:16px;padding:12px 10px 6px;margin-top:8px}.bteq svg{width:100%;height:90px;display:block}.bteq span{font-size:12.5px;font-weight:650;color:var(--t-4);padding-left:4px}
+.btacts{display:flex;gap:8px;margin:12px 0}.btacts button{flex:1;height:44px;border-radius:12px;background:var(--s-26);font-weight:650}.btacts button.on{background:var(--pa);color:var(--pa-ink)}
+.btlist{display:flex;flex-direction:column}.btt{display:flex;align-items:center;gap:10px;padding:11px 4px;border-bottom:1px solid var(--s-26);font-size:13.5px;font-variant-numeric:tabular-nums}.btt .d{flex:1;color:var(--t-3);min-width:0}.btt .d small{display:block;color:var(--t-4);font-size:12px}.btt b{font-weight:750}.btt i{font-style:normal;font-size:11px;font-weight:700;color:var(--pa);background:var(--pa-soft);border-radius:6px;padding:1px 6px;margin-left:6px}
+.btnote{font-size:12.5px;color:var(--t-4);line-height:1.5;margin:14px 2px 0}
 .irow{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:11px 10px;border-radius:12px}.irow:active{background:var(--s-26)}.irow>span{flex:1;display:flex;flex-direction:column;gap:2px;min-width:0}.irow b{font-size:15px;font-weight:600}.irow small{font-size:12px;color:var(--t-4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .irow .tag{font-size:10px;font-weight:700;color:var(--t-4);background:var(--s-2c);border-radius:4px;padding:2px 6px;flex:none}
 .ion{display:flex;align-items:center;gap:4px;padding:6px 6px 6px 10px;border-radius:12px;background:var(--s-sheet);margin-bottom:4px}.ion>span{flex:1;font-size:14.5px;font-weight:600;display:flex;align-items:center;gap:7px;min-width:0}.ion i.dotc{width:9px;height:9px;border-radius:50%;flex:none}
@@ -188,7 +198,7 @@ svg{display:block}
 .indeb{padding:6px 16px 22px}.ifield{display:flex;align-items:center;justify-content:space-between;padding:10px 2px;border-bottom:1px solid var(--s-26);font-size:15px}
 .istep{display:flex;align-items:center;gap:6px}.istep button{width:36px;height:36px;border-radius:10px;background:var(--s-26);font-size:20px}.istep input{width:70px;height:36px;border-radius:10px;border:1px solid var(--s-3a);background:var(--s-sheet);color:var(--t-hi);text-align:center;font-size:16px}
 .icols{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:62%}.icols button{width:26px;height:26px;border-radius:6px}.icols button.on{box-shadow:0 0 0 2px var(--s-1e),0 0 0 4px var(--t-hi)}
-.iacts{display:flex;gap:8px;margin-top:16px}.iacts button{flex:1;height:44px;border-radius:12px;background:var(--s-26);font-weight:600}.iacts .dn{color:#f23645}
+.iacts{display:flex;gap:8px;margin-top:16px}.iacts #indTest{background:var(--pa);color:var(--pa-ink)}.iacts button{flex:1;height:44px;border-radius:12px;background:var(--s-26);font-weight:600}.iacts .dn{color:#f23645}
 .laygrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:8px;margin-bottom:12px}.laygrid button{display:flex;flex-direction:column;align-items:center;gap:3px;padding:9px 4px 6px;border-radius:10px;background:var(--s-26);color:var(--t-4)}.laygrid svg{width:34px;height:25px}.laygrid small{font-size:11px;font-weight:600}.laygrid button.on{background:rgba(124,110,255,.22);color:var(--pa);box-shadow:inset 0 0 0 1.5px var(--pa)}
 #layLinks{margin-bottom:6px}
 body.cell .main{border-radius:0}
@@ -552,9 +562,10 @@ html.th-light .chdown{background:rgba(255,255,255,.7);border-color:rgba(0,0,0,.0
 <div class="psbuild" id="psBuild"></div>
 <div class="pscode" id="psCodeWrap"><textarea id="psCode" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"></textarea>
 <div class="pskeys" id="psKeys"></div></div>
-<div class="psmsg" id="psMsg"></div>
+<div class="psmsg" id="psMsg"></div><button class="pstest" id="psTest" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>Test on this chart</button>
 <div class="psfoot" id="psFoot"><button id="psDel" class="dn">Delete indicator</button></div>
 </div>
+<div class="dsheet btsheet" id="btS"><div class="dgrab"></div><div class="dhead"><b id="btTitle">Backtest</b><button class="dx" id="btClose" aria-label="Close"><svg class="tic" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M7 7l14 14M21 7 7 21"/></svg></button></div><div class="btbody" id="btBody"></div></div>
 <div class="dsheet dsmall indedit" id="indE"><div class="dgrab"></div><div class="dhead"><b id="indETitle">Settings</b><button class="dx" id="indEClose" aria-label="Close"><svg class="tic" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M7 7l14 14M21 7 7 21"/></svg></button></div><div class="indeb" id="indEBody"></div></div>
 <div class="dsheet tfsheet" id="tfS"><div class="dgrab"></div><div class="dhead"><b>Interval</b><button class="dx" id="tfClose" aria-label="Close"><svg class="tic" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M7 7l14 14M21 7 7 21"/></svg></button></div><div class="dbody" id="tfgrid"></div><input type="date" id="gotoDate" class="gotoIn"></div>
 <script>/*APP*/</script>
