@@ -28,6 +28,7 @@ export const IDX_SCALE = 1e9;
 
 const COVER = 60;      // coins priced candle by candle (≈97% of the market); the rest keep their current cap
 const DAY = 864e5;
+const WICK = 0.35;     // share of the coins' own wicks used for the index wick
 
 // ---------- the coin set ----------
 interface Set_ { priced: { s: string; sym: string; supply: number }[]; rest: number; restTop10: number; usdt: number; usdc: number; otherStable: number; top10: Set<string> }
@@ -126,13 +127,19 @@ async function buildBars(sym: string, tf: string, end?: number): Promise<Bar[]> 
   // each coin's candle at each time; before a coin was listed its first price is used
   const at = new Map<string, Map<number, Bar>>(); for (const [s, b] of bars) at.set(s, new Map(b.map(x => [x.t, x])));
   const lastSeen = new Map<string, Bar>();
-  for (const [s, b] of bars) if (b.length) lastSeen.set(s, b[0]);
+  // before listing: a flat candle at the first close (the listing candle itself swings wildly)
+  for (const [s, b] of bars) if (b.length) lastSeen.set(s, { ...b[0], o: b[0].c, h: b[0].c, l: b[0].c });
   return master.map(m => {
     for (const s of bars.keys()) { const b = at.get(s)!.get(m.t); if (b) lastSeen.set(s, b); }
     const st = stableAt(hist, set, m.t);
-    const v = (f: 'o' | 'h' | 'l' | 'c') => value(sym, parts(set, s => { const b = lastSeen.get(s); return b ? b[f] : 0; }, st));
-    const o = v('o'), c = v('c'), a = v('h'), z = v('l');
-    return { t: m.t, o, h: Math.max(o, c, a, z), l: Math.min(o, c, a, z), c, v: 0 };
+    const v = (pick: (b: Bar, s: string) => number) => value(sym, parts(set, s => { const b = lastSeen.get(s); return b ? pick(b, s) : 0; }, st));
+    const o = v(b => b.o), c = v(b => b.c);
+    // each coin's high and low happen at different moments, so all highs at once would draw wicks far too long:
+    // the wick uses a share of every coin's own wick, moving together (spikes cut off)
+    const up = (b: Bar) => { const top = Math.max(b.o, b.c); return top + WICK * (Math.min(b.h, top * 1.3) - top); };
+    const dn = (b: Bar) => { const bot = Math.min(b.o, b.c); return bot - WICK * (bot - Math.max(b.l, bot / 1.3)); };
+    const cand = [o, c, v(up), v(dn)];
+    return { t: m.t, o, h: Math.max(...cand), l: Math.min(...cand), c, v: 0 };
   });
 }
 
@@ -191,3 +198,4 @@ export function makeIndexSource(tfs: Set<string>, bucket: (tf: string, t: number
     },
   };
 }
+
