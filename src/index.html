@@ -594,6 +594,27 @@ body.desk #wlS.side .sideh:after{content:"";position:absolute;left:3px;top:0;bot
 body.desk #wlS.side .sideh:hover:after,body.sizing #wlS.side .sideh:after{background:var(--pa)}
 body.desk #wlS.side .sideh.closing:after{background:#f23645}
 body.sizing,body.sizing *{cursor:col-resize!important;user-select:none!important}
+
+/* several charts on a computer: one top bar and one drawing toolbar for all of them */
+.gtop{display:none}
+body.gshared .gtop{display:flex;position:fixed;top:0;left:0;right:0;height:48px;z-index:6;align-items:center;gap:4px;padding:0 8px;background:var(--panel);border-bottom:1px solid var(--line);color:var(--ink)}
+body.gshared .gtop .tb{height:36px;font-size:13.5px;font-weight:600;color:var(--ink)}
+body.gshared .gtop .tb:hover{background:rgba(120,123,134,.14)}
+body.gshared .gtop .tb svg{width:20px;height:20px}body.gshared .gtop .gb{width:40px;padding:0;justify-content:center}body.gshared .gtop .gb svg{width:24px;height:24px}
+body.gshared .gtop .gsymb b{font-size:14px}body.gshared .gtop .gnum{display:grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:6px;background:var(--pa);color:var(--pa-ink,#fff);font-size:12px!important}
+body.gshared .gtop .gvr{width:1px;height:22px;background:var(--line);margin:0 4px}
+body.gshared .gtop .grow{flex:1}
+.gleft{display:none!important}body.gshared.desk .gleft{display:flex!important}
+/* inside each chart of such a layout */
+body.slim .top{display:none!important}
+body.slim .app{grid-template-rows:0 minmax(0,1fr)}
+body.slim .eyerow,body.slim .dfavs,body.slim .chdown{display:none!important}
+body.slim #lgSym,body.slim #lgLogo{pointer-events:auto;cursor:pointer}
+body.slim #lgSym:hover{text-decoration:underline}
+body.slim #lgSym:after{content:"";display:inline-block;width:6px;height:6px;margin:0 2px 2px 6px;border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;transform:rotate(45deg);opacity:.6}
+.cellx{display:none}
+body.slim .cellx{display:grid;place-items:center;position:absolute;top:6px;right:6px;z-index:6;width:26px;height:26px;border-radius:6px;color:var(--mute);background:var(--bg);opacity:.75}
+body.slim .cellx svg{width:16px;height:16px}body.slim .cellx:hover{opacity:1;color:#f23645;background:rgba(242,54,69,.12)}
 </style>
 </head>
 <body class="homeon">

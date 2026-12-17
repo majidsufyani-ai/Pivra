@@ -990,13 +990,63 @@ function onListScroll(el: HTMLElement) {
 for (const id of ['homeBody', 'wlRes', 'discRes', 'expRes']) onListScroll($(id));
 // the app opens on the home screen (after the rest of the app has set up); live prices tick in place
 // several charts: their frames sit under the home screen; the home button in any of them comes back here
-var split: { openOnActive: (s: string) => void } | null = null;
-if (isContainer()) split = mountGrid((m, _from) => {
+var split: { openOnActive: (s: string) => void; toActive: (m: unknown) => void; active: () => number; n: number } | null = null;
+/** computers: several charts share one top bar and one drawing toolbar; they act on the chart last clicked */
+const SHARED = isContainer() && matchMedia('(min-width: 1000px) and (hover: hover) and (pointer: fine)').matches;
+const gState: { s: string; tf: string }[] = [], gLeft: string[] = [];
+function paintShared() {
+  if (!SHARED || !split) return;
+  const a = split.active(), st = gState[a];
+  $('gNum').textContent = String(a + 1); $('gSym').textContent = st?.s ?? '…'; $('gTf').textContent = st?.tf ?? '';
+  $('gLeft').innerHTML = gLeft[a] ?? '';
+}
+/** close chart k (1-based): the charts after it move up one place, and the grid takes the layout that fits the rest */
+function closeCell(k: number, n: number) {
+  const key = (i: number, name: string) => 'pivra_' + (i > 1 ? `c${i}_` : '') + name;
+  try {
+    for (const name of PER_CELL) {
+      for (let i = k; i < n; i++) { let v = localStorage.getItem(key(i + 1, name)); if (v == null && name === 'tf') v = JSON.stringify(['', '1h', '15m', '1d', '4h', '5m', '1w'][i + 1] ?? '1h'); if (v == null) localStorage.removeItem(key(i, name)); else localStorage.setItem(key(i, name), v); }
+      localStorage.removeItem(key(n, name));
+    }
+  } catch { /* storage full or blocked */ }
+  const left = n - 1, map: Record<number, string> = isPhone() ? { 1: '1', 2: '2v', 3: '3v', 4: '4' } : { 1: '1', 2: '2h', 3: '3h', 4: '4', 5: '5' };
+  setLayout({ ...getLayout(), id: map[left] ?? '1' }); sessionStorage.setItem('pv_chart', '1'); location.reload();
+}
+if (isContainer()) split = mountGrid((m, from) => {
+  if (m.pv === 'active') { paintShared(); return false; }
+  if (m.pv === 'st' && typeof m.s === 'string') { gState[from] = { s: m.s, tf: String(m.tf ?? '') }; if (from === split?.active()) paintShared(); return true; }
+  if (m.pv === 'dleft' && typeof m.html === 'string') { gLeft[from] = m.html; if (from === split?.active()) paintShared(); return true; }
+  if (m.pv === 'close') { if (split && split.n > 1) closeCell(from + 1, split.n); return true; }
   if (m.pv === 'home') { showHome(); return true; }
   if (m.pv === 'layout') { sessionStorage.setItem('pv_chart', '1'); location.reload(); return true; }
   if (m.pv === 'sym' && typeof m.s === 'string') pick(m.s, true); // keep the mini player on the coin being watched
   return false;
-});
+}, SHARED);
+if (SHARED) {
+  const chev = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px"><path d="m6 9 6 6 6-6"/></svg>';
+  const bar = document.createElement('div'); bar.className = 'gtop';
+  bar.innerHTML = document.querySelector('.top .logo')!.outerHTML
+    + `<button class="tb gb" data-g="home" title="Markets">${$('homeBtn').innerHTML}</button>`
+    + `<button class="tb gsymb" data-g="symBtn" title="Change the coin on the selected chart"><b class="gnum" id="gNum">1</b><b id="gSym">…</b>${chev}</button>`
+    + `<button class="tb" data-g="tfBtn" title="Interval"><b id="gTf"></b>${chev}</button><i class="gvr"></i>`
+    + `<button class="tb" data-g="indBtn2"><i class="fxi">ƒx</i>Indicators</button>`
+    + `<button class="tb" data-g="eyeBtn2">${$('eyeBtn2').innerHTML}Market Eye</button><span class="grow"></span>`
+    + `<button class="tb gb" data-g="wl" title="Watchlist">${$('wlBtn').innerHTML}</button>`
+    + `<button class="tb gb" data-g="setBtn" title="Layout and settings">${$('setBtn').innerHTML}</button>`;
+  document.body.appendChild(bar);
+  const left = document.createElement('div'); left.className = 'dleft gleft'; left.id = 'gLeft'; document.body.appendChild(left);
+  bar.addEventListener('click', e => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-g]'); if (!b || !split) return;
+    const g = b.dataset.g!;
+    if (g === 'home') showHome(); else if (g === 'wl') $('wlBtn').click(); else split.toActive({ pv: 'cmd', id: g });
+  });
+  left.addEventListener('click', e => {
+    const t = e.target as HTMLElement, el = t.closest<HTMLElement>('[data-open],[data-all],[data-cur],[data-util],[data-tool]'); if (!el || !split) return;
+    const q = el.dataset.open ? `[data-open="${el.dataset.open}"]` : el.dataset.util ? `[data-util="${el.dataset.util}"]` : el.dataset.tool ? `[data-tool="${el.dataset.tool}"]` : el.hasAttribute('data-all') ? '[data-all]' : '[data-cur]';
+    split.toActive({ pv: 'dl', q });
+  });
+  paintShared();
+}
 // computer or phone: wide screens with a mouse get the desktop layout (decided on open, kept in step on resize)
 const deskQ = matchMedia('(min-width: 1000px) and (hover: hover) and (pointer: fine)');
 const setDesk = () => { document.body.classList.toggle('desk', deskQ.matches && !CELL); setTimeout(paintSide); };
@@ -2072,6 +2122,27 @@ let indLast = 0; indTick = () => { if (chart.getCross() || !inds.list.length) re
 // ================= several charts =================
 if (CELL) {
   addEventListener('pointerdown', () => parent.postMessage({ pv: 'active' }, '*'), true);
+  // computers: the page around the charts holds the toolbars; each chart keeps only its coin and a close button
+  if (new URLSearchParams(location.search).has('slim')) {
+    document.body.classList.add('slim');
+    const x = document.createElement('button'); x.className = 'cellx'; x.title = 'Close this chart'; x.setAttribute('aria-label', 'Close this chart');
+    x.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 7l10 10M17 7 7 17"/></svg>';
+    x.addEventListener('click', e => { e.stopPropagation(); parent.postMessage({ pv: 'close' }, '*'); });
+    document.querySelector('.main')!.appendChild(x);
+    for (const id of ['lgSym', 'lgLogo']) $(id).addEventListener('click', () => $('symBtn').click());
+    let lastSt = '', lastLeft = '';
+    setInterval(() => {
+      const st = $('lgSym').textContent + '|' + tfLabel(state.tf);
+      if (st !== lastSt) { lastSt = st; parent.postMessage({ pv: 'st', s: $('lgSym').textContent, tf: tfLabel(state.tf) }, '*'); }
+      const l = $('dLeft').innerHTML; if (l !== lastLeft) { lastLeft = l; parent.postMessage({ pv: 'dleft', html: l }, '*'); }
+    }, 400);
+  }
+  const CMDS = new Set(['symBtn', 'tfBtn', 'indBtn2', 'eyeBtn2', 'setBtn']);
+  addEventListener('message', e => {
+    const m = e.data; if (!m || typeof m !== 'object') return;
+    if (m.pv === 'cmd' && CMDS.has(m.id)) $(m.id).click();
+    else if (m.pv === 'dl' && typeof m.q === 'string' && /^\[data-(open|util|tool)="[\w-]+"\]$|^\[data-(all|cur)\]$/.test(m.q)) $('dLeft').querySelector<HTMLElement>(m.q)?.click();
+  });
   addEventListener('message', e => {
     const m = e.data; if (!m || typeof m !== 'object') return;
     if (m.pv === 'setsym' && typeof m.s === 'string') pick(m.s, true);
@@ -2085,7 +2156,8 @@ const layIcon = (id: string) => {
   const L = LAYOUTS.find(l => l.id === id)!; const cells: string[] = [];
   const cols = L.cols.split(' ').map(x => parseFloat(x)), rows = L.rows.split(' ').map(x => parseFloat(x));
   const W = 30, H = 22, cw = cols.reduce((a, b) => a + b, 0), rh = rows.reduce((a, b) => a + b, 0);
-  if (L.areas) { cells.push(`<rect x="1" y="1" width="${W * 2 / 3 - 2}" height="${H - 2}"/>`, `<rect x="${W * 2 / 3 + 1}" y="1" width="${W / 3 - 2}" height="${H / 2 - 2}"/>`, `<rect x="${W * 2 / 3 + 1}" y="${H / 2 + 1}" width="${W / 3 - 2}" height="${H / 2 - 2}"/>`); }
+  if (id === '5') { for (let i = 0; i < 3; i++) cells.push(`<rect x="${i * W / 3 + 1}" y="1" width="${W / 3 - 2}" height="${H / 2 - 2}"/>`); for (let i = 0; i < 2; i++) cells.push(`<rect x="${i * W / 2 + 1}" y="${H / 2 + 1}" width="${W / 2 - 2}" height="${H / 2 - 2}"/>`); }
+  else if (L.areas) { cells.push(`<rect x="1" y="1" width="${W * 2 / 3 - 2}" height="${H - 2}"/>`, `<rect x="${W * 2 / 3 + 1}" y="1" width="${W / 3 - 2}" height="${H / 2 - 2}"/>`, `<rect x="${W * 2 / 3 + 1}" y="${H / 2 + 1}" width="${W / 3 - 2}" height="${H / 2 - 2}"/>`); }
   else { let y = 0; for (const r of rows) { let x = 0; for (const c of cols) { cells.push(`<rect x="${x / cw * W + 1}" y="${y / rh * H + 1}" width="${c / cw * W - 2}" height="${r / rh * H - 2}"/>`); x += c; } y += r; } }
   return `<svg viewBox="0 0 ${W} ${H}" fill="none" stroke="currentColor" stroke-width="1.3">${cells.join('')}</svg>`;
 };

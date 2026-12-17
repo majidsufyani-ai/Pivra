@@ -336,6 +336,7 @@ export function mountDrawingUI(ch: Chart, store: Store, toast: (m: string) => vo
     renderFavs();
   }
   dw.onChange = sync;
+  renderLeft();
   $('drawBtn').addEventListener('click', open);
   // no permanent undo button: after a delete, a short bar offers Undo (like TradingView)
   let snackT = 0;
