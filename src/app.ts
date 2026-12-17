@@ -1190,7 +1190,7 @@ let cdlStats = { yes: 0, no: 0 };
     tag: () => 'Support & resistance',
     calc(b, [side, max]) {
       const out: Out = [], n = b.length, last = b[n - 1]?.c ?? 0;
-      out.lns = findLevels(b, Math.round(side), Math.round(max)).map(l => ({ i1: l.first, v1: l.v, i2: n - 1 + 12, v2: l.v, col: l.v <= last ? '#089981' : '#f23645', w: 1.2 + Math.min(1.6, (l.touches - 2) * 0.4), label: `${l.v <= last ? 'Support' : 'Resistance'} · ${l.touches} touches` }));
+      out.lns = findLevels(b, Math.round(side), Math.round(max)).map(l => ({ i1: l.first, v1: l.v, i2: n - 1 + 12, v2: l.v, col: l.v <= last ? '#089981' : '#f23645', w: 1.2 + Math.min(1.6, (l.touches - 2) * 0.4), label: `${l.v <= last ? 'Support' : 'Resistance'} · ${l.edge ? (l.v <= last ? 'recent low' : 'recent high') : l.touches + ' touches'}` }));
       return out;
     },
   };

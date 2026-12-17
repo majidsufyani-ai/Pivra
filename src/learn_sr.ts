@@ -186,12 +186,12 @@ export function drawSR(cv: HTMLCanvasElement, sc: SRScene, upto: number) {
 
 /** key support and resistance levels near the current price: turning points (pivots) at about the same price grouped into one level.
  *  Levels closer than a minimum gap are merged so lines never stack; split between levels below (support) and above (resistance). */
-export function findLevels(b: Bar[], side = 4, max = 6, look = 500): { v: number; touches: number; first: number; last: number }[] {
+export function findLevels(b: Bar[], side = 4, max = 6, look = 500): { v: number; touches: number; first: number; last: number; edge?: boolean }[] {
   const n = b.length; if (n < side * 2 + 5) return [];
   const start = Math.max(1, n - look), last = b[n - 1].c;
   let atr = 0; for (let i = Math.max(1, n - 100); i < n; i++) atr += Math.max(b[i].h - b[i].l, Math.abs(b[i].h - b[i - 1].c), Math.abs(b[i].l - b[i - 1].c));
   atr /= Math.min(99, n - 1);
-  const tol = Math.max(atr * 0.5, last * 0.003), gap = Math.max(tol * 3, last * 0.015);
+  const tol = Math.max(atr * 0.5, last * 0.003), gap = Math.max(tol * 3, last * 0.03);
   const piv: { i: number; v: number }[] = [];
   for (let i = Math.max(side, start); i < n - side; i++) {
     let ph = true, pl = true;
@@ -215,6 +215,10 @@ export function findLevels(b: Bar[], side = 4, max = 6, look = 500): { v: number
   const keep: typeof groups = [];
   for (const g of groups) if (keep.every(k => Math.abs(k.v - g.v) >= gap)) keep.push(g);
   // nearest to the price on each side, up to half of `max` each (the rest goes to whichever side has more)
+  // price at a new low (or high): no old level on that side, so the recent extreme is the level to watch
+  const ext = (lo: boolean) => { let k = start; for (let i = start; i < n; i++) if (lo ? b[i].l < b[k].l : b[i].h > b[k].h) k = i; return { v: lo ? b[k].l : b[k].h, touches: 1, first: k, last: k, score: 0, edge: true }; };
+  if (!keep.some(g => g.v <= last)) keep.push(ext(true));
+  if (!keep.some(g => g.v > last)) keep.push(ext(false));
   const below = keep.filter(g => g.v <= last).sort((x, y) => y.v - x.v), above = keep.filter(g => g.v > last).sort((x, y) => x.v - y.v);
   const half = Math.ceil(max / 2), nb = Math.min(below.length, Math.max(half, max - above.length)), na = Math.min(above.length, max - nb);
   return [...below.slice(0, nb), ...above.slice(0, na)].map(({ score, ...g }) => g);
