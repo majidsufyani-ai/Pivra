@@ -25,6 +25,10 @@ export interface Def {
   cloud?: [number, number];
   /** draw lines as flat steps per candle (pivot levels) */
   step?: boolean;
+  /** custom text for a value in the legend (e.g. the real $ amount behind a normalized line) */
+  valueText?: (k: number, i: number, v: Float64Array[]) => string;
+  /** keep the inputs out of the name in the legend */
+  hideInputs?: boolean;
 }
 /** a line drawn between two points of a pane series, with a tag (divergences) */
 export interface Seg { i1: number; v1: number; i2: number; v2: number; col: string; tag: string; up: boolean }
@@ -707,6 +711,8 @@ export class Indicators {
   }
   /** a user script was edited: recompute its values, take its new colours and windows */
   refresh(id: string) { for (const x of this.list) if (x.id === id) { this.cache.delete(x.u); x.col = [...DEF[id].colors]; const ins = DEF[id].inputs; x.inp = ins.length === x.inp.length ? x.inp.map((v, i) => Math.min(ins[i].max, Math.max(ins[i].min, v))) : ins.map(d => d.def); } this.list = this.list.filter(x => DEF[x.id]); this.changed(); }
+  /** new outside data arrived (order flow): recompute these indicators */
+  recalc(pick: (id: string) => boolean) { let any = false; for (const x of this.list) if (pick(x.id)) { this.cache.delete(x.u); any = true; } if (any) this.chart.invalidate(); }
   /** candle colour from scripts that recolour candles (last one wins) */
   candleAt(i: number): string | undefined {
     let c: string | undefined;
@@ -727,11 +733,11 @@ export class Indicators {
     const v = b.length ? DEF[x.id].calc(b, x.inp) : [];
     const e = { key, v }; (e as any).bars = b; this.cache.set(x.u, e); return v;
   }
-  label(x: Inst) { const d = DEF[x.id]; return d.short + (x.inp.length ? ' ' + x.inp.join(' ') : ''); }
+  label(x: Inst) { const d = DEF[x.id]; return d.short + (x.inp.length && !d.hideInputs ? ' ' + x.inp.join(' ') : ''); }
   /** values at a candle, formatted */
   valuesAt(x: Inst, i: number) {
     const d = DEF[x.id], v = this.values(x), b = this.chart.bars; if (i < 0 || i >= b.length) i = b.length - 1;
-    return v.map((s, k) => ({ c: x.col[k], t: isNaN(s[i]) ? '—' : d.pane ? fmtV(s[i], d.decimals) : this.chart.fmtP(s[i]) }));
+    return v.map((s, k) => ({ c: x.col[k], t: d.valueText ? d.valueText(k, i, v) : isNaN(s[i]) ? '—' : d.pane ? fmtV(s[i], d.decimals) : this.chart.fmtP(s[i]) }));
   }
 
   private drawMain(ctx: CanvasRenderingContext2D) {
@@ -779,7 +785,7 @@ export class Indicators {
     const d = DEF[x.id];
     return {
       id: x.u,
-      fmt: v => Math.abs(v - Math.round(v)) < 1e-9 && Math.abs(v) >= 1 ? String(Math.round(v)) : fmtV(v, d.decimals),
+      fmt: v => Math.abs(v) >= 1e4 ? compact(v) : Math.abs(v - Math.round(v)) < 1e-9 && Math.abs(v) >= 1 ? String(Math.round(v)) : fmtV(v, d.decimals),
       range: (from, to) => {
         if (d.fixed) return { min: d.fixed[0], max: d.fixed[1] };
         let lo = Infinity, hi = -Infinity;
@@ -868,6 +874,8 @@ function cloud(ctx: CanvasRenderingContext2D, a: Float64Array, b: Float64Array, 
     ctx.beginPath(); ctx.moveTo(X(i - 1), Y(a0)); ctx.lineTo(X(i), Y(a1)); ctx.lineTo(X(i), Y(b1)); ctx.lineTo(X(i - 1), Y(b0)); ctx.closePath(); ctx.fill();
   }
 }
+/** 1.2M, −350K, 4.1B for big axis numbers */
+function compact(v: number) { const a = Math.abs(v), s = v < 0 ? '−' : ''; return s + (a >= 1e9 ? +(a / 1e9).toFixed(2) + 'B' : a >= 1e6 ? +(a / 1e6).toFixed(2) + 'M' : +(a / 1e3).toFixed(1) + 'K'); }
 export function hexA(hex: string, a: number) { const h = hex.replace('#', ''); const n = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h.slice(0, 6), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; }
 export function fmtV(v: number, dec?: number) {
   if (dec != null) return v.toFixed(dec);

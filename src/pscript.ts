@@ -222,6 +222,8 @@ export const FUNCS: Record<string, string> = {
   ATR: 'ATR(14) — average true range', VWAP: 'VWAP() — volume-weighted price, resets each day', BB_UPPER: 'BB_UPPER(20, 2) — upper Bollinger band',
   BB_MID: 'BB_MID(20) — middle Bollinger band', BB_LOWER: 'BB_LOWER(20, 2) — lower Bollinger band', HIGHEST: 'HIGHEST(high, 20) — highest value of the last candles',
   LOWEST: 'LOWEST(low, 20) — lowest value of the last candles', STOCH: 'STOCH(14) — stochastic %K, 0 to 100', CHANGE: 'CHANGE(close, 1) — difference from candles ago',
+  SPOT_CVD: 'SPOT_CVD() — net market buying on spot, added up (Binance, USD)', FUT_CVD: 'FUT_CVD() — net market buying on futures, added up (Binance, USD)',
+  SPOT_DELTA: 'SPOT_DELTA() — net market buying on spot in each candle (USD)', FUT_DELTA: 'FUT_DELTA() — net market buying on futures in each candle (USD)',
   CCI: 'CCI(20) — commodity channel index', MFI: 'MFI(14) — money flow index, 0 to 100', OBV: 'OBV() — on-balance volume',
   ROC: 'ROC(close, 10) — rate of change in %', MOM: 'MOM(close, 10) — momentum', WILLR: 'WILLR(14) — Williams %R, −100 to 0', ADX: 'ADX(14) — trend strength, 0 to 100',
   HMA: 'HMA(20) — Hull moving average', DEMA: 'DEMA(20) — double EMA', TEMA: 'TEMA(20) — triple EMA', STDEV: 'STDEV(close, 20) — standard deviation',
@@ -245,7 +247,7 @@ export function compile(src: string): PSProgram {
   const stmts = parse(lex(src));
   const names: string[] = [], cols: string[] = [], levels: number[] = []; let pane: boolean | null = null;
   const vars = new Set<string>(), oscVars = new Set<string>(); let osc = false;
-  const OSC = new Set(['RSI', 'MACD', 'SIGNAL', 'HIST', 'ATR', 'STOCH', 'CHANGE', 'CCI', 'MFI', 'OBV', 'ROC', 'MOM', 'WILLR', 'ADX', 'STDEV']);
+  const OSC = new Set(['SPOT_CVD', 'FUT_CVD', 'SPOT_DELTA', 'FUT_DELTA', 'RSI', 'MACD', 'SIGNAL', 'HIST', 'ATR', 'STOCH', 'CHANGE', 'CCI', 'MFI', 'OBV', 'ROC', 'MOM', 'WILLR', 'ADX', 'STDEV']);
   const inputs: PSInput[] = [], inNames = new Set<string>();
   const isOsc = (e: Ex): boolean => e.k === 'call' ? OSC.has(e.name) || e.args.some(x => x.k !== 'num' && isOsc(x)) : e.k === 'var' ? e.name.toLowerCase() === 'volume' || oscVars.has(e.name) : e.k === 'bin' ? isOsc(e.a) || isOsc(e.b) : e.k === 'num' ? false : isOsc(e.a);
   const check = (e: Ex): void => {
@@ -279,7 +281,7 @@ function exName(e: Ex): string {
 }
 
 /** run a compiled script over candles */
-export interface PSRunOpts { cols?: string[]; inp?: number[]; tf?: string; tfMs?: (tf: string) => number | null; bucket?: (tf: string, t: number) => number }
+export interface PSRunOpts { flow?: (bars: Bar[], tf: string) => { spot: Float64Array; fut: Float64Array }; cols?: string[]; inp?: number[]; tf?: string; tfMs?: (tf: string) => number | null; bucket?: (tf: string, t: number) => number }
 export function run(prog: PSProgram, bars: Bar[], opt: PSRunOpts = {}): PSOut {
   const cols = opt.cols, inVals = new Map(prog.inputs.map((d, i) => [d.name, opt.inp?.[i] ?? d.def]));
   const vars = new Map<string, S>();
@@ -330,6 +332,11 @@ function evaluator(bars: Bar[], vars: Map<string, S>, inVals: Map<string, number
       case 'LOWEST': { const [s, l] = a.length >= 2 ? [ev(a[0]), len(a[1], 1, N)] : [get('low'), a[0] ? len(a[0], 0, N) : 20]; return loS(s, l); }
       case 'STOCH': { const l = a[0] ? len(a[0], 0, N) : 14, h = hiS(get('high'), l), lo = loS(get('low'), l), c = get('close'), o = nan(n); for (let i = 0; i < n; i++) if (!isNaN(h[i])) o[i] = h[i] === lo[i] ? 50 : (c[i] - lo[i]) / (h[i] - lo[i]) * 100; return o; }
       case 'CHANGE': { const s = a[0] ? ev(a[0]) : get('close'), k = a[1] ? len(a[1], 1, N) : 1, o = nan(n); for (let i = k; i < n; i++) o[i] = s[i] - s[i - k]; return o; }
+      case 'SPOT_CVD': case 'FUT_CVD': case 'SPOT_DELTA': case 'FUT_DELTA': {
+        const fl = opt.flow?.(bars, opt.tf ?? ''); if (!fl) return nan(n);
+        const d = N.startsWith('SPOT') ? fl.spot : fl.fut; if (N.endsWith('DELTA')) return d;
+        const o = nan(n); let s = 0, on = false; for (let i = 0; i < n; i++) { if (isNaN(d[i])) { if (on) o[i] = s; continue; } on = true; s += d[i]; o[i] = s; } return o;
+      }
       case 'CCI': { const l = a[0] ? len(a[0], 0, N) : 20, tp = get('hlc3'), m = smaS(tp, l), o = nan(n); for (let i = l - 1; i < n; i++) { if (isNaN(m[i])) continue; let md = 0; for (let j = 0; j < l; j++) md += Math.abs(tp[i - j] - m[i]); md /= l; o[i] = md ? (tp[i] - m[i]) / (0.015 * md) : 0; } return o; }
       case 'MFI': { const l = a[0] ? len(a[0], 0, N) : 14, tp = get('hlc3'), o = nan(n); for (let i = l; i < n; i++) { let p = 0, q = 0; for (let j = 0; j < l; j++) { const k = i - j, f = tp[k] * bars[k].v; if (tp[k] > tp[k - 1]) p += f; else if (tp[k] < tp[k - 1]) q += f; } o[i] = q === 0 ? 100 : 100 - 100 / (1 + p / q); } return o; }
       case 'OBV': { const o = new Float64Array(n); for (let i = 1; i < n; i++) o[i] = o[i - 1] + (bars[i].c > bars[i - 1].c ? bars[i].v : bars[i].c < bars[i - 1].c ? -bars[i].v : 0); return o; }

@@ -3,6 +3,7 @@ import { mountDrawingUI } from './drawui';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
 import { Indicators, DEFS, DEF, type Inst, type Def, type Out } from './indicators';
 import { backtest, type BTResult } from './backtest';
+import { Flow, cum as flowCum, money as flowMoney } from './flow';
 import { compile, run, guessPane, PSError, COLORS as PS_COLORS, type PSProgram, type PSRunOpts } from './pscript';
 import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone, isContainer, mountGrid } from './layout';
 import { parseTf as psParseTf, bucketStart as psBucket } from './sources';
@@ -1285,6 +1286,43 @@ $('eyeOp').addEventListener('input', e => eyeSet({ op: +(e.target as HTMLInputEl
 eyeUi(); eyePeers(true);
 
 
+// ================= order flow: CVD spot vs futures, delta, CVD by exchange =================
+const flow = new Flow();
+const flowNow = (b: Bar[], tf = state.tf) => isDex(state.symbol) ? null : flow.binance(nameOf(state.symbol), quoteOf(state.symbol), tf, b);
+const norm100 = (s: Float64Array) => { let lo = Infinity, hi = -Infinity; for (const v of s) if (!isNaN(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } const o = new Float64Array(s.length).fill(NaN); if (!isFinite(lo)) return o; for (let i = 0; i < s.length; i++) if (!isNaN(s[i])) o[i] = hi > lo ? (s[i] - lo) / (hi - lo) * 100 : 50; return o; };
+const EX_COLS: Record<string, string> = { Binance: '#f0b90b', Coinbase: '#2962ff', OKX: '#7e57c2', Bybit: '#ff6d00', Bitget: '#00bcd4', KuCoin: '#089981', Gate: '#e91e63', MEXC: '#9598a1' };
+const EX_NAMES = SOURCES.filter(s => s.id !== 'dex').map(s => s.name);
+const FLOW_DEFS: Def[] = [
+  {
+    id: 'cvd_sf', name: 'CVD Spot vs Futures', short: 'CVD', desc: 'Who is really buying: market orders on spot vs on futures (Binance), added up', pane: true,
+    inputs: [{ k: 'norm', label: 'Normalize (1 on, 0 off)', def: 1, min: 0, max: 1, step: 1 }], lines: ['Spot', 'Futures'], colors: ['#ff9800', '#2962ff'], decimals: 1, hideInputs: true,
+    calc(b, p) {
+      const f = flowNow(b); if (!f) return [];
+      const cs = flowCum(f.spot), cf = flowCum(f.fut), out = (p[0] ? [norm100(cs), norm100(cf)] : [cs, cf]) as Float64Array[] & { raw?: Float64Array[] };
+      out.raw = [cs, cf]; return out;
+    },
+    valueText: (k, i, v) => flowMoney((v as any).raw?.[k]?.[i] ?? NaN),
+  },
+  {
+    id: 'delta_sf', name: 'Delta (spot + futures)', short: 'Delta', desc: 'Net market buying in each candle, spot and futures together (Binance)', pane: true,
+    inputs: [], lines: ['Delta'], colors: ['#089981'], hist: 0,
+    calc(b) { const f = flowNow(b); if (!f) return []; const o = new Float64Array(b.length); for (let i = 0; i < b.length; i++) { const s = f.spot[i], u = f.fut[i]; o[i] = isNaN(s) && isNaN(u) ? NaN : (isNaN(s) ? 0 : s) + (isNaN(u) ? 0 : u); } return [o]; },
+    valueText: (k, i, v) => flowMoney(v[k]?.[i] ?? NaN),
+  },
+  {
+    id: 'cvd_ex', name: 'CVD by exchange', short: 'CVD by exchange', desc: 'Net market buying on each exchange, live from the moment you add it', pane: true,
+    inputs: [], lines: EX_NAMES, colors: EX_NAMES.map(n => EX_COLS[n] ?? '#9598a1'),
+    calc(b) {
+      const tf = psParseTf(state.tf); if (!tf || isDex(state.symbol)) return EX_NAMES.map(() => new Float64Array(b.length).fill(NaN));
+      flow.follow(peersFor(state.symbol), tf.ms, t => psBucket(tf, t));
+      const live = flow.liveCvd(b);
+      return EX_NAMES.map(n => live.find(x => x.name === n)?.v ?? new Float64Array(b.length).fill(NaN));
+    },
+    valueText: (k, i, v) => { const x = v[k]?.[i]; return x === undefined || isNaN(x) ? '' : flowMoney(x); },
+  },
+];
+for (const d of FLOW_DEFS) { DEFS.push(d); DEF[d.id] = d; }
+
 // ================= Pivra Script: the user's own indicators =================
 interface PSRule { a: string; an: number; op: string; b: string; bn: number; act: string }
 interface PSModel { lines: { k: string; n: number; c: string; tf?: string }[]; rules: PSRule[] }
@@ -1292,7 +1330,7 @@ interface Script { id: string; name: string; code: string; pane: boolean; model?
 let scripts: Script[] = store.get<Script[]>('pscripts', []);
 const psProgs = new Map<string, PSProgram>();
 /** what a script needs to know about the chart: its timeframe, for "on 1D" */
-const psOpts = (inp?: number[]): PSRunOpts => ({ inp, tf: state.tf, tfMs: s => psParseTf(s)?.ms ?? null, bucket: (s, t) => { const tf = psParseTf(s); return tf ? psBucket(tf, t) : t; } });
+const psOpts = (inp?: number[]): PSRunOpts => ({ inp, flow: (b, tf) => flowNow(b, tf) ?? { spot: new Float64Array(b.length).fill(NaN), fut: new Float64Array(b.length).fill(NaN) }, tf: state.tf, tfMs: s => psParseTf(s)?.ms ?? null, bucket: (s, t) => { const tf = psParseTf(s); return tf ? psBucket(tf, t) : t; } });
 function psDef(sc: Script): Def | null {
   let prog: PSProgram; try { prog = compile(sc.code); } catch { return null; }
   psProgs.set(sc.id, prog);
@@ -1327,7 +1365,8 @@ function indLegend(i = indCi) {
   const rows = inds.list.filter(x => !DEF[x.id].pane);
   $('lgInd').innerHTML = rows.map(x => `<button class="lgi${x.hide ? ' off' : ''}" data-u="${x.u}"><span>${esc(inds.label(x))}</span><i class="lgx" data-rmu="${x.u}" aria-label="Remove">${svgX}</i>${x.hide ? '' : inds.valuesAt(x, i < 0 ? chart.bars.length - 1 : i).map(a => `<b style="color:${a.c}">${a.t}</b>`).join('')}</button>`).join('');
 }
-inds.onChange = () => { store.set('inds', inds.list); indLegend(); if ($('indS').classList.contains('open')) renderInds(); };
+flow.onUpdate = () => inds.recalc(id => id === 'cvd_sf' || id === 'delta_sf' || id === 'cvd_ex' || id.startsWith('ps_'));
+inds.onChange = () => { if (!inds.list.some(x => x.id === 'cvd_ex')) flow.stopLive(); store.set('inds', inds.list); indLegend(); if ($('indS').classList.contains('open')) renderInds(); };
 function renderInds() {
   const q = ($('indQ') as HTMLInputElement).value.trim().toLowerCase();
   const on = inds.list.length && !q ? `<div class="ish">On chart</div>` + inds.list.map(x => `<div class="ion${x.hide ? ' off' : ''}"><span><i class="dotc" style="background:${x.col[DEF[x.id].hist === 0 ? 1 : 0]}"></i>${esc(inds.label(x))}</span><button data-hide="${x.u}" aria-label="Show or hide">${x.hide ? eyeOffSvg : eyeSvg}</button><button data-edit="${x.u}" aria-label="Settings">${gearSvg}</button><button data-rm="${x.u}" aria-label="Remove">${svgX}</button></div>`).join('') : '';
