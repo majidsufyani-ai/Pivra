@@ -706,7 +706,7 @@ export class Indicators {
     this.syncPanes();
   }
   /** a user script was edited: recompute its values, take its new colours and windows */
-  refresh(id: string) { for (const x of this.list) if (x.id === id) { this.cache.delete(x.u); x.col = [...DEF[id].colors]; } this.list = this.list.filter(x => DEF[x.id]); this.changed(); }
+  refresh(id: string) { for (const x of this.list) if (x.id === id) { this.cache.delete(x.u); x.col = [...DEF[id].colors]; const ins = DEF[id].inputs; x.inp = ins.length === x.inp.length ? x.inp.map((v, i) => Math.min(ins[i].max, Math.max(ins[i].min, v))) : ins.map(d => d.def); } this.list = this.list.filter(x => DEF[x.id]); this.changed(); }
   /** candle colour from scripts that recolour candles (last one wins) */
   candleAt(i: number): string | undefined {
     let c: string | undefined;

@@ -2,8 +2,9 @@ import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
 import { Indicators, DEFS, DEF, type Inst, type Def, type Out } from './indicators';
-import { compile, run, guessPane, PSError, COLORS as PS_COLORS, EXAMPLE as PS_EXAMPLE, type PSProgram } from './pscript';
+import { compile, run, guessPane, PSError, COLORS as PS_COLORS, type PSProgram, type PSRunOpts } from './pscript';
 import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone, isContainer, mountGrid } from './layout';
+import { parseTf as psParseTf, bucketStart as psBucket } from './sources';
 import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, dexDiscover, dexPrices, chainDexes, type DexPool, type DiscKind, type Win } from './sources';
 
 let lastErr = '';
@@ -1285,20 +1286,22 @@ eyeUi(); eyePeers(true);
 
 // ================= Pivra Script: the user's own indicators =================
 interface PSRule { a: string; an: number; op: string; b: string; bn: number; act: string }
-interface PSModel { lines: { k: string; n: number; c: string }[]; rules: PSRule[] }
+interface PSModel { lines: { k: string; n: number; c: string; tf?: string }[]; rules: PSRule[] }
 interface Script { id: string; name: string; code: string; pane: boolean; model?: PSModel; custom?: boolean }
 let scripts: Script[] = store.get<Script[]>('pscripts', []);
 const psProgs = new Map<string, PSProgram>();
+/** what a script needs to know about the chart: its timeframe, for "on 1D" */
+const psOpts = (inp?: number[]): PSRunOpts => ({ inp, tf: state.tf, tfMs: s => psParseTf(s)?.ms ?? null, bucket: (s, t) => { const tf = psParseTf(s); return tf ? psBucket(tf, t) : t; } });
 function psDef(sc: Script): Def | null {
   let prog: PSProgram; try { prog = compile(sc.code); } catch { return null; }
   psProgs.set(sc.id, prog);
   const hist = sc.pane ? prog.stmts.filter(s => s.k === 'line' || s.k === 'bars').findIndex(s => s.k === 'bars') : -1;
   return {
-    id: 'ps_' + sc.id, name: sc.name, short: sc.name, desc: 'My indicator', pane: sc.pane, inputs: [], lines: prog.plotNames, colors: prog.plotColors,
+    id: 'ps_' + sc.id, name: sc.name, short: sc.name, desc: 'My indicator', pane: sc.pane, inputs: prog.inputs.map(d => ({ k: d.name, label: d.label, def: d.def, min: d.min, max: d.max, step: d.step })), lines: prog.plotNames, colors: prog.plotColors,
     levels: sc.pane && prog.levels.length ? prog.levels : undefined, hist: hist >= 0 ? hist : undefined, decimals: 2,
-    calc(b: Bar[]) {
+    calc(b: Bar[], p: number[]) {
       try {
-        const o = run(prog, b), arr = o.plots.map(p => p.v) as Out;
+        const o = run(prog, b, psOpts(p)), arr = o.plots.map(p => p.v) as Out;
         arr.mks = o.marks.map(m => ({ i: m.i, v: m.buy ? b[m.i].l : b[m.i].h, up: m.buy, col: m.color, text: m.text, pos: m.buy ? 'below' as const : 'above' as const }));
         if (o.candles.size) arr.cc = o.candles;
         if (!sc.pane && o.levels.length) arr.lns = o.levels.map(l => ({ i1: 0, v1: l.v, i2: b.length + 400, v2: l.v, col: l.color, w: 1 }));
@@ -1402,12 +1405,13 @@ const PS_LINE_K: [string, string][] = [['EMA', 'EMA'], ['SMA', 'SMA'], ['VWAP', 
 const PS_OPER: [string, string][] = [['close', 'Price'], ['EMA', 'EMA'], ['SMA', 'SMA'], ['RSI', 'RSI'], ['VWAP', 'VWAP'], ['num', 'Number']];
 const PS_OPS: [string, string][] = [['xup', 'crosses above'], ['xdn', 'crosses below'], ['gt', 'is above'], ['lt', 'is below']];
 const PS_ACTS: [string, string][] = [['buy', 'Buy mark'], ['sell', 'Sell mark'], ['green', 'Green candles'], ['red', 'Red candles']];
+const PS_TFS: [string, string][] = [['', 'Chart TF'], ['4H', '4H'], ['1D', '1D'], ['1W', '1W']];
 const PS_LCOLS = ['blue', 'orange', 'purple', 'teal', 'pink', 'green', 'red', 'yellow'];
 const psDefModel = (): PSModel => ({ lines: [{ k: 'EMA', n: 20, c: 'blue' }, { k: 'EMA', n: 50, c: 'orange' }], rules: [{ a: 'EMA', an: 20, op: 'xup', b: 'EMA', bn: 50, act: 'buy' }, { a: 'EMA', an: 20, op: 'xdn', b: 'EMA', bn: 50, act: 'sell' }] });
 const psNeedsN = (k: string) => ['EMA', 'SMA', 'RSI', 'BB_UPPER', 'BB_LOWER', 'num'].includes(k);
 function psOperand(k: string, n: number) { return k === 'close' ? 'close' : k === 'num' ? String(n) : k === 'VWAP' ? 'VWAP()' : k.startsWith('BB_') ? `${k}(${n}, 2)` : `${k}(${n})`; }
 function psGen(m: PSModel) {
-  const L = m.lines.map(l => `line ${psOperand(l.k, l.n)} color ${l.c}`);
+  const L = m.lines.map(l => `line ${psOperand(l.k, l.n)}${l.tf ? ' on ' + l.tf : ''} color ${l.c}`);
   const R = m.rules.map(r => `when ${psOperand(r.a, r.an)} ${r.op === 'xup' ? 'crosses above' : r.op === 'xdn' ? 'crosses below' : r.op === 'gt' ? '>' : '<'} ${psOperand(r.b, r.bn)}:\n    ${r.act === 'buy' ? 'mark buy' : r.act === 'sell' ? 'mark sell' : 'color candles ' + r.act}`);
   return `# Built with Pivra Build\n${L.join('\n')}${L.length && R.length ? '\n\n' : ''}${R.join('\n')}\n`;
 }
@@ -1430,7 +1434,7 @@ function psRenderBuild() {
   const x = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 7l10 10M17 7 7 17"/></svg>`, plus = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
   if (psCustom) { $('psBuild').innerHTML = `<div class="psnote">This indicator was written as code, so it can't be shown as lists. Keep editing it in Code.<button id="psRestart">Start over with lists (replaces the code)</button></div>`; return; }
   const n = (v: number, d: string) => `<input inputmode="numeric" value="${v}" ${d}>`;
-  const lines = psModel.lines.map((l, i) => `<div class="psrow"><span class="w">Line</span>${psSel(PS_LINE_K, l.k, `data-lk="${i}"`)}${psNeedsN(l.k) ? n(l.n, `data-ln="${i}"`) : ''}${psSel(PS_LCOLS.map(c => [c, '● ' + c[0].toUpperCase() + c.slice(1)]), l.c, `data-lc="${i}" style="color:${PS_COLORS[l.c]}"`)}<button class="rm" data-lrm="${i}" aria-label="Remove line">${x}</button></div>`).join('');
+  const lines = psModel.lines.map((l, i) => `<div class="psrow"><span class="w">Line</span>${psSel(PS_LINE_K, l.k, `data-lk="${i}"`)}${psNeedsN(l.k) ? n(l.n, `data-ln="${i}"`) : ''}${l.k === 'close' ? '' : psSel(PS_TFS, l.tf ?? '', `data-ltf="${i}"`)}${psSel(PS_LCOLS.map(c => [c, '● ' + c[0].toUpperCase() + c.slice(1)]), l.c, `data-lc="${i}" style="color:${PS_COLORS[l.c]}"`)}<button class="rm" data-lrm="${i}" aria-label="Remove line">${x}</button></div>`).join('');
   const rules = psModel.rules.map((r, i) => `<div class="psrow"><span class="w">When</span>${psSel(PS_OPER.filter(o => o[0] !== 'num'), r.a, `data-ra="${i}"`)}${psNeedsN(r.a) ? n(r.an, `data-ran="${i}"`) : ''}${psSel(PS_OPS, r.op, `data-rop="${i}"`)}${psSel(PS_OPER, r.b, `data-rb="${i}"`)}${psNeedsN(r.b) ? n(r.bn, `data-rbn="${i}"`) : ''}<span class="arr">→</span>${psSel(PS_ACTS, r.act, `data-ract="${i}"`)}<button class="rm" data-rrm="${i}" aria-label="Remove signal">${x}</button></div>`).join('');
   $('psBuild').innerHTML = `<div class="psh">Lines on the chart</div>${lines}<button class="psadd" data-ladd="1">${plus}Add line</button><div class="psh">Signals</div>${rules}<button class="psadd" data-radd="1">${plus}Add signal</button>`;
 }
@@ -1440,7 +1444,7 @@ let psCheckT = 0;
 function psCheck(): boolean {
   const code = ($('psCode') as HTMLInputElement).value, m = $('psMsg');
   try {
-    const p = compile(code); const o = run(p, chart.bars);
+    const p = compile(code); const o = run(p, chart.bars, psOpts());
     const pane = guessPane(p, o, chart.bars);
     m.className = 'psmsg'; m.textContent = `✓ Ready · ${o.plots.length} line${o.plots.length === 1 ? '' : 's'}${o.marks.length ? ` · ${o.marks.length} signal${o.marks.length === 1 ? '' : 's'} on this chart` : ''} · ${pane ? 'own window' : 'on the price'}`;
     return true;
@@ -1455,7 +1459,7 @@ $('psCode').addEventListener('keydown', e => {
   if (e.key === 'Enter') { const st = t.value.lastIndexOf('\n', t.selectionStart - 1) + 1, ln = t.value.slice(st, t.selectionStart), ind = /^\s*/.exec(ln)![0] + (/:\s*$/.test(ln) ? '    ' : ''); e.preventDefault(); t.setRangeText('\n' + ind, t.selectionStart, t.selectionEnd, 'end'); t.dispatchEvent(new Event('input')); }
 });
 // quick keys above the phone keyboard
-const PS_KEYS = ['when ', ':', 'crosses above ', 'crosses below ', 'and ', 'or ', 'line ', 'mark buy', 'mark sell', 'color ', 'close', 'EMA(', 'SMA(', 'RSI(', ')', '(', ',', '>', '<', '=', '    '];
+const PS_KEYS = ['when ', ':', 'crosses above ', 'crosses below ', 'and ', 'or ', 'line ', 'mark buy', 'mark sell', 'color ', 'close', 'EMA(', 'SMA(', 'RSI(', ')', '(', ',', '>', '<', '=', 'input ', ' on 1D', '    '];
 $('psKeys').innerHTML = PS_KEYS.map(k => `<button data-k="${esc(k)}">${k === '    ' ? 'tab' : esc(k.trim())}</button>`).join('');
 $('psKeys').addEventListener('pointerdown', e => e.preventDefault());
 $('psKeys').addEventListener('click', e => {
@@ -1472,7 +1476,7 @@ $('psBuild').addEventListener('click', e => {
 });
 $('psBuild').addEventListener('change', e => {
   const el = e.target as HTMLInputElement, d = el.dataset, v = el.value, num = (x: string) => Math.max(1, Math.min(500, Math.round(+x) || 1));
-  if (d.lk) psModel.lines[+d.lk].k = v; else if (d.ln) psModel.lines[+d.ln].n = num(v); else if (d.lc) psModel.lines[+d.lc].c = v;
+  if (d.lk) psModel.lines[+d.lk].k = v; else if (d.ltf) psModel.lines[+d.ltf].tf = v || undefined; else if (d.ln) psModel.lines[+d.ln].n = num(v); else if (d.lc) psModel.lines[+d.lc].c = v;
   else if (d.ra) psModel.rules[+d.ra].a = v; else if (d.ran) psModel.rules[+d.ran].an = num(v); else if (d.rop) psModel.rules[+d.rop].op = v;
   else if (d.rb) { const r = psModel.rules[+d.rb]; r.b = v; if (v === 'num' && r.a === 'RSI') r.bn = 30; } else if (d.rbn) psModel.rules[+d.rbn].bn = Math.round(+v) || 0; else if (d.ract) psModel.rules[+d.ract].act = v;
   psRenderBuild(); psFromBuild();
@@ -1480,7 +1484,7 @@ $('psBuild').addEventListener('change', e => {
 $('psSave').addEventListener('click', () => {
   if (!psCheck()) { psSetView('code'); toast('Fix the line shown in red first'); return; }
   const code = ($('psCode') as HTMLInputElement).value, name = ($('psName') as HTMLInputElement).value.trim() || 'My indicator';
-  const prog = compile(code), pane = guessPane(prog, run(prog, chart.bars), chart.bars);
+  const prog = compile(code), pane = guessPane(prog, run(prog, chart.bars, psOpts()), chart.bars);
   const isNew = !psCur, sc: Script = psCur ?? { id: Date.now().toString(36), name, code, pane };
   Object.assign(sc, { name, code, pane, model: psCustom ? undefined : JSON.parse(JSON.stringify(psModel)), custom: psCustom });
   if (isNew) scripts.push(sc);

@@ -52,10 +52,12 @@ type Ex =
   | { k: 'bin'; op: string; a: Ex; b: Ex; line: number }
   | { k: 'not'; a: Ex; line: number }
   | { k: 'neg'; a: Ex; line: number }
-  | { k: 'ago'; a: Ex; n: number; line: number };
+  | { k: 'ago'; a: Ex; n: number; line: number }
+  | { k: 'on'; a: Ex; tf: string; line: number };
 type Opts = { color?: string; width?: number; name?: string; text?: string };
 type St =
   | { k: 'set'; name: string; e: Ex; line: number }
+  | { k: 'input'; name: string; v: number; label: string; min: number; max: number; step: number; line: number }
   | { k: 'line' | 'bars'; e: Ex; o: Opts; line: number }
   | { k: 'level'; v: number; o: Opts; line: number }
   | { k: 'pane'; below: boolean; line: number }
@@ -67,7 +69,7 @@ export const COLORS: Record<string, string> = {
   blue: '#2962ff', red: '#f23645', green: '#089981', orange: '#ff9800', purple: '#7e57c2', yellow: '#fdd835',
   teal: '#00bcd4', pink: '#e91e63', white: '#ffffff', gray: '#787b86', grey: '#787b86', black: '#131722', violet: '#5b4bff',
 };
-const KEYWORDS = new Set(['when', 'and', 'or', 'not', 'crosses', 'above', 'below', 'line', 'bars', 'level', 'mark', 'buy', 'sell', 'color', 'candles', 'width', 'name', 'text', 'pane', 'overlay']);
+const KEYWORDS = new Set(['when', 'and', 'or', 'not', 'crosses', 'above', 'below', 'line', 'bars', 'level', 'mark', 'buy', 'sell', 'color', 'candles', 'width', 'name', 'text', 'pane', 'overlay', 'input', 'on', 'min', 'max', 'step']);
 
 function parse(toks: Tok[]): St[] {
   let p = 0;
@@ -115,6 +117,16 @@ function parse(toks: Tok[]): St[] {
   function unE(): Ex { if (isOp('-')) { const l = next().line; return { k: 'neg', a: unE(), line: l }; } return postE(); }
   function postE(): Ex {
     let a = prim();
+    if (isId('on')) {
+      const l = next().line; let tf = '';
+      if (peek().t === 'num') tf = next().v;
+      if (peek().t === 'id') tf += next().v; else tf = '';
+      const m = /^(\d*)([a-zA-Z])$/.exec(tf);
+      if (!m) throw new PSError(l, 'After "on" write a timeframe, like on 1D, on 4H or on 1W.');
+      const u = m[2] === 'M' ? 'M' : m[2] === 'm' ? 'm' : m[2].toLowerCase();
+      if (!'mhdwM'.includes(u)) throw new PSError(l, `"${tf}" is not a timeframe. Use m, H, D, W or M, like 4H or 1D.`);
+      a = { k: 'on', a, tf: (m[1] || '1') + u, line: l };
+    }
     while (isOp('[')) {
       const l = next().line, t = next();
       if (t.t !== 'num' || !Number.isInteger(+t.v)) throw new PSError(l, 'Inside [ ] write how many candles back, like close[1].');
@@ -154,6 +166,19 @@ function parse(toks: Tok[]): St[] {
     const t = peek(), l = t.line;
     if (t.t !== 'id') throw new PSError(l, `A line can't start with "${t.v}".`);
     const w = t.v.toLowerCase();
+    if (w === 'input') {
+      next(); const nm = next(); if (nm.t !== 'id' || KEYWORDS.has(nm.v.toLowerCase())) throw new PSError(l, 'Write a name after input, like: input length = 20');
+      want('=', `Write "=" and a number after the name, like: input ${nm.v} = 20`);
+      const neg = isOp('-') ? (next(), -1) : 1, v = next(); if (v.t !== 'num') throw new PSError(l, `Give ${nm.v} a starting number, like: input ${nm.v} = 20`);
+      const s: Extract<St, { k: 'input' }> = { k: 'input', name: nm.v, v: neg * +v.v, label: nm.v, min: neg * +v.v > 0 ? 1 : -1e6, max: 1e6, step: Number.isInteger(+v.v) ? 1 : 0.1, line: l };
+      if (peek().t === 'str') s.label = next().v;
+      for (;;) {
+        const k = isId('min') ? 'min' : isId('max') ? 'max' : isId('step') ? 'step' : ''; if (!k) break; next();
+        const ng = isOp('-') ? (next(), -1) : 1, t = next(); if (t.t !== 'num') throw new PSError(l, `Write a number after ${k}.`); s[k] = ng * +t.v;
+      }
+      if (s.min > s.v) s.min = s.v; if (s.max < s.v) s.max = s.v;
+      endLine(); return s;
+    }
     if (w === 'pane') { next(); const b = isId('below'); if (!b && !isId('overlay')) throw new PSError(l, 'Write "pane below" for its own window, or "pane overlay" for on the price.'); next(); endLine(); return { k: 'pane', below: b, line: l }; }
     if (w === 'line' || w === 'bars') { next(); const e = orE(); const s: St = { k: w, e, o: opts(l), line: l }; endLine(); return s; }
     if (w === 'level') { next(); const neg = isOp('-') ? (next(), -1) : 1; const n = next(); if (n.t !== 'num') throw new PSError(l, 'Write a number after level, like level 70.'); const s: St = { k: 'level', v: neg * +n.v, o: opts(l), line: l }; endLine(); return s; }
@@ -197,6 +222,9 @@ export const FUNCS: Record<string, string> = {
   ATR: 'ATR(14) — average true range', VWAP: 'VWAP() — volume-weighted price, resets each day', BB_UPPER: 'BB_UPPER(20, 2) — upper Bollinger band',
   BB_MID: 'BB_MID(20) — middle Bollinger band', BB_LOWER: 'BB_LOWER(20, 2) — lower Bollinger band', HIGHEST: 'HIGHEST(high, 20) — highest value of the last candles',
   LOWEST: 'LOWEST(low, 20) — lowest value of the last candles', STOCH: 'STOCH(14) — stochastic %K, 0 to 100', CHANGE: 'CHANGE(close, 1) — difference from candles ago',
+  CCI: 'CCI(20) — commodity channel index', MFI: 'MFI(14) — money flow index, 0 to 100', OBV: 'OBV() — on-balance volume',
+  ROC: 'ROC(close, 10) — rate of change in %', MOM: 'MOM(close, 10) — momentum', WILLR: 'WILLR(14) — Williams %R, −100 to 0', ADX: 'ADX(14) — trend strength, 0 to 100',
+  HMA: 'HMA(20) — Hull moving average', DEMA: 'DEMA(20) — double EMA', TEMA: 'TEMA(20) — triple EMA', STDEV: 'STDEV(close, 20) — standard deviation',
   ABS: 'ABS(x) — without minus sign', MAX: 'MAX(a, b) — the bigger value', MIN: 'MIN(a, b) — the smaller value', AVG: 'AVG(a, b) — average of the values',
 };
 export const SOURCES = ['close', 'open', 'high', 'low', 'volume', 'price', 'hl2', 'hlc3'];
@@ -208,7 +236,8 @@ export interface PSOut {
   candles: Map<number, string>;
   pane: boolean | null;
 }
-export interface PSProgram { stmts: St[]; plotNames: string[]; plotColors: string[]; pane: boolean | null; levels: number[]; osc: boolean }
+export interface PSInput { name: string; label: string; def: number; min: number; max: number; step: number }
+export interface PSProgram { stmts: St[]; plotNames: string[]; plotColors: string[]; pane: boolean | null; levels: number[]; osc: boolean; inputs: PSInput[] }
 
 const DEF_COLS = ['#2962ff', '#ff9800', '#e91e63', '#00bcd4', '#7e57c2', '#089981', '#f23645', '#fdd835'];
 /** parse and check a script; throws PSError with a line number */
@@ -216,17 +245,20 @@ export function compile(src: string): PSProgram {
   const stmts = parse(lex(src));
   const names: string[] = [], cols: string[] = [], levels: number[] = []; let pane: boolean | null = null;
   const vars = new Set<string>(), oscVars = new Set<string>(); let osc = false;
-  const OSC = new Set(['RSI', 'MACD', 'SIGNAL', 'HIST', 'ATR', 'STOCH', 'CHANGE']);
-  const isOsc = (e: Ex): boolean => e.k === 'call' ? OSC.has(e.name) || e.args.some(isOsc) : e.k === 'var' ? e.name.toLowerCase() === 'volume' || oscVars.has(e.name) : e.k === 'bin' ? isOsc(e.a) || isOsc(e.b) : e.k === 'num' ? false : isOsc(e.a);
+  const OSC = new Set(['RSI', 'MACD', 'SIGNAL', 'HIST', 'ATR', 'STOCH', 'CHANGE', 'CCI', 'MFI', 'OBV', 'ROC', 'MOM', 'WILLR', 'ADX', 'STDEV']);
+  const inputs: PSInput[] = [], inNames = new Set<string>();
+  const isOsc = (e: Ex): boolean => e.k === 'call' ? OSC.has(e.name) || e.args.some(x => x.k !== 'num' && isOsc(x)) : e.k === 'var' ? e.name.toLowerCase() === 'volume' || oscVars.has(e.name) : e.k === 'bin' ? isOsc(e.a) || isOsc(e.b) : e.k === 'num' ? false : isOsc(e.a);
   const check = (e: Ex): void => {
     if (e.k === 'var') { const v = e.name.toLowerCase(); if (!SOURCES.includes(v) && !vars.has(e.name)) throw new PSError(e.line, `"${e.name}" is not defined. Define it first, like ${e.name} = EMA(20), or use close, open, high, low, volume.`); }
     else if (e.k === 'call') { if (!FUNCS[e.name]) throw new PSError(e.line, `I don't know the function ${e.name}. Known: ${Object.keys(FUNCS).join(', ')}.`); e.args.forEach(check); }
     else if (e.k === 'bin') { check(e.a); check(e.b); }
+    else if (e.k === 'on') { const chk = (x: Ex): void => { if (x.k === 'var' && vars.has(x.name) && !inNames.has(x.name)) throw new PSError(x.line, `Inside "on ${tfName(e.tf)}" use functions and close/open/high/low/volume directly, not "${x.name}".`); if (x.k === 'call') x.args.forEach(chk); else if (x.k === 'bin') { chk(x.a); chk(x.b); } else if (x.k !== 'num' && x.k !== 'var') chk(x.a); }; chk(e.a); check(e.a); }
     else if (e.k === 'not' || e.k === 'neg' || e.k === 'ago') check(e.a);
   };
   const walk = (list: St[]) => {
     for (const s of list) {
-      if (s.k === 'set') { check(s.e); vars.add(s.name); if (isOsc(s.e)) oscVars.add(s.name); }
+      if (s.k === 'input') { if (inNames.has(s.name)) throw new PSError(s.line, `There is already an input called ${s.name}.`); inNames.add(s.name); vars.add(s.name); inputs.push({ name: s.name, label: s.label, def: s.v, min: s.min, max: s.max, step: s.step }); }
+      else if (s.k === 'set') { check(s.e); vars.add(s.name); if (isOsc(s.e)) oscVars.add(s.name); }
       else if (s.k === 'line' || s.k === 'bars') { check(s.e); if (isOsc(s.e)) osc = true; names.push(s.o.name ?? exName(s.e)); cols.push(s.o.color ?? DEF_COLS[cols.length % DEF_COLS.length]); }
       else if (s.k === 'level') levels.push(s.v);
       else if (s.k === 'pane') pane = s.below;
@@ -235,17 +267,28 @@ export function compile(src: string): PSProgram {
   };
   walk(stmts);
   if (!names.length && !stmts.some(s => s.k === 'when')) throw new PSError(1, 'Nothing to draw yet. Add a "line …" or a "when …:" line.');
-  return { stmts, plotNames: names, plotColors: cols, pane, levels, osc };
+  return { stmts, plotNames: names, plotColors: cols, pane, levels, osc, inputs };
 }
+const tfName = (tf: string) => tf.replace(/[hdw]$/, u => u.toUpperCase());
 function exName(e: Ex): string {
   if (e.k === 'var') return e.name;
   if (e.k === 'num') return String(e.v);
   if (e.k === 'call') return e.name + (e.args.length ? ' ' + e.args.map(exName).join(' ') : '');
+  if (e.k === 'on') return exName(e.a) + ' ' + tfName(e.tf);
   return 'Value';
 }
 
 /** run a compiled script over candles */
-export function run(prog: PSProgram, bars: Bar[], cols?: string[]): PSOut {
+export interface PSRunOpts { cols?: string[]; inp?: number[]; tf?: string; tfMs?: (tf: string) => number | null; bucket?: (tf: string, t: number) => number }
+export function run(prog: PSProgram, bars: Bar[], opt: PSRunOpts = {}): PSOut {
+  const cols = opt.cols, inVals = new Map(prog.inputs.map((d, i) => [d.name, opt.inp?.[i] ?? d.def]));
+  const vars = new Map<string, S>();
+  const ev = evaluator(bars, vars, inVals, opt);
+  for (const [k, v] of inVals) vars.set(k, new Float64Array(bars.length).fill(v));
+  return execAll(prog, bars, ev, vars, cols);
+}
+/** an evaluator over one set of candles (the chart's, or a higher timeframe's for "on") */
+function evaluator(bars: Bar[], vars: Map<string, S>, inVals: Map<string, number>, opt: PSRunOpts): (e: Ex) => S {
   const n = bars.length;
   const src: Record<string, S> = {};
   const get = (k: string) => {
@@ -254,12 +297,12 @@ export function run(prog: PSProgram, bars: Bar[], cols?: string[]): PSOut {
     for (let i = 0; i < n; i++) { const b = bars[i]; o[i] = k === 'open' ? b.o : k === 'high' ? b.h : k === 'low' ? b.l : k === 'volume' ? b.v : k === 'hl2' ? (b.h + b.l) / 2 : k === 'hlc3' ? (b.h + b.l + b.c) / 3 : b.c; }
     return (src[k] = o);
   };
-  const vars = new Map<string, S>();
   const full = (v: number) => new Float64Array(n).fill(v);
   const num = (e: Ex, at: number, name: string): number => {
     if (e.k === 'num') return e.v;
     if (e.k === 'neg' && e.a.k === 'num') return -e.a.v;
-    throw new PSError(e.line, `${name}: argument ${at + 1} must be a plain number, like 20.`);
+    if (e.k === 'var' && inVals.has(e.name)) return inVals.get(e.name)!;
+    throw new PSError(e.line, `${name}: argument ${at + 1} must be a number or an input, like 20.`);
   };
   const len = (e: Ex, at: number, name: string) => { const v = Math.round(num(e, at, name)); if (v < 1 || v > 2000) throw new PSError(e.line, `${name}: the length must be between 1 and 2000.`); return v; };
   // f(len) or f(source, len)
@@ -287,6 +330,22 @@ export function run(prog: PSProgram, bars: Bar[], cols?: string[]): PSOut {
       case 'LOWEST': { const [s, l] = a.length >= 2 ? [ev(a[0]), len(a[1], 1, N)] : [get('low'), a[0] ? len(a[0], 0, N) : 20]; return loS(s, l); }
       case 'STOCH': { const l = a[0] ? len(a[0], 0, N) : 14, h = hiS(get('high'), l), lo = loS(get('low'), l), c = get('close'), o = nan(n); for (let i = 0; i < n; i++) if (!isNaN(h[i])) o[i] = h[i] === lo[i] ? 50 : (c[i] - lo[i]) / (h[i] - lo[i]) * 100; return o; }
       case 'CHANGE': { const s = a[0] ? ev(a[0]) : get('close'), k = a[1] ? len(a[1], 1, N) : 1, o = nan(n); for (let i = k; i < n; i++) o[i] = s[i] - s[i - k]; return o; }
+      case 'CCI': { const l = a[0] ? len(a[0], 0, N) : 20, tp = get('hlc3'), m = smaS(tp, l), o = nan(n); for (let i = l - 1; i < n; i++) { if (isNaN(m[i])) continue; let md = 0; for (let j = 0; j < l; j++) md += Math.abs(tp[i - j] - m[i]); md /= l; o[i] = md ? (tp[i] - m[i]) / (0.015 * md) : 0; } return o; }
+      case 'MFI': { const l = a[0] ? len(a[0], 0, N) : 14, tp = get('hlc3'), o = nan(n); for (let i = l; i < n; i++) { let p = 0, q = 0; for (let j = 0; j < l; j++) { const k = i - j, f = tp[k] * bars[k].v; if (tp[k] > tp[k - 1]) p += f; else if (tp[k] < tp[k - 1]) q += f; } o[i] = q === 0 ? 100 : 100 - 100 / (1 + p / q); } return o; }
+      case 'OBV': { const o = new Float64Array(n); for (let i = 1; i < n; i++) o[i] = o[i - 1] + (bars[i].c > bars[i - 1].c ? bars[i].v : bars[i].c < bars[i - 1].c ? -bars[i].v : 0); return o; }
+      case 'ROC': case 'MOM': { const [s, l] = srcLen(a, N, 10), o = nan(n); for (let i = l; i < n; i++) o[i] = N === 'MOM' ? s[i] - s[i - l] : s[i - l] ? (s[i] - s[i - l]) / s[i - l] * 100 : NaN; return o; }
+      case 'WILLR': { const l = a[0] ? len(a[0], 0, N) : 14, h = hiS(get('high'), l), lo = loS(get('low'), l), c = get('close'), o = nan(n); for (let i = 0; i < n; i++) if (!isNaN(h[i])) o[i] = h[i] === lo[i] ? -50 : (h[i] - c[i]) / (h[i] - lo[i]) * -100; return o; }
+      case 'ADX': {
+        const l = a[0] ? len(a[0], 0, N) : 14, pd = new Float64Array(n), md = new Float64Array(n), tr = new Float64Array(n);
+        for (let i = 1; i < n; i++) { const up = bars[i].h - bars[i - 1].h, dn = bars[i - 1].l - bars[i].l; pd[i] = up > dn && up > 0 ? up : 0; md[i] = dn > up && dn > 0 ? dn : 0; tr[i] = Math.max(bars[i].h - bars[i].l, Math.abs(bars[i].h - bars[i - 1].c), Math.abs(bars[i].l - bars[i - 1].c)); }
+        const atr = rmaS(tr, l), p = rmaS(pd, l), m = rmaS(md, l), dx = nan(n);
+        for (let i = 0; i < n; i++) if (atr[i]) { const pi = 100 * p[i] / atr[i], mi = 100 * m[i] / atr[i]; dx[i] = pi + mi ? 100 * Math.abs(pi - mi) / (pi + mi) : 0; }
+        return rmaS(dx, l);
+      }
+      case 'HMA': { const [s, l] = srcLen(a, N, 20), h = Math.max(1, Math.round(l / 2)), q = Math.max(1, Math.round(Math.sqrt(l))); return wmaS(map2(wmaS(s, h), wmaS(s, l), (x, y) => 2 * x - y), q); }
+      case 'DEMA': { const [s, l] = srcLen(a, N, 20), e1 = emaS(s, l), e2 = emaS(e1, l); return map2(e1, e2, (x, y) => 2 * x - y); }
+      case 'TEMA': { const [s, l] = srcLen(a, N, 20), e1 = emaS(s, l), e2 = emaS(e1, l), e3 = emaS(e2, l), o = new Float64Array(n); for (let i = 0; i < n; i++) o[i] = 3 * e1[i] - 3 * e2[i] + e3[i]; return o; }
+      case 'STDEV': { const [s, l] = srcLen(a, N, 20); return stdevS(s, l); }
       case 'ABS': if (a.length !== 1) throw new PSError(e.line, 'ABS needs one value, like ABS(CHANGE(close)).'); return map1(ev(a[0]), Math.abs);
       case 'MAX': case 'MIN': case 'AVG': {
         if (a.length < 2) throw new PSError(e.line, `${N} needs at least two values, like ${N}(open, close).`);
@@ -300,11 +359,27 @@ export function run(prog: PSProgram, bars: Bar[], cols?: string[]): PSOut {
   function ev(e: Ex): S {
     switch (e.k) {
       case 'num': return full(e.v);
-      case 'var': { const v = vars.get(e.name); if (v) return v; const k = e.name.toLowerCase(); if (SOURCES.includes(k)) return get(k === 'price' ? 'close' : k); throw new PSError(e.line, `"${e.name}" is not defined.`); }
+      case 'var': { const v = vars.get(e.name); if (v) return v; if (inVals.has(e.name)) return full(inVals.get(e.name)!); const k = e.name.toLowerCase(); if (SOURCES.includes(k)) return get(k === 'price' ? 'close' : k); throw new PSError(e.line, `"${e.name}" is not defined.`); }
       case 'call': return call(e);
       case 'neg': return map1(ev(e.a), x => -x);
       case 'not': return map1(ev(e.a), x => isNaN(x) ? NaN : x ? 0 : 1);
       case 'ago': { const s = ev(e.a), o = nan(n); for (let i = e.n; i < n; i++) o[i] = s[i - e.n]; return o; }
+      case 'on': {
+        // build the higher-timeframe candles from the chart's, run the expression there, and show each finished value
+        // on the chart's candles of the next period (no peeking into a period that hasn't closed yet)
+        const big = opt.tfMs?.(e.tf), small = opt.tf ? opt.tfMs?.(opt.tf) : null;
+        if (!big || !opt.bucket) throw new PSError(e.line, `"on ${tfName(e.tf)}" isn't available here.`);
+        if (small && big <= small) throw new PSError(e.line, `"on ${tfName(e.tf)}" must be a higher timeframe than the chart's.`);
+        const hb: Bar[] = [], idx = new Int32Array(n);
+        for (let i = 0; i < n; i++) {
+          const b = bars[i], t = opt.bucket(e.tf, b.t), last = hb[hb.length - 1];
+          if (!last || last.t !== t) hb.push({ t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v }); else { last.h = Math.max(last.h, b.h); last.l = Math.min(last.l, b.l); last.c = b.c; last.v += b.v; }
+          idx[i] = hb.length - 1;
+        }
+        const hv = evaluator(hb, new Map(), inVals, { ...opt, tf: e.tf })(e.a), o = nan(n), lastK = hb.length - 1;
+        for (let i = 0; i < n; i++) { const k = idx[i]; o[i] = k === lastK ? hv[k] : k > 0 ? hv[k - 1] : NaN; }
+        return o;
+      }
       case 'bin': {
         const a = ev(e.a), b = ev(e.b);
         switch (e.op) {
@@ -326,7 +401,10 @@ export function run(prog: PSProgram, bars: Bar[], cols?: string[]): PSOut {
     }
     throw new PSError(1, 'Something went wrong.');
   }
-
+  return ev;
+}
+function execAll(prog: PSProgram, bars: Bar[], ev: (e: Ex) => S, vars: Map<string, S>, cols?: string[]): PSOut {
+  const n = bars.length;
   const out: PSOut = { plots: [], levels: [], marks: [], candles: new Map(), pane: prog.pane };
   let pi = 0;
   const exec = (list: St[], mask?: S) => {
