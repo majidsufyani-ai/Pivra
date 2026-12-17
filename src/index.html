@@ -209,6 +209,23 @@ body.cell .main{border-radius:0}
 @media(max-width:330px){body.cell #wlBtn{display:none}body.cell #lgOhlc,body.cell #lgDom,body.cell #lgLast,body.cell #lgChg,body.cell #lgEx,body.cell #lgStar,body.cell #lgMcap,body.cell #lgLead{display:none}body.cell .eyebtn span{display:none}body.cell .eyebtn{height:22px;padding:0 6px}body.cell .lg1{flex-wrap:nowrap;white-space:nowrap}body.cell .legend{max-width:calc(100% - 70px)}body.cell #symBtn .ic{display:none}body.cell #symBtn{padding:0 7px}body.cell #symBtn b,body.cell .tfBtn b{font-size:11px!important}body.cell .tfBtn{padding:0 7px!important}body.cell .top .dbtn{width:28px!important;height:28px!important}body.cell #lgLogo{display:none}}
 .discsheet{height:min(92vh,860px)}
 .discsheet .stabs{margin-bottom:2px}.ocwrap{display:flex;flex-direction:column;flex:1;min-height:0}.ocwrap.off,.exres.off{display:none}
+.learnsheet .lhead{display:flex;align-items:center;gap:6px;padding:14px 16px 6px}.learnsheet .lhead b{font-size:24px;font-weight:800;color:var(--t-hi)}
+.lback{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--s-card);color:var(--t-hi)}.lback svg{width:20px;height:20px}.lback[hidden]{display:none}
+.lbody{flex:1;overflow-y:auto;padding:4px 16px 30px}.lintro{color:var(--t-3);font-size:14.5px;line-height:1.55;margin:4px 2px 14px}
+.ltopic{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--s-card);border-radius:18px;padding:15px 16px;margin-bottom:10px}
+.ltopic .lt{flex:1;display:flex;flex-direction:column;gap:3px}.ltopic b{font-size:16px;color:var(--t-hi)}.ltopic small{font-size:13px;color:var(--t-4);line-height:1.4}
+.ltopic em{font-style:normal;font-size:12px;font-weight:700;color:var(--pa);white-space:nowrap}.ltopic em.sn{color:var(--t-5)}.ltopic.soon{opacity:.6}
+.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.lcard{display:flex;flex-direction:column;gap:3px;text-align:left;background:var(--s-card);border-radius:16px;padding:10px 12px 12px}.lcard canvas{width:100%;height:96px;display:block;margin-bottom:4px}
+.lcard b{font-size:14.5px;color:var(--t-hi)}.lcard small{font-size:12px;font-weight:600}
+.k-bull{color:#0a9f77}.k-bear{color:#e5384c}.k-neutral{color:#f59e0b}
+.lscene{position:relative;background:var(--s-card);border-radius:18px;padding:8px}.lscene canvas{width:100%;height:230px;display:block}
+.lreplay{position:absolute;right:10px;top:10px;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--s-home);color:var(--t-hi)}.lreplay svg{width:18px;height:18px}
+.lkind{font-size:13px;font-weight:700;margin:12px 2px 4px}
+.lsec{background:var(--s-card);border-radius:16px;padding:12px 14px;margin-top:10px}.lsec h4{margin:0 0 4px;font-size:14px;color:var(--t-hi)}.lsec p{margin:0;font-size:14.5px;line-height:1.55;color:var(--t-2,var(--t-hi))}
+.lsec.warn h4{color:#e5384c}.lnote{font-size:13px;color:var(--t-4);line-height:1.5;margin:12px 2px}
+.ltry{width:100%;height:48px;border-radius:14px;background:var(--pa);color:#fff;font-weight:700;font-size:15px;margin-top:4px}
+.lnav{display:flex;justify-content:space-between;gap:10px;margin-top:14px}.lnav button{color:var(--pa);font-weight:700;font-size:14px;padding:8px 2px}
 .ocwrap.inhome{display:block;min-height:0}.ocwrap.inhome #discRes{overflow:visible;padding:0 8px calc(var(--dockh,90px) + 40px)}.ocwrap.inhome .dtabs{position:sticky;top:0;z-index:2;background:var(--s-home)}#hCards[hidden]{display:none}#hCards .xcards{padding:4px 16px 8px}
 .exres{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:4px 0 20px}
 .xcards{display:flex;gap:10px;overflow-x:auto;padding:12px 16px 6px;scrollbar-width:none;scroll-snap-type:x proximity}.xcards::-webkit-scrollbar{display:none}
@@ -423,7 +440,7 @@ body.homeon .hdock{display:block}body.cell .hdock{display:none!important}.hdock>
 .mini .ic{width:38px;height:38px;font-size:16px}.mini .mt{display:flex;flex-direction:column;gap:2px;min-width:0;flex-shrink:0;max-width:46%}
 .mini .mt b{font-size:14.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mini .mt b span{font-weight:600;margin-left:6px}.mini small{font-size:12.5px;font-weight:600}
 .msp{flex:1;height:34px;min-width:40px}.mup{width:22px;height:22px;color:var(--t-3);flex-shrink:0}
-.tabs{display:grid;grid-template-columns:repeat(2,1fr);gap:2px;padding:5px;border-radius:999px}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;padding:5px;border-radius:999px}
 .tabs button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:7px 0 6px;border-radius:999px;color:var(--t-3);font-size:11.5px;font-weight:650}.tabs button svg{width:24px;height:24px}.tabs button.on{background:rgba(255,255,255,.1);color:var(--pa);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
 .dsheet.pg{z-index:13;left:0;right:0;top:env(safe-area-inset-top);bottom:0;width:auto;height:auto!important;max-height:none!important;transform:none!important;border-radius:0;background:var(--s-home);box-shadow:none;transition:none;padding-bottom:var(--dockh,170px)}
 .dsheet.pg .dgrab,.dsheet.pg #wlClose,.dsheet.pg #discClose,.dsheet.pg #setClose{display:none}
@@ -540,9 +557,10 @@ html.th-light .chdown{background:rgba(255,255,255,.7);border-color:rgba(0,0,0,.0
     <button data-t="mk"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21l6-7 4 4 9-10"/><path d="M17 8h6v6"/></svg>Markets</button>
     
     
-    <button data-t="menu"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M6 9h16M6 14h16M6 19h16"/></svg>Menu</button>
+    <button data-t="learn"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l11-5 11 5-11 5z"/><path d="M8 13.5V19c0 1.5 2.7 3 6 3s6-1.5 6-3v-5.5"/><path d="M25 11v6"/></svg>Learn</button><button data-t="menu"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M6 9h16M6 14h16M6 19h16"/></svg>Menu</button>
   </nav>
 </div>
+<div class="dsheet learnsheet" id="learnS"><div class="lhead"><button class="lback" id="learnBack" hidden aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button><b id="learnTitle">Learn</b></div><div class="lbody" id="learnBody"></div></div>
 <div class="dsheet discsheet" id="discS"><div class="dgrab"></div><div class="dhead"><b>Explore</b><button class="dx" id="discClose" aria-label="Close"><svg class="tic" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M7 7l14 14M21 7 7 21"/></svg></button></div>
 <div class="stabs" id="expTabs"><button data-v="mk">Markets</button><button data-v="oc">On-chain</button><i class="stab-ul"></i></div><div class="res exres" id="expRes"></div><div class="ocwrap" id="ocWrap"><div class="dtabs" id="discTabs"><button data-k="trending">🔥 Trending</button><button data-k="new">New pairs</button><button data-k="gainers">Gainers</button><button data-k="losers">Losers</button><button data-k="volume">Top volume</button></div>
 <div class="dchips" id="discNets"></div>

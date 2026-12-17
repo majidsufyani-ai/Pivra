@@ -3,6 +3,7 @@ import { mountDrawingUI } from './drawui';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
 import { Indicators, DEFS, DEF, divergences, hexA, type Inst, type Def, type Out } from './indicators';
 import { backtest, type BTResult } from './backtest';
+import { PATTERNS, scene, findPatterns, drawScene, TOPICS, KIND_TXT, CANDLE_INTRO, LESSON_NOTE, type Pattern } from './learn';
 import { Flow, Liquidations, FearGreed, cum as flowCum, money as flowMoney } from './flow';
 import { compile, run, guessPane, PSError, COLORS as PS_COLORS, type PSProgram, type PSRunOpts } from './pscript';
 import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone, isContainer, mountGrid } from './layout';
@@ -773,8 +774,8 @@ function paintMini() {
     + `<path d="M1,36 L${pts.join(' L')} L117,36 Z" fill="url(#mspg)"/><polyline points="${pts.join(' ')}" fill="none" stroke="${col}" stroke-width="1.6" vector-effect="non-scaling-stroke"/><circle cx="${last[0]}" cy="${last[1]}" r="2.6" fill="${col}"/>`;
 }
 // ---- bottom tabs: Markets · Watchlist · Discover · Menu (the last three reuse their sheets as full pages) ----
-let tab: 'mk' | 'wl' | 'disc' | 'menu' = 'mk';
-const PAGES = ['wlS', 'discS', 'setS'];
+let tab: 'mk' | 'wl' | 'disc' | 'menu' | 'learn' = 'mk';
+const PAGES = ['wlS', 'discS', 'setS', 'learnS'];
 /** tab pages switch instantly: no sheet slide-down when a page is left */
 function closePages() {
   for (const id of PAGES) { const el = $(id); if (!el.classList.contains('pg')) continue; el.style.transition = 'none'; el.classList.remove('pg', 'open'); void el.offsetHeight; setTimeout(() => { el.style.transition = ''; }, 60); }
@@ -788,6 +789,7 @@ function setTab(t: typeof tab) {
   wlLive(false); clearInterval(discTimer);
   if (t === 'wl') { wlEdit = false; $('wlMenu').classList.remove('show'); $('wlForm').classList.remove('show'); $('wlS').classList.add('pg', 'open'); renderWl(); wlLive(true); }
   else if (t === 'disc') { $('discS').classList.add('pg', 'open'); setExp(expView); }
+  else if (t === 'learn') { $('learnS').classList.add('pg', 'open'); learnView('home'); }
   else if (t === 'menu') { paintThemes(); renderLayout(); $('setS').classList.add('pg', 'open'); menuSub(''); }
   else { renderHome(); if (hListKind() === 'wl') wlLive(true); }
   paintBanner();
@@ -1159,6 +1161,73 @@ async function renderDisc(quiet = false) {
   } catch { if (my === discReq && !quiet) box.innerHTML = '<div class="empty">Could not reach the DEX data service — try again</div>'; }
 }
 function openDisc() { openSheet('discS'); setExp(expView); }
+// ================= Learn: lessons with scenes drawn by our own renderer =================
+const CDL_COL = { bull: '#089981', bear: '#f23645', neutral: '#ff9800' } as const;
+{
+  const d: Def = {
+    id: 'cdl', name: 'Candlestick Patterns', short: 'Candles', desc: 'Marks classic candlestick patterns on the chart — green below for bullish, red above for bearish, orange for indecision', pane: false, hideInputs: true,
+    inputs: [{ k: 'p', label: `Pattern (0 = all, 1–${PATTERNS.length} = one)`, def: 0, min: 0, max: PATTERNS.length, step: 1 }],
+    lines: ['Bullish', 'Bearish', 'Indecision'], colors: [CDL_COL.bull, CDL_COL.bear, CDL_COL.neutral],
+    calc(b, [only]) {
+      const out: Out = []; out.mks = findPatterns(b, Math.round(only)).map(({ i, p }) => ({ i, v: p.kind === 'bull' ? b[i].l : b[i].h, up: p.kind === 'bull', col: CDL_COL[p.kind], text: p.short, pos: p.kind === 'bull' ? 'below' as const : 'above' as const }));
+      return out;
+    },
+  };
+  DEFS.push(d); DEF[d.id] = d;
+}
+let learnTok = 0;
+const isDarkUi = () => theme !== 'light';
+function learnView(v: string) {
+  const tok = ++learnTok, body = $('learnBody'); body.scrollTop = 0;
+  const back = $('learnBack'); back.hidden = v === 'home'; back.dataset.to = v === 'candles' ? 'home' : 'candles';
+  if (v === 'home') {
+    $('learnTitle').textContent = 'Learn';
+    body.innerHTML = `<p class="lintro">Learn technical analysis step by step — every example is drawn live on Pivra's own charts.</p>`
+      + TOPICS.map(t => `<button class="ltopic${t.ready ? '' : ' soon'}" ${t.ready ? `data-lv="${t.id}"` : 'disabled'}><span class="lt"><b>${t.name}</b><small>${t.desc}</small></span>${t.ready ? `<em>${PATTERNS.length} lessons</em>` : '<em class="sn">Soon</em>'}</button>`).join('');
+    return;
+  }
+  if (v === 'candles') {
+    $('learnTitle').textContent = 'Candlestick patterns';
+    body.innerHTML = `<p class="lintro">${CANDLE_INTRO}</p><div class="lgrid">`
+      + PATTERNS.map((p, k) => `<button class="lcard" data-lv="p:${k}"><canvas></canvas><b>${p.name}</b><small class="k-${p.kind}">${KIND_TXT[p.kind]} · ${p.n} candle${p.n > 1 ? 's' : ''}</small></button>`).join('') + '</div>';
+    body.querySelectorAll<HTMLCanvasElement>('.lcard canvas').forEach((cv, k) => { const p = PATTERNS[k], sc = scene(p); drawScene(cv, p, sc, { upto: sc.bars.length - 1, hl: true, arrow: false, dark: isDarkUi() }); });
+    return;
+  }
+  const k = +v.slice(2), p = PATTERNS[k]; if (!p) return;
+  $('learnTitle').textContent = p.name;
+  body.innerHTML = `<div class="lscene"><canvas id="lcv"></canvas><button class="lreplay" id="lReplay" aria-label="Replay"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/></svg></button></div>`
+    + `<div class="lkind k-${p.kind}">${KIND_TXT[p.kind]} · ${p.n} candle${p.n > 1 ? 's' : ''}</div>`
+    + `<section class="lsec"><h4>What it looks like</h4><p>${p.look}</p></section><section class="lsec"><h4>What it means</h4><p>${p.means}</p></section>`
+    + `<section class="lsec"><h4>How to confirm it</h4><p>${p.confirm}</p></section><section class="lsec warn"><h4>Common mistake</h4><p>${p.mistake}</p></section>`
+    + `<p class="lnote">${LESSON_NOTE}</p><button class="ltry" data-try="${k}">Find ${p.name} on the chart</button>`
+    + `<div class="lnav">${k > 0 ? `<button data-lv="p:${k - 1}">‹ ${PATTERNS[k - 1].name}</button>` : '<span></span>'}${k < PATTERNS.length - 1 ? `<button data-lv="p:${k + 1}">${PATTERNS[k + 1].name} ›</button>` : ''}</div>`;
+  playScene(p, tok);
+  $('lReplay').addEventListener('click', () => playScene(p, ++learnTok));
+}
+/** the candles appear one by one; the pattern lights up, then the move that followed is drawn */
+function playScene(p: Pattern, tok: number) {
+  const cv = document.getElementById('lcv') as HTMLCanvasElement | null; if (!cv) return;
+  const sc = scene(p), end = sc.bars.length - 1, patEnd = sc.at + p.n - 1; let i = 0;
+  const step = () => {
+    if (tok !== learnTok || !cv.isConnected) return;
+    drawScene(cv, p, sc, { upto: i, hl: i >= patEnd, arrow: i >= end, dark: isDarkUi() });
+    if (i >= end) return;
+    const wait = i === patEnd ? 1300 : 320; i++; setTimeout(step, wait);
+  };
+  step();
+}
+function tryPattern(k: number) {
+  setTab('mk'); hideHome();
+  for (const x of [...inds.list]) if (x.id === 'cdl') inds.remove(x.u);
+  const u = inds.add('cdl'); inds.update(u, { inp: [k + 1] });
+  toast(`${PATTERNS[k].name} is marked on the chart`);
+}
+$('learnBody').addEventListener('click', e => {
+  const el = e.target as HTMLElement, t = el.closest<HTMLElement>('[data-try]'); if (t) { tryPattern(+t.dataset.try!); return; }
+  const v = el.closest<HTMLElement>('[data-lv]'); if (v) learnView(v.dataset.lv!);
+});
+$('learnBack').addEventListener('click', () => learnView($('learnBack').dataset.to || 'home'));
+
 // ================= Explore: the market at a glance (cards, movers, trending on-chain); "On-chain" is the full DEX discovery =================
 let expView: 'mk' | 'oc' = store.get<string>('expv', 'mk') === 'oc' ? 'oc' : 'mk', expMove: 'up' | 'dn' | 'vol' = 'up', expReq = 0, expTrend: DexPool[] = [];
 const EXP_COINS = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP'];
