@@ -1,14 +1,15 @@
 /** Small logo of the exchange (DEX) a pool trades on, e.g. Raydium, PumpSwap, Uniswap.
  *  Tries a few spellings of the DEX id, remembers the one that worked, and falls back to a lettered badge. */
 const BASE = 'https://dd.dexscreener.com/ds-data/dexes/';
-const KEY = 'pivra_dxi2';
+const KEY = 'pivra_dxi3';
 let known: Record<string, string> = {};
 try { known = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* ignore */ }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(known)); } catch { /* full */ } };
 
 function candidates(id: string): string[] {
   const a = id.toLowerCase(), b = a.replace(/[^a-z0-9]/g, ''), c = a.split(/[-_]/)[0], d = a.replace(/[-_](v\d+|clmm|cpmm|amm|dlmm|dbc|damm.*|launchlab|pro|solana|bsc|base|ethereum|arbitrum|polygon|avalanche|robinhood|infinity).*$/, '');
-  return [...new Set([a, b, d, d.replace(/[^a-z0-9]/g, ''), c])].filter(Boolean);
+  // the family name first (raydium-clmm → raydium, pump-fun → pumpfun): unknown names get a '?' picture, not an error
+  return [...new Set([d.replace(/[^a-z0-9]/g, ''), d, a, b, c])].filter(Boolean);
 }
 const hue = (s: string) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
 const letter = (id: string, name: string) =>
@@ -20,7 +21,6 @@ const letter = (id: string, name: string) =>
   known[id] = ''; save(); img.outerHTML = letter(id, img.alt);
 };
 (window as any).__dxOk = (img: HTMLImageElement) => {
-  if (img.naturalWidth && img.naturalWidth <= 64) { (window as any).__dxNext(img); return; } // the '?' placeholder for unknown DEXs
   const id = img.dataset.dx!, n = candidates(id)[+(img.dataset.i || 0)];
   if (known[id] !== n) { known[id] = n; save(); }
 };
