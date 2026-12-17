@@ -59,6 +59,31 @@ async function bn(path: string) {
   }
   throw err;
 }
+/** today's opening price (00:00 UTC) per symbol, like TradingView's daily change; fetched once per UTC day */
+const dayOpen: Record<string, number> = {};
+let dayKey = '', dayBusy = false;
+function loadDayOpens(syms: string[]) {
+  const today = new Date().toISOString().slice(0, 10);
+  if (dayKey !== today) {
+    for (const k in dayOpen) delete dayOpen[k];
+    dayKey = today;
+    try { const c = JSON.parse(localStorage.getItem('pivra_dayopen') || 'null'); if (c?.d === today) Object.assign(dayOpen, c.o); } catch { /* none */ }
+  }
+  const need = syms.filter(s => !(s in dayOpen));
+  if (!need.length || dayBusy) return;
+  dayBusy = true;
+  (async () => {
+    for (let k = 0; k < need.length; k += 100) {
+      try {
+        const j: any[] = await bn(`/ticker/tradingDay?type=MINI&symbols=${encodeURIComponent(JSON.stringify(need.slice(k, k + 100)))}`);
+        for (const t of j) if (+t.openPrice > 0) dayOpen[t.symbol] = +t.openPrice;
+      } catch { for (const s of need.slice(k, k + 100)) if (!(s in dayOpen)) dayOpen[s] = 0; }
+    }
+    try { localStorage.setItem('pivra_dayopen', JSON.stringify({ d: dayKey, o: dayOpen })); } catch { /* full */ }
+    dayBusy = false;
+  })();
+}
+const dOpen = (sym: string, fallback: number) => (dayKey === new Date().toISOString().slice(0, 10) && dayOpen[sym] > 0) ? dayOpen[sym] : fallback;
 const binance: Source = {
   id: 'binance', name: 'Binance', tfs: new Set(ALL_TFS),
   async info(sym) {
@@ -72,14 +97,15 @@ const binance: Source = {
   },
   async tickers() {
     const j = await bn(`/ticker/24hr?type=MINI`); const out: Record<string, Tick> = {};
-    for (const t of j) if (+t.quoteVolume > 0) out[t.symbol] = { c: +t.lastPrice, o: +t.openPrice, v: +t.quoteVolume };
+    for (const t of j) if (+t.quoteVolume > 0) out[t.symbol] = { c: +t.lastPrice, o: dOpen(t.symbol, +t.openPrice), v: +t.quoteVolume };
+    loadDayOpens(Object.keys(out).filter(s => /(USDT|USDC|FDUSD)$/.test(s)));
     return out;
   },
   streamKlines(sym, tf, onBar, onStatus) {
     return liveSocket(BN_WS.map(h => `${h}/ws/${sym.toLowerCase()}@kline_${tf}`), null, null, d => { const k = d.k; if (k) onBar({ t: k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c, v: +k.v }); }, onStatus);
   },
   streamTicker(sym, onTick) {
-    return liveSocket(BN_WS.map(h => `${h}/ws/${sym.toLowerCase()}@miniTicker`), null, null, d => { if (d && d.s) onTick({ c: +d.c, o: +d.o, v: +d.q }); });
+    return liveSocket(BN_WS.map(h => `${h}/ws/${sym.toLowerCase()}@miniTicker`), null, null, d => { if (d && d.s) onTick({ c: +d.c, o: dOpen(d.s, +d.o), v: +d.q }); });
   },
   streamTrades(sym, onTrade) {
     return liveSocket(BN_WS.map(h => `${h}/ws/${sym.toLowerCase()}@aggTrade`), null, null, d => { if (d && d.p) onTrade(+d.p, +d.q, +d.T, d.m ? -1 : 1); });

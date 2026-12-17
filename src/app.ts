@@ -2137,7 +2137,7 @@ function paintSymData() {
   const k = symKey, t = tickers[k], q = isDex(k) ? 'USD' : quoteOf(k), rows: [string, string][] = [];
   const top = topList.findIndex(c => c.s === nameOf(k)), cap = top >= 0 ? topList[top].m : 0;
   if (cap) rows.push(['Market cap', '$' + fmtBig(cap)], ['Rank', '#' + (top + 1)]);
-  if (t) rows.push(['Volume (24h)', fmtBig(t.v) + ' ' + q], ['Open (24h)', fmtW(t.o) + ' ' + q]);
+  if (t) rows.push(['Volume (24h)', fmtBig(t.v) + ' ' + q], ['Open', fmtW(t.o) + ' ' + q]);
   const day = symRange === '1D' && symPts.length > 1 ? symPts : [];
   if (day.length) rows.push(["Day's range", `${fmtW(Math.min(...day.map(b => b.l)))} — ${fmtW(Math.max(...day.map(b => b.h)))}`]);
   const yr = symDaily.slice(-365); if (yr.length > 30) rows.push(['52-week range', `${fmtW(Math.min(...yr.map(b => b.l)))} — ${fmtW(Math.max(...yr.map(b => b.h)))}`]);
