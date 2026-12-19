@@ -13,10 +13,10 @@ const UP = {
 // seconds a saved copy counts as fresh; older copies are still served at once while a new one is fetched
 function ttl(src, path) {
   if (src === 'gt') {
-    if (/\/ohlcv\//.test(path)) return 20;
+    if (/\/ohlcv\//.test(path)) return 60;
     if (/\/trades/.test(path)) return 10;
     if (/\/info|\/dexes|^\/networks(\?|$)/.test(path)) return 86400;
-    return 30;
+    return 60;
   }
   if (src === 'ds') return 15;
   if (src === 'cg') return 60;
@@ -26,29 +26,24 @@ const MAX_STALE = 6 * 3600e3, MAX_ITEMS = 20000;
 const mem = new Map();  // key -> { t, body, hits }
 const live = new Map(); // key -> Promise
 
-// GeckoTerminal's keyless API allows ~30 calls a minute per IP: keep under it, and let calls a user is
-// waiting on go before background refreshes.
-const GT_CAP = 26, gtTimes = [], gtQueue = [];
-function gtPump() {
+// GeckoTerminal's keyless API allows only ~10 calls a minute per IP. The server never queues behind that limit:
+// a call a user is waiting on goes out at once if a slot is free, otherwise the server answers 503 at once and the
+// app asks GeckoTerminal itself (with the user's own allowance). Background refreshes use only spare slots.
+const GT_CAP = 9, BG_CAP = 5, gtTimes = [];
+let gtCoolUntil = 0;
+function gtTake(bg) {
   const now = Date.now();
   while (gtTimes.length && now - gtTimes[0] > 60e3) gtTimes.shift();
-  while (gtQueue.length && gtTimes.length < GT_CAP) {
-    gtQueue.sort((a, b) => a.bg - b.bg);
-    gtTimes.push(Date.now()); gtQueue.shift().go();
-  }
-  if (gtQueue.length) setTimeout(gtPump, Math.max(200, 60e3 - (now - gtTimes[0]) + 20));
+  if (now < gtCoolUntil) return false;
+  if (gtTimes.length >= (bg ? BG_CAP : GT_CAP)) return false;
+  gtTimes.push(now); return true;
 }
-const gtSlot = bg => new Promise(go => { gtQueue.push({ bg: bg ? 1 : 0, go }); gtPump(); });
-let gtCoolUntil = 0;
 
 async function upstream(src, url, bg) {
-  if (src === 'gt') {
-    if (bg && Date.now() < gtCoolUntil) throw new Error('cooling');
-    await gtSlot(bg);
-  }
+  if (src === 'gt' && !gtTake(bg)) return { status: 503, body: '{"error":"busy"}' };
   const r = await fetch(url, { headers: { accept: 'application/json', 'user-agent': 'Pivra/1.0' }, signal: AbortSignal.timeout(15000) });
   const body = await r.text();
-  if (src === 'gt' && r.status === 429) gtCoolUntil = Date.now() + 20e3;
+  if (src === 'gt' && r.status === 429) { gtCoolUntil = Date.now() + 30e3; return { status: 503, body: '{"error":"busy"}' }; }
   return { status: r.status, body };
 }
 
@@ -76,7 +71,7 @@ http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
   const u = new URL(req.url, 'http://x');
   const m = u.pathname.match(/^\/(gt|ds|rc|gp|cg)(\/.*)$/);
-  if (!m) return send(res, 200, JSON.stringify({ ok: true, name: 'pivra-data', items: mem.size, gtLastMin: gtTimes.length, queued: gtQueue.length }), 0);
+  if (!m) return send(res, 200, JSON.stringify({ ok: true, name: 'pivra-data', items: mem.size, gtLastMin: gtTimes.length, cooling: Date.now() < gtCoolUntil }), 0);
   const [, src, path] = m;
   const key = src + path + u.search, url = UP[src] + path + u.search;
   const hit = mem.get(key);
@@ -94,11 +89,8 @@ http.createServer(async (req, res) => {
   }
 }).listen(process.env.PORT || 8080, () => console.log('pivra-data listening'));
 
-// keep the most watched lists warm, so the first user of the minute never waits either
-const WARM = ['solana', 'eth', 'bsc', 'base'].map(n => `/networks/${n}/trending_pools?page=1&include=base_token,quote_token,dex`);
+// forget items nobody asked for again within an hour
 setInterval(() => {
-  for (const p of WARM) pull('gt' + p, 'gt', UP.gt + p, true).catch(() => {});
-  // items people actually open get refreshed ahead of time; forget items nobody asked for in an hour
   const now = Date.now();
   for (const [k, v] of mem) if (now - v.t > 3600e3 && v.hits < 2) mem.delete(k);
-}, 30e3);
+}, 60e3);

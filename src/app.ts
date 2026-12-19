@@ -17,7 +17,7 @@ import { compile, run, guessPane, PSError, COLORS as PS_COLORS, type PSProgram, 
 import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone, isContainer, mountGrid } from './layout';
 import { dOpen, parseTf as psParseTf, bucketStart as psBucket, SRC } from './sources';
 import { idxSetup, makeIndexSource, INDEX_LIST, isCapIndex, IDX_SCALE } from './indices';
-import { dexTrades, dsChain, dexTokenInfo, type DexTrade, type TokenInfo } from './sources';
+import { gtNewView, dexTrades, dsChain, dexTokenInfo, type DexTrade, type TokenInfo } from './sources';
 import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, dexDiscover, dexDiscoverCached, dexPrices, chainDexes, onDiscFresh, type DexPool, type DiscKind, type Win } from './sources';
 
 let lastErr = '';
@@ -210,6 +210,7 @@ async function load() {
   const my = ++req; closeWs();
   $('load').style.display = 'grid'; $('load').innerHTML = '<i class="ldbar"></i>';
   const key = state.symbol, { src, sym } = cur();
+  if (isDex(key)) { gtNewView(); const dp0 = DEX_POOLS[key]; if (dp0) { $('symTxt').textContent = dp0.base + 'USD'; $('symLogo').innerHTML = logo(dp0.base, 'ic sm', imgOf(key)); } }
   if (!canTf(src, state.tf)) { toast(`${tfLabel(state.tf)} is not available on ${src.name} — showing 1H`); state.tf = '1h'; store.set('tf', '1h'); saveTf(); renderTfs(); }
   const dp = DEX_POOLS[key]; $('lgEx').textContent = isDex(key) ? `· ${dp?.dex || 'DEX'} · ${chainName(parseSym(key).sym.split(':')[0])}` : '· ' + src.name;
   try {
@@ -217,7 +218,10 @@ async function load() {
     const m = meta[key];
     if (isDex(key)) $('lgEx').textContent = `· ${DEX_POOLS[key]?.dex || 'DEX'} · ${chainName(sym.split(':')[0])}`;
     $('symTxt').textContent = m.base + m.quote; $('symLogo').innerHTML = logo(m.base, 'ic sm', imgOf(key)); document.title = `${m.base} · Pivra`;
-    const ck = key + '|' + state.tf, cached = isDex(key) ? barCache.get(ck) : undefined;
+    const ck = key + '|' + state.tf;
+    let cached = isDex(key) ? barCache.get(ck) : undefined;
+    // a DEX chart opened before comes back at once from the device (up to 10 minutes old); live polling brings it up to date
+    if (isDex(key) && !cached) try { const c = JSON.parse(localStorage.getItem('pivra_bc_' + ck) || 'null'); if (c && Date.now() - c.t < 600000) { cached = c; barCache.set(ck, c); } } catch { /* none */ }
     let j = cached && Date.now() - cached.t < 600000 ? cached.b : await loadBars(src, sym, state.tf); if (my !== req) return;
     if (isDex(key) && j.length < 3 && state.tf !== '1m') {
       // a brand-new pair has almost no history on big timeframes: drop to 1-minute candles
@@ -230,7 +234,7 @@ async function load() {
       if (p > 0) { const ms = tfMs(state.tf); j = [{ t: Math.floor(Date.now() / ms) * ms, o: p, h: p, l: p, c: p, v: 0 }]; toast('No trades recorded yet — the chart fills in as trades come'); }
     }
     if (!j.length) throw new Error('no candles from ' + src.name);
-    if (isDex(key) && !cached) barCache.set(key + '|' + state.tf, { t: Date.now(), b: j });
+    if (isDex(key) && !cached) { const v = { t: Date.now(), b: j }; barCache.set(ck, v); try { localStorage.setItem('pivra_bc_' + ck, JSON.stringify({ t: v.t, b: j.slice(-500) })); } catch { /* full */ } }
     chart.pricePrecision = m.pp;
     chart.setAxisFactor(isCapIndex(parseSym(key).sym) && key.startsWith('IDX:') ? IDX_SCALE : 1);
     chart.setData(j, tfMs(state.tf));
@@ -241,6 +245,12 @@ async function load() {
       chart.showRange(from, last);
     }
     $('load').style.display = 'none'; loadFails = 0;
+    // shown from the saved copy: fetch the latest candles behind it and add the ones that are newer
+    if (cached && Date.now() - cached.t > 60000) loadBars(src, sym, state.tf).then(nb => {
+      if (my !== req || !nb.length) return;
+      const v = { t: Date.now(), b: nb }; barCache.set(ck, v); try { localStorage.setItem('pivra_bc_' + ck, JSON.stringify({ t: v.t, b: nb.slice(-500) })); } catch { /* full */ }
+      const lastT = chart.bars[chart.bars.length - 1]?.t ?? 0; for (const b of nb) if (b.t >= lastT) chart.update(b);
+    }).catch(() => {});
     openWs(my); paintLegend(null); paintPrice(); applyAxis(); cmpAll();
   } catch (e: any) {
     lastErr = (e && e.message) || String(e);
@@ -2326,9 +2336,13 @@ const symBarCache = new Map<string, { t: number; b: Bar[] }>();
 async function symBars(k: string, tfs: string[]): Promise<Bar[]> {
   const { src, sym } = parseSym(k);
   const tf = tfs.find(t => canTf(src, t)) ?? tfs[tfs.length - 1];
-  const ck = k + '|' + tf, c = symBarCache.get(ck);
+  const ck = k + '|' + tf; let c = symBarCache.get(ck);
+  // a coin opened before shows its saved line at once (up to 10 minutes old) while a fresh one is fetched
+  if (!c) try { const j = JSON.parse(localStorage.getItem('pivra_sb_' + ck) || 'null'); if (j && Date.now() - j.t < 600000) { c = j; symBarCache.set(ck, j); } } catch { /* none */ }
   if (c && Date.now() - c.t < 60000) return c.b;
-  const b = await src.klines(sym, tf); symBarCache.set(ck, { t: Date.now(), b }); return b;
+  const fresh = src.klines(sym, tf).then(b => { const v = { t: Date.now(), b }; symBarCache.set(ck, v); try { localStorage.setItem('pivra_sb_' + ck, JSON.stringify({ t: v.t, b: b.slice(-400) })); } catch { /* full */ } return b; });
+  if (c) { fresh.then(() => { if (symKey === k) { if (tfs.includes('1d') && tfs.length === 1) loadSymDaily(); else loadSymRange(true); } }).catch(() => {}); return c.b; }
+  return fresh;
 }
 const coinName = (k: string) => isDex(k) ? (DEX_POOLS[k]?.base ?? nameOf(k)) : (topList.find(c => c.s === nameOf(k))?.n ?? nameOf(k));
 let symKey = '', symRange: SymRange = '1D', symPts: Bar[] = [], symScrub = -1, symTab: 'ov' | 'mk' | 'sf' | 'tr' | 'hd' = 'ov', symDaily: Bar[] = [], symReq = 0;
@@ -2342,7 +2356,7 @@ function openSym(k: string) {
     s.animate([{ transform: 'translateY(100%)' }, { transform: 'translateY(0)' }], { duration: 440, easing: SHEET_EASE });
     d.animate([{ opacity: 0 }, { opacity: .45 }], { duration: 440, easing: SHEET_EASE, fill: 'forwards' });
   } else d.style.opacity = '.45';
-  loadSymRange(); loadSymDaily();
+  loadSymRange().then(loadSymDaily);
 }
 function closeSym(anim = true) {
   const s = $('symS'), d = $('symDim'); if (!s.classList.contains('open')) return;
@@ -2388,9 +2402,9 @@ function symChartSvg() {
     + (symScrub < 0 ? `<circle cx="${W}" cy="${Y(cl[cl.length - 1])}" r="4" fill="${col}"/>` : '') + `</svg>`;
 }
 const symFail: Bar[] = [];
-async function loadSymRange() {
+async function loadSymRange(keep = false) {
   const my = ++symReq, r = SYM_RANGES.find(x => x.id === symRange)!;
-  symPts = []; paintSymChart();
+  if (!keep) { symPts = []; paintSymChart(); }
   try {
     const b = await symBars(symKey, r.tfs); if (my !== symReq) return;
     const now = Date.now(), from = r.id === 'YTD' ? new Date(new Date().getFullYear(), 0, 1).getTime() : now - r.span;
@@ -2481,7 +2495,7 @@ $('symS').addEventListener('click', e => {
   else if (el.closest('[data-pw]')) { pulseW = el.closest<HTMLElement>('[data-pw]')!.dataset.pw as Win; paintSymData(); }
   else if (st && st !== symTab) { symTab = st; renderSymBody(); }
   else if (el.closest('[data-sfgo]')) { symTab = 'sf'; renderSymBody(); }
-  else if (sm && sm !== symKey) { symKey = sm; symPts = []; symDaily = []; symTab = 'ov'; renderSymHead(); renderSymBody(); loadSymRange(); loadSymDaily(); $('symBody').scrollTop = 0; }
+  else if (sm && sm !== symKey) { symKey = sm; symPts = []; symDaily = []; symTab = 'ov'; renderSymHead(); renderSymBody(); loadSymRange().then(loadSymDaily); $('symBody').scrollTop = 0; }
 });
 $('symDim').addEventListener('click', () => closeSym());
 // touch the line chart: the header shows the price and time under the finger

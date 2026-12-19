@@ -447,13 +447,19 @@ async function gtSlot(bg: boolean) {
     await sleep(Math.max(250, 60000 - (now - gtTimes[gtTimes.length - cap]) + 50));
   }
 }
+// the chart the user looks at now: candle calls queued for a chart they already left are dropped, not sent
+let gtView = 0;
+export const gtNewView = () => { gtView++; };
 function gtGet(url: string, bg = false): Promise<any> {
   const live = gtLive.get(url); if (live) return live;
+  const view = gtView, chart = /\/ohlcv\//.test(url);
   const run = (async () => {
     // the data server holds one shared copy for all users and does its own pacing, so no slot is needed there
     if (edgeUrl(url)) { try { return await edgeJson(url); } catch (e: any) { if (e?.final) throw new Error('HTTP 404 from api.geckoterminal.com'); } }
     for (let k = 0; ; k++) {
+      if (chart && !bg && view !== gtView) throw new Error('left this chart');
       await gtSlot(bg);
+      if (chart && !bg && view !== gtView) { gtTimes.pop(); throw new Error('left this chart'); }
       try { return await getDirect(url); }
       catch (e: any) {
         const m = String(e?.message ?? e), busy = /HTTP 429/.test(m) || /Failed to fetch|NetworkError|Load failed/i.test(m);
