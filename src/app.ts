@@ -19,6 +19,7 @@ import { dOpen, parseTf as psParseTf, bucketStart as psBucket, SRC } from './sou
 import { idxSetup, makeIndexSource, INDEX_LIST, isCapIndex, IDX_SCALE } from './indices';
 import { liveTrades, liveRecent } from './live';
 import { gtNewView, dexTrades, dsChain, dexTokenInfo, type DexTrade, type TokenInfo } from './sources';
+import { aggregateBars } from './sources';
 import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, dexDiscover, dexDiscoverCached, dexPrices, chainDexes, onDiscFresh, type DexPool, type DiscKind, type Win } from './sources';
 
 let lastErr = '';
@@ -204,6 +205,9 @@ $('logBtn').addEventListener('click', () => { scaleSt.m = scaleSt.m === 'log' ? 
 
 /** shimmer placeholder rows — Pivra never shows a 'Loading' word */
 const SKEL = (n = 8) => '<div class="skl">' + '<div class="skr"><i></i><b></b><u></u></div>'.repeat(n) + '</div>';
+// which coin's candles the chart holds right now (empty while a new coin's candles are loading): a price feed may
+// only move candles of its own coin, never the previous coin's while the next one loads
+let chartSym = '', chartMs = 0;
 const barCache = new Map<string, { t: number; b: any[] }>();
 // candles kept on the device for a month: a coin opened again shows at once and only the newest candles are fetched.
 // When the device's storage is full, the copies used longest ago make room.
@@ -222,7 +226,14 @@ function keepBars(k: string, v: { t: number; b: any[] }) {
 var rpOn = false;
 async function load() {
   if (rpOn) rpQuit(false);
-  const my = ++req; closeWs(); chartSym = '';
+  const my = ++req; closeWs();
+  // a bigger timeframe of the same coin is shown at once, built from the candles already on screen; the full
+  // history replaces it a moment later
+  const pk = state.symbol, prevMs = chartMs, nt = parseTf(state.tf);
+  if (chartSym === pk && nt && prevMs && nt.ms > prevMs && nt.ms % prevMs === 0 && chart.bars.length > 1) {
+    try { const ab = aggregateBars(nt, chart.bars.slice()); if (ab.length > 1) { chart.setData(ab, nt.ms); chartMs = nt.ms; } } catch { /* the normal load below */ }
+  }
+  chartSym = '';
   $('load').style.display = 'grid'; $('load').innerHTML = '<i class="ldbar"></i>';
   const key = state.symbol, { src, sym } = cur();
   if (isDex(key)) { gtNewView(); const dp0 = DEX_POOLS[key]; if (dp0) { $('symTxt').textContent = dp0.base + 'USD'; $('symLogo').innerHTML = logo(dp0.base, 'ic sm', imgOf(key)); } }
@@ -252,7 +263,7 @@ async function load() {
     if (isDex(key) && !cached) { const v = { t: Date.now(), b: j }; barCache.set(ck, v); keepBars('pivra_bc2_' + ck, v); }
     chart.pricePrecision = m.pp;
     chart.setAxisFactor(isCapIndex(parseSym(key).sym) && key.startsWith('IDX:') ? IDX_SCALE : 1);
-    chart.setData(j, tfMs(state.tf)); chartSym = key;
+    chart.setData(j, tfMs(state.tf)); chartSym = key; chartMs = tfMs(state.tf);
     try { indLegend(-1); } catch { /* legend not ready yet */ }
     if (pendingRange != null) {
       const bars = chart.bars, last = bars[bars.length - 1].t, r = pendingRange; pendingRange = null;
@@ -689,9 +700,6 @@ $('res').addEventListener('click', e => {
 $('veil').addEventListener('click', () => { if (document.querySelector('#dText.open,#dPick.open')) return; closeSheets(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); else if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); openSheet('srch'); } });
 function pick(s: string, remote = false) { hideHome(); if (split && !remote) split.openOnActive(s); if (s === state.symbol) return; if (CELL && !remote) parent.postMessage({ pv: 'sym', s }, '*'); saveTf(); setTimeout(wlStar, 0); setTimeout(eyePeers, 0); state.symbol = s; chartSym = ''; store.set('symbol', s); if (tfBy[s] && parseTf(tfBy[s])) { state.tf = tfBy[s]; store.set('tf', state.tf); } drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
-// which coin's candles the chart holds right now (empty while a new coin's candles are loading): a price feed may
-// only move candles of its own coin, never the previous coin's while the next one loads
-let chartSym = '';
 function subTicker() {
   if (stopTick) stopTick();
   lastTrade = { p: 0, t: 0 };   // the previous symbol's last trade must not leak into the new one

@@ -1,7 +1,7 @@
 import type { Bar } from './engine';
 import { edgeJson, edgeUrl, ownBars, OWN_NETS } from './edge';
 import { alphaOf, alphaNow, alphaKlines, ALPHA_TF } from './alpha';
-import { liveTrades, liveOk } from './live';
+import { liveTrades, liveOk, liveRecent } from './live';
 import { markEstablished, setMarket } from './safety';
 
 /** One exchange's public market data, in a common shape. All endpoints are public: no keys, no accounts. */
@@ -641,6 +641,8 @@ async function gkBars(sym: string, tf: string, end?: number, limit = 1000, bg = 
   }
   return out.length > 5000 ? out.slice(-5000) : out;
 }
+// pools and timeframes Pivra's own engine has served in full before: worth waiting a moment for
+const OWN_OK = new Set<string>();
 async function gkBarsRaw(sym: string, tf: string, end?: number, limit = 1000, bg = false): Promise<Bar[]> {
   const { net, addr } = gtSym(sym);
   // a coin Binance Alpha also lists: candles straight from Binance (instant, and down to one second)
@@ -652,11 +654,12 @@ async function gkBarsRaw(sym: string, tf: string, end?: number, limit = 1000, bg
   const gtUrl = `${GKT}/networks/${net}/pools/${addr}/ohlcv/${unit}?aggregate=${agg}&limit=${limit}&currency=usd${end ? `&before_timestamp=${Math.floor(end / 1000)}` : ''}`;
   // Pivra's own engine first: candles built straight from the chain's swaps. If it has not answered with enough
   // history within 1.5 s (or cannot read this pool), the old path starts too and whichever is usable first is used.
+  const ok = OWN_OK.has(`${net}:${addr}:${tf}`);
   const own = ownBars(net, addr, tf, DEX_POOLS[`DEX:${net}:${addr}`]?.token ?? '', limit, end ? Math.floor(end / 1000) : undefined)
-    .then(o => { const n = o?.data?.attributes?.ohlcv_list?.length ?? 0; if (limit > 3 ? n >= 2 && o?.meta?.covered : n >= 1) return o; throw new Error('own: not enough'); });
+    .then(o => { const n = o?.data?.attributes?.ohlcv_list?.length ?? 0; if (limit > 3 ? n >= 2 && o?.meta?.covered : n >= 1) { if (limit > 3) OWN_OK.add(`${net}:${addr}:${tf}`); return o; } throw new Error('own: not enough'); });
   own.catch(() => {});
   let j: any;
-  try { j = await Promise.race([own, new Promise((_, no) => setTimeout(() => no(new Error('slow')), 1500))]); }
+  try { j = await Promise.race([own, new Promise((_, no) => setTimeout(() => no(new Error('slow')), ok ? 1500 : 0))]); }
   catch {
     const gt = gtGet(gtUrl, bg); gt.catch(() => {});
     try { j = await firstOk([own, gt]); }
@@ -668,7 +671,10 @@ async function gkBarsRaw(sym: string, tf: string, end?: number, limit = 1000, bg
 // one-second candles for a coin Alpha does not list: built from the pool's latest trades (recent seconds only)
 async function secBars(net: string, addr: string, end?: number): Promise<Bar[]> {
   if (end) return [];
-  const tr = (await dexTrades(net, addr)).filter(x => x.t > 0 && x.price > 0).sort((a, b) => a.t - b.t);
+  const hist = await Promise.race([dexTrades(net, addr).catch(() => [] as DexTrade[]), new Promise<DexTrade[]>(r => setTimeout(() => r([]), 1500))]);
+  const seen = new Set<string>(), tr: DexTrade[] = [];
+  for (const x of [...liveRecent(net, addr), ...hist]) { if (x.tx && seen.has(x.tx)) continue; seen.add(x.tx); if (x.t > 0 && x.price > 0) tr.push(x); }
+  tr.sort((a, b) => a.t - b.t);
   const out: Bar[] = [];
   for (const x of tr) {
     const t = Math.floor(x.t / 1000) * 1000, last = out[out.length - 1];
@@ -759,6 +765,8 @@ export function baseFor(src: Source, id: string): string | null {
   return best ? best.id : null;
 }
 export const canTf = (src: Source, id: string) => baseFor(src, id) !== null;
+/** candles of a bigger timeframe built from smaller ones */
+export const aggregateBars = (tf: Tf, base: Bar[]) => aggregate(tf, base);
 function aggregate(tf: Tf, base: Bar[]): Bar[] {
   const out: Bar[] = []; let cur: Bar | null = null;
   for (const b of base) {
