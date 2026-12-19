@@ -816,7 +816,7 @@ function paintHCards(on: boolean) {
   let cards = '';
   if (dom) {
     const bd = dom.caps.BTC ? dom.caps.BTC / dom.total * 100 : 0, ed = dom.caps.ETH ? dom.caps.ETH / dom.total * 100 : 0;
-    cards += `<button class="xcard" data-s="IDX:TOTAL"><span class="xt">${logo('TOTAL')}Crypto market cap</span><span class="xv">$${capTB(dom.total)}</span><span class="xs">Top 200 coins</span></button>`;
+    cards += `<button class="xcard" data-s="IDX:TOTAL"><span class="xt">${logo('TOTAL')}Market cap</span><span class="xv">$${capTB(dom.total)}</span><span class="xs">Top 200 coins</span></button>`;
     if (bd) cards += `<button class="xcard" data-s="IDX:BTC.D"><span class="xt">${logo('BTC.D')}Dominance</span><span class="xv">BTC ${bd.toFixed(1)}%</span><span class="xs">ETH ${ed.toFixed(1)}% · others ${(100 - bd - ed).toFixed(1)}%</span></button>`;
   }
   for (const b of EXP_COINS) {
@@ -1572,7 +1572,7 @@ function renderExplore() {
   let cards = '';
   if (dom) {
     const bd = dom.caps.BTC ? dom.caps.BTC / dom.total * 100 : 0, ed = dom.caps.ETH ? dom.caps.ETH / dom.total * 100 : 0;
-    cards += card('Crypto market cap', logo('TOTAL'), '$' + capTB(dom.total), '<span class="xs">Top 200 coins</span>');
+    cards += card('Market cap', logo('TOTAL'), '$' + capTB(dom.total), '<span class="xs">Top 200 coins</span>');
     if (bd) cards += card('Dominance', logo('BTC.D'), `BTC ${bd.toFixed(1)}%`, `<span class="xs">ETH ${ed.toFixed(1)}% · others ${(100 - bd - ed).toFixed(1)}%</span>`);
   }
   for (const b of EXP_COINS) {
