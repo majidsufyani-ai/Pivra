@@ -711,7 +711,7 @@ export const dex: Source = {
       cur = { ...b }; onBar(b);
     };
     const stopPoll = pollKlines(() => gkBars(sym, tf, undefined, 3, true), put, onStatus, every);
-    const stopLive = livePrice(net, addr, DEX_POOLS[pk]?.token ?? '', () => DEX_POOLS[pk]?.price ?? 0, x => {
+    const apply = (x: { t: number; price: number; usd: number }) => {
       if (!(x.price > 0) || !T) return;
       const t = bucketStart(T, x.t);
       if (cur && t < cur.t) return;
@@ -719,7 +719,15 @@ export const dex: Source = {
       cur = c && c.t === t ? { t, o: c.o, h: Math.max(c.h, x.price), l: Math.min(c.l, x.price), c: x.price, v: c.v + x.usd } : { t, o: c ? c.c : x.price, h: Math.max(x.price, c ? c.c : x.price), l: Math.min(x.price, c ? c.c : x.price), c: x.price, v: x.usd };
       if (c && t > c.t && t - c.t <= 600 * T.ms) for (let g = c.t + T.ms; g < t; g += T.ms) onBar({ t: g, o: c.c, h: c.c, l: c.c, c: c.c, v: 0 });
       liveT = t; onBar({ ...cur }); onStatus('live');
-    });
+    };
+    // candle history from the data service lags a few minutes behind: rebuild those minutes from the latest trades at
+    // once (whole candles only; the oldest one in the list may be missing its start), then the live feed carries on
+    let caught = false, held: { t: number; price: number; usd: number }[] = [];
+    dexTrades(net, addr).then(tr => {
+      const s = tr.filter(x => x.t > 0 && x.price > 0).sort((a, z) => a.t - z.t);
+      if (T && s.length > 1) { const first = bucketStart(T, s[0].t); for (const x of s) if (bucketStart(T, x.t) > first) apply(x); }
+    }).catch(() => {}).finally(() => { caught = true; for (const x of held) apply(x); held = []; });
+    const stopLive = livePrice(net, addr, DEX_POOLS[pk]?.token ?? '', () => DEX_POOLS[pk]?.price ?? 0, x => { if (caught) apply(x); else held.push(x); });
     return () => { stopPoll(); stopLive(); };
   },
   // price every 10 s from DexScreener; GeckoTerminal only if DexScreener does not have the pool
