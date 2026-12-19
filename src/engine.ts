@@ -357,9 +357,14 @@ export class Chart {
   }
 
   // ---------- rendering ----------
+  /** pixel ratio forced for a sharp snapshot (0 = the screen's own) */
+  private forceDpr = 0;
+  /** draw the chart at k× pixels right now (for a shared image); call endHiRes() afterwards */
+  hiRes(k: number) { this.forceDpr = k; this.resize(); this.render(); }
+  endHiRes() { this.forceDpr = 0; this.resize(); }
   private resize() {
     const r = this.el.getBoundingClientRect();
-    this.dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+    this.dpr = this.forceDpr || Math.max(1, Math.min(3, window.devicePixelRatio || 1));
     this.w = Math.max(50, Math.floor(r.width));
     this.h = Math.max(50, Math.floor(r.height));
     for (const c of [this.base, this.top]) { c.width = Math.round(this.w * this.dpr); c.height = Math.round(this.h * this.dpr); }

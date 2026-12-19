@@ -34,16 +34,19 @@ export async function buildChartImage(): Promise<{ blob: Blob; name: string; tit
   const light = d.documentElement.classList.contains('th-light');
   const bg = light ? '#ffffff' : v('--bg', '#0b0f14'), ink = v('--t-hi', light ? '#12141a' : '#e8edf3'), mute = v('--t-5', '#8a94a3');
   const pa = '#7b6cff', up = v('--up', '#0a9f77'), dn = v('--dn', '#e5384c');
-  const k = Math.min(2, Math.max(1, (d.defaultView ?? window).devicePixelRatio || 1));
+  // sharp image: the chart is redrawn at 3× (2× on wide screens) just for the picture, whatever the screen's own density
+  const k = r.width > 1000 ? 2 : 3, ch = ((d.defaultView ?? window) as any).__chart;
+  try { ch?.hiRes?.(k); } catch { /* draw what is on screen */ }
   const W = Math.round(r.width), headH = 64, footH = 34, H = Math.round(r.height) + headH + footH;
   const c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k);
-  const g = c.getContext('2d')!; g.scale(k, k);
+  const g = c.getContext('2d')!; g.scale(k, k); g.imageSmoothingQuality = 'high';
   g.fillStyle = bg; g.fillRect(0, 0, W, H);
   // the chart: every canvas layer, where it sits on screen
   for (const cv of Array.from(host.querySelectorAll('canvas'))) {
     const b = cv.getBoundingClientRect(); if (!b.width || !b.height || getComputedStyle(cv).display === 'none') continue;
     try { g.drawImage(cv, b.left - r.left, b.top - r.top + headH, b.width, b.height); } catch { /* tainted layer */ }
   }
+  try { ch?.endHiRes?.(); } catch { /* back to screen density */ }
   // a very faint grey Pivra mark in the middle of the chart
   const wm = light ? '#6b7280' : '#9ca3af', wa = light ? 0.06 : 0.07;
   const ms = Math.min(W, r.height) * 0.16;
