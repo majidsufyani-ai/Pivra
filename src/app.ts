@@ -20,6 +20,7 @@ import { idxSetup, makeIndexSource, INDEX_LIST, isCapIndex, IDX_SCALE } from './
 import { liveTrades, liveRecent } from './live';
 import { gtNewView, dexTrades, dsChain, dexTokenInfo, type DexTrade, type TokenInfo } from './sources';
 import { aggregateBars } from './sources';
+import { txShow, txInit } from './txpanel';
 import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, dexDiscover, dexDiscoverCached, dexPrices, chainDexes, onDiscFresh, type DexPool, type DiscKind, type Win } from './sources';
 
 let lastErr = '';
@@ -106,6 +107,7 @@ const pairOf: Record<string, { base: string; quote: string }> = {};
 const idxNames: Record<string, string> = {};
 
 const chart = new Chart($('chart'));
+txInit();
 
 // ---------- background shade: white → TradingView's dark (#161a25), chosen by the user ----------
 const hex = (c: string) => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
@@ -263,7 +265,7 @@ async function load() {
     if (isDex(key) && !cached) { const v = { t: Date.now(), b: j }; barCache.set(ck, v); keepBars('pivra_bc2_' + ck, v); }
     chart.pricePrecision = m.pp;
     chart.setAxisFactor(isCapIndex(parseSym(key).sym) && key.startsWith('IDX:') ? IDX_SCALE : 1);
-    chart.setData(j, tfMs(state.tf)); chartSym = key; chartMs = tfMs(state.tf);
+    chart.setData(j, tfMs(state.tf)); chartSym = key; chartMs = tfMs(state.tf); txShow(key);
     try { indLegend(-1); } catch { /* legend not ready yet */ }
     if (pendingRange != null) {
       const bars = chart.bars, last = bars[bars.length - 1].t, r = pendingRange; pendingRange = null;
