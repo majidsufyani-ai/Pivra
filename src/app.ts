@@ -870,7 +870,10 @@ function toggleMenu(id: string, btn: HTMLElement, right: boolean) {
   m.style.top = r.bottom + 6 + 'px';
   if (right) { m.style.right = Math.max(8, innerWidth - r.right) + 'px'; m.style.left = 'auto'; }
   else { m.style.left = Math.max(8, r.left - 4) + 'px'; m.style.right = 'auto'; }
-  m.style.maxHeight = Math.max(180, innerHeight - r.bottom - 20) + 'px';
+  // stop above the floating bars at the bottom (mini chart, banner, tabs); the list scrolls inside itself
+  let floor = innerHeight - 12;
+  for (const d of document.querySelectorAll<HTMLElement>('.hdock>*')) { const b = d.getBoundingClientRect(); if (b.height > 0 && b.top > r.bottom + 40 && getComputedStyle(d).visibility !== 'hidden' && +getComputedStyle(d).opacity > 0) floor = Math.min(floor, b.top - 10); }
+  m.style.maxHeight = Math.max(160, floor - r.bottom - 6) + 'px';
   m.hidden = false; m.scrollTop = 0;
 }
 document.addEventListener('pointerdown', e => {
