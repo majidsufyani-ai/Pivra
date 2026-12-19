@@ -269,10 +269,26 @@ function openWs(my: number) {
     if (my !== req) return;
     // candle snapshots lag the trade stream a little: keep the newest trade price so the candle doesn't jump back
     const last = chart.bars[chart.bars.length - 1];
-    if (last && b.t === last.t && Date.now() - lastTrade.t < 3000 && lastTrade.p) b = { ...b, c: lastTrade.p, h: Math.max(b.h, lastTrade.p), l: Math.min(b.l, lastTrade.p) };
+    if (last && b.t === last.t && Date.now() - lastTrade.t < (src.id === 'dex' ? 8000 : 3000) && lastTrade.p) b = { ...b, c: lastTrade.p, h: Math.max(b.h, last.h, lastTrade.p), l: Math.min(b.l, src.id === 'dex' ? last.l : b.l, lastTrade.p) };
     chart.update(b); if (!crossOn) paintLegend(null);
   },
     st => { if (my !== req) return; setStatus(st); if (st === 'err') dropped = true; else if (dropped) { dropped = false; refresh(); } });
+  // on-chain pools have no public trade stream: move the live candle with the pool price every 3 s,
+  // while the full candles (volume included) still come in every minute
+  if (src.id === 'dex') {
+    const iv = window.setInterval(async () => {
+      if (my !== req) { clearInterval(iv); return; }
+      if (document.hidden || rpOn) return;
+      const p = (await dexPrices([sym]).catch(() => ({} as Record<string, { c: number }>)))[sym]?.c;
+      const last = chart.bars[chart.bars.length - 1], tf = parseTf(state.tf);
+      if (!p || my !== req || !last || !tf) return;
+      const s = bucketStart(tf, Date.now());
+      const b = s > last.t ? { t: s, o: last.c, h: Math.max(last.c, p), l: Math.min(last.c, p), c: p, v: 0 }
+        : { ...last, c: p, h: Math.max(last.h, p), l: Math.min(last.l, p) };
+      lastTrade = { p, t: Date.now() };
+      chart.update(b); if (!crossOn) paintLegend(null);
+    }, 3000);
+  }
 }
 function setStatus(c: string) { $('dot').className = 'dot ' + c; }
 
