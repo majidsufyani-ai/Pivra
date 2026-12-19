@@ -36,7 +36,7 @@ const mem = new Map();  // key -> { t, body, hits }
 // and only refreshed in the background. Restarts and updates keep everything.
 const DISK = path.join(process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.DATA_DIR || '/tmp/pivra-data', 'candles');
 try { fs.mkdirSync(DISK, { recursive: true }); } catch { /* read-only: memory only */ }
-const isCandles = (src, p) => src === 'gt' && /\/ohlcv\//.test(p);
+const isCandles = (src, p) => src === 'gt' && (/\/ohlcv\//.test(p) || /trending_pools|new_pools/.test(p));
 const fileOf = key => path.join(DISK, crypto.createHash('sha1').update(key).digest('hex') + '.json');
 // a history page: every candle in it ended before the page's set time, which is in the past
 const settled = key => { const m = /before_timestamp=(\d+)/.exec(key); return !!m && +m[1] * 1000 < Date.now() - 60e3; };
@@ -136,5 +136,18 @@ async function discover() {
 }
 setTimeout(discover, 5000);
 setInterval(discover, 10 * 60e3);
+// every network's trending list is kept ready, so no one ever opens a network the server has not read yet:
+// one list every 20 seconds from the spare allowance, each refreshed when older than 10 minutes
+const NETS = ['solana', 'robinhood', 'bsc', 'eth', 'base', 'pulsechain', 'elysium', 'polygon_pos', 'ink', 'ton', 'hyperevm', 'xrpl', 'avax', 'arc', 'sui-network', 'starknet-alpha', 'cro', 'arbitrum', 'monad', 'near', 'tron', 'hyperliquid', 'hedera-hashgraph', 'world-chain', 'sonic', 'algorand', 'optimism', 'stable', 'opbnb', 'linea', 'plasma', 'cardano', 'berachain', 'mantle', 'sei-evm', 'zksync', 'megaeth', 'aptos', 'unichain', 'abstract', 'beam', 'celo', 'scroll', 'flow-evm', 'apechain', 'stacks', 'katana', 'soneium', 'icp', 'tlos', 'manta-pacific', 'injective', 'cfx', 'metis', 'merlin-chain', 'movement', 'fuse'];
+const LISTS = ['/networks/trending_pools?page=1&include=base_token,quote_token,dex', ...NETS.map(n => `/networks/${n}/trending_pools?page=1&include=base_token,quote_token,dex`)];
+let li = 0;
+setInterval(() => {
+  for (let k = 0; k < LISTS.length; k++) {
+    const p = LISTS[li++ % LISTS.length], key = 'gt' + p, have = mem.get(key) ?? (() => { const d = diskGet(key); if (d) { const v = { t: d.t, body: d.body, hits: 2 }; mem.set(key, v); return v; } return null; })();
+    if (have && Date.now() - have.t < 10 * 60e3) continue;
+    pull(key, 'gt', UP.gt + p, true).then(() => { const v = mem.get(key); if (v) v.hits = Math.max(v.hits, 2); }).catch(() => {});
+    return;
+  }
+}, 20e3);
 // a chain whose list could not be read (busy source) is tried again every 2 minutes
 setInterval(() => { const w = recorderStatus().watching; if (['eth', 'base', 'bsc'].some(n => !w[n]) || !solStatus().watching) discover(); }, 2 * 60e3);
