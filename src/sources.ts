@@ -509,6 +509,11 @@ function discToDisk(path: string, raw: any) {
       .sort((a, z) => a[1] - z[1]).slice(0, keys.length - 14).forEach(([k]) => localStorage.removeItem(k));
   } catch { /* storage full or off */ }
 }
+function gtPeek(path: string): DexPool[] | null {
+  let hit = discCache.get(path);
+  if (!hit) { const d = discFromDisk(path); if (d) { discCache.set(path, d); hit = d; } }
+  return hit ? hit.v : null;
+}
 async function gtList(path: string): Promise<DexPool[]> {
   let hit = discCache.get(path);
   if (!hit) { const d = discFromDisk(path); if (d) { discCache.set(path, d); hit = d; } }
@@ -538,16 +543,32 @@ export async function chainDexes(net: string): Promise<{ id: string; name: strin
   try { localStorage.setItem(k, JSON.stringify({ t: Date.now(), v })); } catch { /* full */ }
   return v;
 }
+/** what can be shown at once from lists already on the device (null when nothing is) */
+export function dexDiscoverCached(kind: DiscKind, net: string, win: Win, dexes: string[] = []): DexPool[] | null {
+  let any = false;
+  const peek = (path: string) => { const v = gtPeek(path); if (v) any = true; return v ?? []; };
+  const out = discRank(kind, net, win, dexes, peek);
+  return any ? out : null;
+}
 export async function dexDiscover(kind: DiscKind, net: string, win: Win, bg = false, dexes: string[] = []): Promise<DexPool[]> {
   discBg = bg;
+  const lists = new Map<string, DexPool[]>();
+  const base = net === 'all' ? '/networks' : `/networks/${net}`, only = net !== 'all' && dexes.length ? new Set(dexes) : null;
+  const paths = kind === 'new' ? [`${base}/new_pools?page=1`]
+    : [`${base}/trending_pools?page=1`, ...(only && only.size <= 3 ? [...only].map(d => `${base}/dexes/${d}/pools?sort=${kind === 'trending' ? 'h24_tx_count_desc' : 'h24_volume_usd_desc'}&page=1`) : [])];
+  // all lists at once (the queue spaces them out), the main list's failure is an error, a DEX list's is not
+  await Promise.all(paths.map((pa, i) => gtList(pa).then(v => { lists.set(pa, v); }, e => { if (i === 0) throw e; lists.set(pa, []); })));
+  return discRank(kind, net, win, dexes, pa => lists.get(pa) ?? []);
+}
+function discRank(kind: DiscKind, net: string, win: Win, dexes: string[], get: (path: string) => DexPool[]): DexPool[] {
   const base = net === 'all' ? '/networks' : `/networks/${net}`, only = net !== 'all' && dexes.length ? new Set(dexes) : null;
   const pick = (a: DexPool[]) => only ? a.filter(p => only.has(p.dexId ?? '')) : a;
-  if (kind === 'new') return pick(await gtList(`${base}/new_pools?page=1`));
+  if (kind === 'new') return pick(get(`${base}/new_pools?page=1`));
   // a chain's list holds only 20 pools: for up to 3 chosen DEXs also take each DEX's own busiest pools (one call each, cached)
   const extra = only && only.size <= 3
-    ? (await Promise.all([...only].map(d => gtList(`${base}/dexes/${d}/pools?sort=${kind === 'trending' ? 'h24_tx_count_desc' : 'h24_volume_usd_desc'}&page=1`).catch(() => [] as DexPool[])))).flat()
+    ? [...only].flatMap(d => get(`${base}/dexes/${d}/pools?sort=${kind === 'trending' ? 'h24_tx_count_desc' : 'h24_volume_usd_desc'}&page=1`))
     : [];
-  const pools = uniq([...pick(await gtList(`${base}/trending_pools?page=1`)), ...extra]);
+  const pools = uniq([...pick(get(`${base}/trending_pools?page=1`)), ...extra]);
   if (kind === 'trending') {
     // Pivra's trending cannot be bought: ranked by how many different wallets trade it and real volume;
     // pools with almost no liquidity, or volume far beyond their liquidity (wash trading), are left out

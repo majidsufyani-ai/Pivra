@@ -16,7 +16,7 @@ import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone, isContainer
 import { dOpen, parseTf as psParseTf, bucketStart as psBucket, SRC } from './sources';
 import { idxSetup, makeIndexSource, INDEX_LIST, isCapIndex, IDX_SCALE } from './indices';
 import { dexTrades, type DexTrade } from './sources';
-import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, dexDiscover, dexPrices, chainDexes, onDiscFresh, type DexPool, type DiscKind, type Win } from './sources';
+import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, dexDiscover, dexDiscoverCached, dexPrices, chainDexes, onDiscFresh, type DexPool, type DiscKind, type Win } from './sources';
 
 let lastErr = '';
 const $ = (id: string) => document.getElementById(id)!;
@@ -1385,10 +1385,15 @@ function discMarks() {
   store.set('disc', disc);
 }
 async function renderDisc(quiet = false) {
-  discMarks(); const my = ++discReq, box = $('discRes');
-  if (!quiet) box.innerHTML = '<div class="empty">Loading…</div>';
+  discMarks(); const my = ++discReq, box = $('discRes'), bg = quiet;
+  if (!quiet) {
+    // show at once whatever is already on the device; the fresh list replaces it when it arrives
+    const now = dexDiscoverCached(disc.k, disc.net, disc.w, chosenDex());
+    box.innerHTML = now && now.length ? now.slice(0, 60).map(discRow).join('') : '<div class="empty">Loading…</div>';
+    if (now && now.length) quiet = true;
+  }
   try {
-    const list = (await dexDiscover(disc.k, disc.net, disc.w, quiet, chosenDex())).slice(0, 60);
+    const list = (await dexDiscover(disc.k, disc.net, disc.w, bg, chosenDex())).slice(0, 60);
     if (my !== discReq) return; const y = box.scrollTop;
     box.innerHTML = list.length ? list.map(discRow).join('') : `<div class="empty">${chosenDex().length ? 'Nothing from the chosen DEXs right now — pick more DEXs or All DEXs' : 'Nothing here right now'}</div>`;
     if (quiet) box.scrollTop = y;
