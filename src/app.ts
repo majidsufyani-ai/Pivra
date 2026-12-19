@@ -2,7 +2,8 @@ import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
 import { TOOL } from './drawings';
 import { dexIcon } from './dexicon'
-import { shareChart } from './share';
+import { shareChart } from './share'
+import { DEX_GROUPS, expandDex } from './dexgroups';
 import { checkSafety, safetyOf, onSafety, canCheck, shortAddr, type Report as SfReport } from './safety';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
 import { Indicators, DEFS, DEF, divergences, hexA, type Inst, type Def, type Out } from './indicators';
@@ -1350,15 +1351,18 @@ function paintSide() {
 }
 
 // ================= Discover (on-chain): trending, new pairs, gainers, losers, top volume =================
-const DISC_NETS: [string, string][] = [['all', 'All chains'], ['solana', 'Solana'], ['eth', 'Ethereum'], ['bsc', 'BNB Chain'], ['base', 'Base'], ['arbitrum', 'Arbitrum'], ['ton', 'TON'], ['tron', 'Tron'], ['sui-network', 'Sui'], ['polygon_pos', 'Polygon'], ['avax', 'Avalanche'], ['hyperevm', 'HyperEVM']];
+const DISC_NETS: [string, string][] = [['all', 'All chains'], ['solana', 'Solana'], ['eth', 'Ethereum'], ['bsc', 'BNB Chain'], ['base', 'Base'], ['arbitrum', 'Arbitrum'], ['ton', 'TON'], ['tron', 'Tron'], ['sui-network', 'Sui'], ['polygon_pos', 'Polygon'], ['avax', 'Avalanche'], ['hyperevm', 'HyperEVM'], ['robinhood', 'Robinhood']];
 const disc = store.get<{ k: DiscKind; net: string; w: Win; dex?: Record<string, string[]> }>('disc', { k: 'trending', net: 'all', w: 'h24' });
 disc.dex ??= {};
-const chosenDex = () => disc.net === 'all' ? [] : disc.dex![disc.net] ?? [];
+const chosenDex = () => { if (disc.net === 'all') return []; const v = disc.dex![disc.net] ?? [], g = DEX_GROUPS[disc.net]; return g ? v.filter(k => g.some(x => x.k === k)) : v; };
+const dexArgs = () => { const e = expandDex(disc.net, chosenDex()); return [e.ids, e.main] as const; };
 // DEX chips of the chosen chain: "All DEXs" + each DEX, the ones seen most in our lists first; several can be chosen
 let dexChipReq = 0;
 async function renderDexChips() {
   const box = $('discDex'), net = disc.net, my = ++dexChipReq;
   if (net === 'all') { box.innerHTML = ''; return; }
+  const grp = DEX_GROUPS[net];
+  if (grp) { const on = new Set(chosenDex()); box.innerHTML = `<button data-d="" class="${on.size ? '' : 'on'}">All DEXs</button>` + grp.map(d => `<button data-d="${esc(d.k)}" class="${on.has(d.k) ? 'on' : ''}">${dexIcon(d.ic, d.n)}${esc(d.n)}</button>`).join(''); return; }
   const list = await chainDexes(net).catch(() => [] as { id: string; name: string }[]); if (my !== dexChipReq) return;
   const seen: Record<string, number> = {}; for (const p of Object.values(DEX_POOLS)) if (p.net === net && p.dexId) seen[p.dexId] = (seen[p.dexId] ?? 0) + 1;
   const known = new Set(list.map(d => d.id)); for (const p of Object.values(DEX_POOLS)) if (p.net === net && p.dexId && !known.has(p.dexId)) { known.add(p.dexId); list.push({ id: p.dexId, name: p.dex || p.dexId }); }
@@ -1388,12 +1392,12 @@ async function renderDisc(quiet = false) {
   discMarks(); const my = ++discReq, box = $('discRes'), bg = quiet;
   if (!quiet) {
     // show at once whatever is already on the device; the fresh list replaces it when it arrives
-    const now = dexDiscoverCached(disc.k, disc.net, disc.w, chosenDex());
+    const now = dexDiscoverCached(disc.k, disc.net, disc.w, ...dexArgs());
     box.innerHTML = now && now.length ? now.slice(0, 60).map(discRow).join('') : '<div class="empty">Loading…</div>';
     if (now && now.length) quiet = true;
   }
   try {
-    const list = (await dexDiscover(disc.k, disc.net, disc.w, bg, chosenDex())).slice(0, 60);
+    const list = (await dexDiscover(disc.k, disc.net, disc.w, bg, ...dexArgs())).slice(0, 60);
     if (my !== discReq) return; const y = box.scrollTop;
     box.innerHTML = list.length ? list.map(discRow).join('') : `<div class="empty">${chosenDex().length ? 'Nothing from the chosen DEXs right now — pick more DEXs or All DEXs' : 'Nothing here right now'}</div>`;
     if (quiet) box.scrollTop = y;
