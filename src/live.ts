@@ -88,10 +88,13 @@ function solFeed(pool: string, token: string, refUsd: () => number, emit: (t: De
     const bal = (list: any[], sign: number) => { for (const b of list ?? []) { if (b.owner === who) continue; const k = b.owner + '|' + b.mint, x = d.get(k) ?? { owner: b.owner, mint: b.mint, amt: 0 }; x.amt += sign * (+(b.uiTokenAmount?.uiAmountString ?? 0) || 0); d.set(k, x); } };
     bal(tx.meta.preTokenBalances, -1); bal(tx.meta.postTokenBalances, 1);
     // the pool's vault of the coin: owned by the pool if it can be told apart, else the biggest move of that coin
-    const tokRows = [...d.values()].filter(x => x.mint === token && x.amt !== 0);
+    // the coin: the one given, or (opened from a link before its details arrived) the mint that is not SOL or a dollar coin
+    const mint = token || [...d.values()].filter(x => x.amt !== 0 && x.mint !== WSOL && !SOL_STABLE.has(x.mint)).sort((a, z) => Math.abs(z.amt) - Math.abs(a.amt))[0]?.mint;
+    if (!mint) return;
+    const tokRows = [...d.values()].filter(x => x.mint === mint && x.amt !== 0);
     const vb = tokRows.find(x => x.owner === pool) ?? tokRows.sort((a, z) => Math.abs(z.amt) - Math.abs(a.amt))[0];
     if (!vb) return;
-    const qRow = [...d.values()].filter(x => x.owner === vb.owner && x.mint !== token && x.amt !== 0).sort((a, z) => Math.abs(z.amt) - Math.abs(a.amt))[0];
+    const qRow = [...d.values()].filter(x => x.owner === vb.owner && x.mint !== mint && x.amt !== 0).sort((a, z) => Math.abs(z.amt) - Math.abs(a.amt))[0];
     let dq = 0, qMint = '';
     if (qRow) { dq = qRow.amt; qMint = qRow.mint; }
     else { const i = keys.indexOf(pool); if (i >= 0) { dq = ((tx.meta.postBalances?.[i] ?? 0) - (tx.meta.preBalances?.[i] ?? 0)) / 1e9; qMint = WSOL; } } // bonding curves hold plain SOL
