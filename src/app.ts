@@ -4,7 +4,7 @@ import { TOOL } from './drawings';
 import { dexIcon, dexLetter, chainIcon } from './dexicon'
 import { shareChart } from './share'
 import { DEX_ORDER, groupsFor, buildGroups, expandDex, icFor } from './dexgroups';
-import { checkSafety, safetyOf, onSafety, canCheck, shortAddr, type Report as SfReport } from './safety';
+import { checkSafety, safetyOf, onSafety, canCheck, shortAddr, setLinks, type Report as SfReport } from './safety';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
 import { Indicators, DEFS, DEF, divergences, hexA, type Inst, type Def, type Out } from './indicators';
 import { backtest, type BTResult } from './backtest';
@@ -2789,7 +2789,7 @@ function pulseHtml(k: string) {
   const tile = (t: string, v: string, note = '', warn = false) => `<div class="ptile${warn ? ' warn' : ''}"><span>${t}</span><b>${v}</b>${note ? `<small>${note}</small>` : ''}</div>`;
   const tiles = `<div class="ptiles">${tile('Liquidity', p.liq ? '$' + fmtBig(p.liq) : '—', thin ? 'Thin — price moves fast' : p.liq ? 'Pool depth' : '', thin)}${tile('Market cap', p.mcap ? '$' + fmtBig(p.mcap) : st?.fdv ? '$' + fmtBig(st.fdv) : '—', p.mcap ? '' : st?.fdv ? 'Fully diluted' : '')}${tile('Age', st?.created ? ageOf(st.created) : '—', st?.created && Date.now() - st.created < 864e5 ? 'Brand new' : '')}</div>`;
   const tok = p.token || '', ti = tok ? tokenInfo[p.net + ':' + tok] : null;
-  if (tok && ti === undefined) { tokenInfo[p.net + ':' + tok] = null; void dexTokenInfo(p.net, tok).then(v => { tokenInfo[p.net + ':' + tok] = v; if (symKey === k) paintSymData(); }); }
+  if (tok && ti === undefined) { tokenInfo[p.net + ':' + tok] = null; void dexTokenInfo(p.net, tok).then(v => { tokenInfo[p.net + ':' + tok] = v; if (v) setLinks(p.net, tok, !!(v.web.length || v.x || v.tg || v.dc)); if (symKey === k) paintSymData(); }); }
   const links: string[] = [];
   if (ti) {
     for (const u of ti.web) links.push(`<a class="plink" href="${esc(u)}" target="_blank" rel="noopener">${LINK_IC.web}<span>${esc(u.replace(/^https?:\/\/(www\.)?/, '').replace(/\/.*$/, ''))}</span></a>`);
