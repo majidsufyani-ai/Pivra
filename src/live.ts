@@ -30,7 +30,9 @@ async function nativeUsd(net: string): Promise<number> {
 }
 const rpc = (net: string, method: string, params: unknown[]) => fetch(HTTP[net], { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(8000) }).then(r => r.json()).then(j => { if (j.error) throw new Error(j.error.message); return j.result; });
 
-interface Feed { subs: Set<(t: DexTrade) => void>; recent: DexTrade[]; stop: () => void; ok: boolean }
+/** a price move of a pool: the price after it and the dollars that changed hands */
+export interface LivePx { t: number; price: number; usd: number }
+interface Feed { subs: Set<(t: DexTrade) => void>; psubs: Set<(p: LivePx) => void>; recent: DexTrade[]; stop: () => void; ok: boolean; vault: boolean; need?: () => void }
 const feeds = new Map<string, Feed>();
 
 /** the latest live trades of a pool (newest first), while a feed is running */
@@ -38,18 +40,36 @@ export const liveRecent = (net: string, pool: string) => feeds.get(net + ':' + p
 
 /** follow a pool's trades as they happen; `refUsd` is the pool's last known USD price, used when the quote coin's
  *  price is not known directly. Returns a function that stops following. */
-export function liveTrades(net: string, pool: string, token: string, refUsd: () => number, onTrade: (t: DexTrade) => void): () => void {
-  if (!liveOk(net, pool)) return () => {};
+function feedOf(net: string, pool: string, token: string, refUsd: () => number): Feed {
   const key = net + ':' + pool;
   let f = feeds.get(key);
   if (!f) {
-    const feed: Feed = { subs: new Set(), recent: [], stop: () => {}, ok: true };
-    const emit = (t: DexTrade) => { feed.recent.unshift(t); if (feed.recent.length > 300) feed.recent.length = 300; for (const s of feed.subs) s(t); };
-    feed.stop = net === 'solana' ? solFeed(pool, token, refUsd, emit) : evmFeed(net, pool, token, refUsd, emit);
+    const feed: Feed = { subs: new Set(), psubs: new Set(), recent: [], stop: () => {}, ok: true, vault: false };
+    const px = (p: LivePx) => { for (const s of feed.psubs) s(p); };
+    // a trade also moves the price, unless the pool's vaults already give every price move sooner
+    const emit = (t: DexTrade) => { feed.recent.unshift(t); if (feed.recent.length > 300) feed.recent.length = 300; for (const s of feed.subs) s(t); if (!feed.vault) px({ t: t.t, price: t.price, usd: t.usd }); };
+    if (net === 'solana') {
+      // the trade feed (one extra call per trade, for wallets) runs only for the trades list, or when the vaults can't be read
+      let a: (() => void) | null = null;
+      feed.need = () => { if (!a) a = solFeed(pool, token, refUsd, emit); };
+      const b = solVaults(pool, token, refUsd, px, ok => { feed.vault = ok; if (!ok && feed.psubs.size) feed.need?.(); });
+      feed.stop = () => { a?.(); b(); };
+    } else feed.stop = evmFeed(net, pool, token, refUsd, emit, px);
     feeds.set(key, feed); f = feed;
   }
-  f.subs.add(onTrade);
-  return () => { const g = feeds.get(key); if (!g) return; g.subs.delete(onTrade); if (!g.subs.size) { g.stop(); feeds.delete(key); } };
+  return f;
+}
+function release(key: string) { const g = feeds.get(key); if (g && !g.subs.size && !g.psubs.size) { g.stop(); feeds.delete(key); } }
+export function liveTrades(net: string, pool: string, token: string, refUsd: () => number, onTrade: (t: DexTrade) => void): () => void {
+  if (!liveOk(net, pool)) return () => {};
+  const f = feedOf(net, pool, token, refUsd); f.subs.add(onTrade); f.need?.();
+  return () => { f.subs.delete(onTrade); release(net + ':' + pool); };
+}
+/** every price move of a pool as soon as the chain has it (for the live candle) */
+export function livePrice(net: string, pool: string, token: string, refUsd: () => number, onPx: (p: LivePx) => void): () => void {
+  if (!liveOk(net, pool)) return () => {};
+  const f = feedOf(net, pool, token, refUsd); f.psubs.add(onPx);
+  return () => { f.psubs.delete(onPx); release(net + ':' + pool); };
 }
 
 // a WebSocket that reconnects after a drop until stopped
@@ -111,7 +131,84 @@ function solFeed(pool: string, token: string, refUsd: () => number, emit: (t: De
   });
 }
 
-function evmFeed(net: string, pool: string, token: string, refUsd: () => number, emit: (t: DexTrade) => void): () => void {
+// ---------- Solana: the pool's own vaults, read as they change ----------
+// Every swap changes the pool's two vaults (the coin and SOL / a dollar coin). Subscribing to those two accounts at the
+// earliest stage the network offers ('processed') gives each new price straight from the balances, with no second
+// call: price = quote vault / coin vault, volume = the change of the quote vault. Launch curves keep both reserves in
+// one account. Pool kinds read: PumpSwap, pump.fun curves, Raydium AMM v4 and Raydium CPMM; others use the trade feed.
+const P_SWAP = 'pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA', P_FUN = '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P';
+const P_RAY4 = '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8', P_CPMM = 'CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C';
+const A58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+function b58(b: Uint8Array): string { let n = BigInt(0); const k = BigInt(256), f = BigInt(58); for (const x of b) n = n * k + BigInt(x); let s = ''; while (n > BigInt(0)) { s = A58[Number(n % f)] + s; n /= f; } for (const x of b) { if (x === 0) s = '1' + s; else break; } return s; }
+const b64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const u64 = (d: Uint8Array, o: number) => Number(new DataView(d.buffer, d.byteOffset).getBigUint64(o, true));
+const pk = (d: Uint8Array, o: number) => b58(d.subarray(o, o + 32));
+const isQ = (m: string) => m === WSOL || SOL_STABLE.has(m);
+async function solPool(pool: string, token: string) {
+  const r = await rpc('solana', 'getMultipleAccounts', [[pool], { encoding: 'base64', commitment: 'processed' }]);
+  const a = r?.value?.[0]; if (!a) return null;
+  const d = b64(a.data[0]), o = a.owner as string;
+  let m: { kind: string; mb: string; mq: string; vb: string; vq: string; db?: number; dq?: number } | null = null;
+  if (o === P_SWAP) m = { kind: 'v', mb: pk(d, 43), mq: pk(d, 75), vb: pk(d, 139), vq: pk(d, 171) };
+  else if (o === P_RAY4 && d.length >= 464) m = { kind: 'v', mb: pk(d, 400), mq: pk(d, 432), vb: pk(d, 336), vq: pk(d, 368), db: u64(d, 32), dq: u64(d, 40) };
+  else if (o === P_CPMM && d.length >= 333) m = { kind: 'v', mb: pk(d, 168), mq: pk(d, 200), vb: pk(d, 72), vq: pk(d, 104), db: d[331], dq: d[332] };
+  else if (o === P_FUN && d.length >= 49) return { kind: 'curve', mb: token, mq: WSOL, vb: pool, vq: pool, db: 6, dq: 9 };
+  if (!m) return null;
+  if (token ? m.mq === token : isQ(m.mb) && !isQ(m.mq)) m = { ...m, mb: m.mq, mq: m.mb, vb: m.vq, vq: m.vb, db: m.dq, dq: m.db };
+  if (!isQ(m.mq)) return null;
+  if (m.db == null || m.dq == null) {
+    const x = await rpc('solana', 'getMultipleAccounts', [[m.mb, m.mq], { encoding: 'base64' }]);
+    m.db = b64(x.value[0].data[0])[44]; m.dq = b64(x.value[1].data[0])[44];
+  }
+  return m as { kind: string; mb: string; mq: string; vb: string; vq: string; db: number; dq: number };
+}
+function solVaults(pool: string, token: string, refUsd: () => number, px: (p: LivePx) => void, ready: (ok: boolean) => void): () => void {
+  let dead = false, ws: WebSocket | null = null, wait = 1000;
+  let rb = 0, rq = 0, lastQ = 0, timer = 0, calib = 0;
+  const point = async (meta: { mq: string; db: number; dq: number }) => {
+    if (!(rb > 0) || !(rq > 0)) return;
+    const pq = (rq / 10 ** meta.dq) / (rb / 10 ** meta.db);
+    let q = meta.mq === WSOL ? await nativeUsd('solana') : SOL_STABLE.has(meta.mq) ? 1 : calib;
+    if (!q) { const r = refUsd(); if (r > 0 && pq > 0) q = calib = r / pq; }
+    if (!q || !isFinite(pq) || pq <= 0) return;
+    const usd = lastQ ? Math.abs(rq - lastQ) / 10 ** meta.dq * q : 0; lastQ = rq;
+    if (usd > 0 || !lastQ) px({ t: Date.now(), price: pq * q, usd });
+  };
+  (async () => {
+    const meta = await solPool(pool, token).catch(() => null);
+    if (!meta || dead) { ready(false); return; }
+    ready(true);
+    const open = () => {
+      if (dead) return;
+      ws = new WebSocket(WS.solana); const ids = new Map<number, string>();
+      ws.onopen = () => { wait = 1000; const opt = { encoding: 'base64', commitment: 'processed' };
+        if (meta.kind === 'curve') ws?.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'accountSubscribe', params: [pool, opt] }));
+        else { ws?.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'accountSubscribe', params: [meta.vb, opt] })); ws?.send(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'accountSubscribe', params: [meta.vq, opt] })); } };
+      ws.onmessage = m => {
+        let j: any; try { j = JSON.parse(m.data); } catch { return; }
+        if (j.id && j.result != null) { ids.set(j.result, j.id === 1 ? 'b' : 'q'); return; }
+        if (j.method !== 'accountNotification') return;
+        const side = ids.get(j.params.subscription), d = b64(j.params.result.value.data[0]);
+        if (meta.kind === 'curve') { rb = u64(d, 8); rq = u64(d, 16); void point(meta); return; }
+        if (side === 'b') rb = u64(d, 64); else if (side === 'q') rq = u64(d, 64); else return;
+        // both vaults change in the same swap: the price is taken once the second one has arrived (or 60 ms later)
+        clearTimeout(timer); timer = window.setTimeout(() => void point(meta), 60);
+      };
+      ws.onclose = () => { if (!dead) { setTimeout(open, wait); wait = Math.min(wait * 2, 15000); } };
+      ws.onerror = () => { try { ws?.close(); } catch { /* closed */ } };
+    };
+    // the starting balances, so the first change already gives a full price
+    try {
+      if (meta.kind === 'curve') { const r = await rpc('solana', 'getMultipleAccounts', [[pool], { encoding: 'base64', commitment: 'processed' }]); const d = b64(r.value[0].data[0]); rb = u64(d, 8); rq = u64(d, 16); }
+      else { const r = await rpc('solana', 'getMultipleAccounts', [[meta.vb, meta.vq], { encoding: 'base64', commitment: 'processed' }]); rb = u64(b64(r.value[0].data[0]), 64); rq = u64(b64(r.value[1].data[0]), 64); }
+      lastQ = rq;
+    } catch { /* the first change fills them */ }
+    open();
+  })();
+  return () => { dead = true; clearTimeout(timer); try { ws?.close(); } catch { /* closed */ } };
+}
+
+function evmFeed(net: string, pool: string, token: string, refUsd: () => number, emit: (t: DexTrade) => void, px: (p: LivePx) => void): () => void {
   const add = queue(4, 40), tok = token.toLowerCase();
   const word = (h: string, i: number) => BigInt('0x' + (h.slice(2 + i * 64, 2 + (i + 1) * 64) || '0'));
   const H = BigInt(2) ** BigInt(255), F = H * BigInt(2), signed = (v: bigint) => v >= H ? v - F : v;
@@ -137,6 +234,8 @@ function evmFeed(net: string, pool: string, token: string, refUsd: () => number,
     let qUsd = NATIVE[net] && I.quote === NATIVE[net] ? await nativeUsd(net) : EVM_STABLE.has(I.quote) ? 1 : calib;
     if (!qUsd) { const r = refUsd(); if (r > 0 && pq > 0) qUsd = calib = r / pq; }
     if (!qUsd) return;
+    // the candle moves now; the trader's wallet (one more call) only matters for the trades list
+    px({ t: seen, price: pq * qUsd, usd: Math.abs(dq) * qUsd });
     const txo = await rpc(net, 'eth_getTransactionByHash', [l.transactionHash]).catch(() => null);
     emit({ t: seen, buy, usd: Math.abs(dq) * qUsd, amt, price: pq * qUsd, who: String(txo?.from ?? ''), tx: String(l.transactionHash ?? '') });
   };

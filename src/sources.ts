@@ -1,7 +1,7 @@
 import type { Bar } from './engine';
 import { edgeJson, edgeUrl, ownBars, OWN_NETS } from './edge';
 import { alphaOf, alphaNow, alphaKlines, ALPHA_TF } from './alpha';
-import { liveTrades, liveOk, liveRecent } from './live';
+import { livePrice, liveOk, liveRecent } from './live';
 import { markEstablished, setMarket } from './safety';
 
 /** One exchange's public market data, in a common shape. All endpoints are public: no keys, no accounts. */
@@ -704,7 +704,7 @@ export const dex: Source = {
       cur = { ...b }; onBar(b);
     };
     const stopPoll = pollKlines(() => gkBars(sym, tf, undefined, 3, true), put, onStatus, every);
-    const stopLive = liveTrades(net, addr, DEX_POOLS[pk]?.token ?? '', () => DEX_POOLS[pk]?.price ?? 0, x => {
+    const stopLive = livePrice(net, addr, DEX_POOLS[pk]?.token ?? '', () => DEX_POOLS[pk]?.price ?? 0, x => {
       if (!(x.price > 0) || !T) return;
       const t = bucketStart(T, x.t);
       if (cur && t < cur.t) return;
