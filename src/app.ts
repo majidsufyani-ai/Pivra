@@ -816,7 +816,7 @@ function paintHCards(on: boolean) {
   let cards = '';
   if (dom) {
     const bd = dom.caps.BTC ? dom.caps.BTC / dom.total * 100 : 0, ed = dom.caps.ETH ? dom.caps.ETH / dom.total * 100 : 0;
-    cards += `<button class="xcard" data-s="IDX:TOTAL"><span class="xt">Crypto market cap</span><span class="xv">$${capTB(dom.total)}</span><span class="xs">Top 125 coins</span></button>`;
+    cards += `<button class="xcard" data-s="IDX:TOTAL"><span class="xt">Crypto market cap</span><span class="xv">$${capTB(dom.total)}</span><span class="xs">Top 200 coins</span></button>`;
     if (bd) cards += `<button class="xcard" data-s="IDX:BTC.D"><span class="xt">Dominance</span><span class="xv">BTC ${bd.toFixed(1)}%</span><span class="xs">ETH ${ed.toFixed(1)}% · others ${(100 - bd - ed).toFixed(1)}%</span></button>`;
   }
   for (const b of EXP_COINS) {
@@ -1192,16 +1192,16 @@ async function applyAxis() {
 $('axBtn').addEventListener('click', () => { state.axis = state.axis === 'mcap' ? 'usd' : 'mcap'; store.set('axis', state.axis); applyAxis(); });
 
 // ---------- market dominance (live) ----------
-// Same method as TradingView's CRYPTOCAP:BTC.D: coin market cap / total market cap of the top-125 coins.
-// Wrapped, bridged and staked copies (WBTC, WETH, stETH, bridged USDT...) re-count assets already in
-// the total, so they are left out before taking the top 125.
+// Pivra's own dominance: coin market cap / total market cap of the 200 biggest coins, stablecoins included
+// (TradingView uses the top 125). Wrapped, bridged and staked copies (WBTC, WETH, stETH, bridged USDT...)
+// re-count assets already in the total, so they are left out before taking the top 200.
 const DUP = /wrapped|bridged|staked|restak|liquid-stak|binance-peg|-peg-|(^|-)w(eth|btc|steth|eeth|bnb|sol|trx)$|cbbtc|lbtc|solv-btc|tbtc|rocket-pool-eth|coinbase-wrapped/i;
 interface Cap { key: string; sym: string; name: string; cap: number }
 interface Dom { total: number; caps: Record<string, number> }
-// total = market cap of the top-125 coins (TradingView method); caps = market cap per ticker symbol
+// total = market cap of the top-200 coins; caps = market cap per ticker symbol
 function dominanceFrom(list: Cap[]): Dom | null {
   const clean = list.filter(c => c.cap > 0 && !DUP.test(c.key) && !DUP.test(c.name) && !RWA.test(c.key) && !RWA.test(c.name)).sort((a, b) => b.cap - a.cap);
-  const total = clean.slice(0, 125).reduce((a, c) => a + c.cap, 0);
+  const total = clean.slice(0, 200).reduce((a, c) => a + c.cap, 0);
   const caps: Record<string, number> = {};
   for (const c of clean) { const k = c.sym.toUpperCase(); if (!(k in caps)) caps[k] = c.cap; }
   return total ? { total, caps } : null;
@@ -1572,7 +1572,7 @@ function renderExplore() {
   let cards = '';
   if (dom) {
     const bd = dom.caps.BTC ? dom.caps.BTC / dom.total * 100 : 0, ed = dom.caps.ETH ? dom.caps.ETH / dom.total * 100 : 0;
-    cards += card('Crypto market cap', '', '$' + capTB(dom.total), '<span class="xs">Top 125 coins</span>');
+    cards += card('Crypto market cap', '', '$' + capTB(dom.total), '<span class="xs">Top 200 coins</span>');
     if (bd) cards += card('Dominance', '', `BTC ${bd.toFixed(1)}%`, `<span class="xs">ETH ${ed.toFixed(1)}% · others ${(100 - bd - ed).toFixed(1)}%</span>`);
   }
   for (const b of EXP_COINS) {

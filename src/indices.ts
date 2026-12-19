@@ -2,7 +2,7 @@
 // Every timeframe, full history and live candles — built in the browser, no server:
 //   market cap of a coin at any moment = its circulating supply × its price at that moment (Binance candles),
 //   stablecoins use their real supply history (DefiLlama), coins we cannot price keep their current market cap.
-// Same coin set as TradingView's CRYPTOCAP indices: the 125 biggest coins, without wrapped copies or tokenized assets.
+// Pivra's own coin set: the 200 biggest coins, stablecoins included, without wrapped copies or tokenized assets.
 import type { Bar } from './engine';
 import type { Source, Tick } from './sources';
 
@@ -34,7 +34,7 @@ const WICK = 0.35;     // share of the coins' own wicks used for the index wick
 interface Set_ { priced: { s: string; sym: string; supply: number }[]; rest: number; restTop10: number; usdt: number; usdc: number; otherStable: number; top10: Set<string> }
 function coinSet(): Set_ | null {
   if (!cfg) return null;
-  const all = cfg.coins().filter(c => c.cap > 0).sort((a, b) => b.cap - a.cap).slice(0, 125);
+  const all = cfg.coins().filter(c => c.cap > 0).sort((a, b) => b.cap - a.cap).slice(0, 200);
   if (all.length < 20 || !cfg.hasPair('BTCUSDT')) return null;
   const top10 = new Set(all.filter(c => !c.stable).slice(0, 10).map(c => c.s));
   const priced: Set_['priced'] = []; let rest = 0, restTop10 = 0, usdt = 0, usdc = 0, otherStable = 0;
@@ -125,7 +125,7 @@ async function readySet(): Promise<Set_> {
   throw new Error('market data is still loading');
 }
 // last history per index and timeframe, so a reopened chart shows at once while fresh candles load
-const CK = 'pivra_idx_';
+const CK = 'pivra_idx2_';
 function cacheGet(key: string): Bar[] | null { try { const j = JSON.parse(localStorage.getItem(CK + key) || 'null'), small = /\d+[sm]$/.test(key); return j && Date.now() - j.at < (small ? 10 * 60e3 : 6 * 3600e3) ? (j.b as number[][]).map(([t, o, h, l, c]) => ({ t, o, h, l, c, v: 0 })) : null; } catch { return null; } }
 function cachePut(key: string, b: Bar[]) { try { localStorage.setItem(CK + key, JSON.stringify({ at: Date.now(), b: b.slice(-1000).map(x => [x.t, +x.o.toPrecision(7), +x.h.toPrecision(7), +x.l.toPrecision(7), +x.c.toPrecision(7)]) })); } catch { /* storage full */ } }
 const building = new Map<string, Promise<Bar[]>>();
