@@ -706,7 +706,7 @@ interface Top { s: string; n: string; m: number; p?: number }
 var topList: Top[] = store.get<Top[]>('top', []);
 function setTop(list: Top[]) { if (list.length < 50) return; const have = new Set(list.map(c => c.s)); topList = list.concat(topList.slice(list.length).filter(c => !have.has(c.s))); store.set('top', list); void idxTickers(); if (homeOpen() && tab === 'mk') renderHome(); }
 /** the top 100 coins that trade on our exchanges: [market key, coin name] */
-function top100(limit = 100): [string, string][] {
+function top100(limit = 100, list: Top[] = topList): [string, string][] {
   // every USDT pair of each coin, so a dead or wrongly-named pair on one exchange can be skipped
   const pairs = new Map<string, string[]>();
   for (const s of all) { if (!/^(USDT|USDC|USD|FDUSD)$/.test(quoteOf(s))) continue; const b = nameOf(s); (pairs.get(b) ?? pairs.set(b, []).get(b)!).push(s); }
@@ -717,14 +717,14 @@ function top100(limit = 100): [string, string][] {
     return ok.sort((a, b) => rank(b) - rank(a) || (tickers[b]?.v ?? 0) - (tickers[a]?.v ?? 0))[0];
   };
   const out: [string, string][] = [], seen = new Set<string>();
-  if (topList.length) for (const c of topList) {
+  if (list.length) for (const c of list) {
     if (seen.has(c.s) || STABLE.has(c.s) || HOME_SKIP.test(c.s) || RWA.test(c.n)) continue;
     const k = pickPair(c); if (!k) continue;
     // dollar-pegged tokens (stablecoins and yield dollars) stay off the list
     const px = tickers[k]?.c ?? 0; if (px > 0.9 && px < 1.3 && (/usd|dollar|stables|euro/i.test(c.n) || /^(GHO|U|USAT|USDY)$/.test(c.s))) continue;
     seen.add(c.s); out.push([k, c.n]); if (out.length >= limit) break;
   }
-  else for (const k of cexCoins().slice(0, limit)) out.push([k, nameOf(k)]);
+  else if (list === topList) for (const k of cexCoins().slice(0, limit)) out.push([k, nameOf(k)]);
   return out;
 }
 const fmtD = (d: number, c: number) => { const pp = c >= 1000 ? 2 : c >= 1 ? 3 : c >= 0.01 ? 5 : 8; return (d >= 0 ? '+' : '−') + Math.abs(d).toLocaleString('en-US', { maximumFractionDigits: pp, minimumFractionDigits: Math.min(pp, 2) }); };
@@ -772,7 +772,39 @@ function hRows(): [string, string][] {
   const k = hListKind();
   if (k === 'wl') return wl.lists.find(l => l.id === hList)!.items.map(s => [s, rowSub(s)]);
   if (k === 'flag') return Object.keys(flags).filter(s => flags[s] === hList.slice(2)).map(s => [s, rowSub(s)]);
-  return top100(topLimit);
+  return top100(topLimit, curTop());
+}
+// sectors of the Exchanges list (by market cap within each), read from the coin ranking's own categories
+const CATS: [string, string][] = [['', 'All'], ['layer-1', 'Layer 1'], ['layer-2', 'Layer 2'], ['decentralized-finance-defi', 'DeFi'], ['meme-token', 'Memes'], ['artificial-intelligence', 'AI'], ['privacy-coins', 'Privacy'], ['gaming', 'Gaming'], ['exchange-based-tokens', 'Exchange tokens'], ['decentralized-exchange', 'DEX'], ['oracle', 'Oracles'], ['storage', 'Storage']];
+var topCat: string = store.get('tcat', ''), catLists = new Map<string, Top[]>(), catEnd = new Set<string>(), catBusy = '';
+const curTop = () => topCat ? (catLists.get(topCat) ?? []) : topList;
+async function catPage(cat: string, page: number): Promise<boolean> {
+  const url = `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&category=${cat}&order=market_cap_desc&per_page=250&page=${page}`;
+  let j: any[];
+  try { j = await edgeJson(url); } catch { const r = await fetch(url); if (!r.ok) throw new Error('rank ' + r.status); j = await r.json(); }
+  if (!Array.isArray(j) || !j.length) { catEnd.add(cat); return false; }
+  const old = catLists.get(cat) ?? [], have = new Set(old.map(c => c.s));
+  const add = j.filter(c => !DUP.test(String(c.id)) && !DUP.test(String(c.name))).map(c => ({ s: String(c.symbol).toUpperCase(), n: String(c.name), m: +c.market_cap || 0, p: +c.current_price || 0 })).filter(c => !have.has(c.s));
+  saveLogos(j.map(c => ({ sym: String(c.symbol), img: String(c.image || '') })));
+  catLists.set(cat, old.concat(add)); if (j.length < 250) catEnd.add(cat);
+  return true;
+}
+async function loadCat(cat: string) {
+  if (!cat || catLists.has(cat) || catBusy === cat) return;
+  catBusy = cat;
+  try { await catPage(cat, 1); } catch { /* shown as empty; tapping again retries */ } finally { catBusy = ''; }
+  if (topCat === cat && homeOpen() && hListKind() === 'top') { homeSet = ''; renderHome(); }
+}
+function setCat(cat: string) {
+  if (cat === topCat) return;
+  topCat = cat; store.set('tcat', cat); topLimit = 100; topEnd = false; homeSet = homeSig = '';
+  const b = $('homeBody'), t = document.querySelector<HTMLElement>('.htitle'); if (t && b.scrollTop > t.offsetTop) b.scrollTop = t.offsetTop;
+  renderHome(); void loadCat(cat);
+}
+function paintCats(on: boolean) {
+  const box = $('hCats'); box.hidden = !on; if (!on) return;
+  const html = CATS.map(([id, n]) => `<button data-cat="${id}" class="${topCat === id ? 'on' : ''}">${n}</button>`).join('');
+  if (box.dataset.sig !== html) { box.dataset.sig = html; box.innerHTML = html; }
 }
 // the Exchanges list grows as you scroll: 100 more coins each time the bottom comes near, by market cap,
 // reading the next page of the ranking when the coins already known run out
@@ -780,7 +812,9 @@ var topLimit = 100, topMoreBusy = false, topEnd = false;
 async function moreTop() {
   if (topMoreBusy || topEnd) return; topMoreBusy = true;
   try {
-    if (top100(topLimit + 100).length <= topLimit) {
+    if (topCat) {
+      if (top100(topLimit + 100, curTop()).length <= topLimit && !catEnd.has(topCat)) await catPage(topCat, Math.floor((catLists.get(topCat)?.length ?? 0) / 250) + 1);
+    } else if (top100(topLimit + 100).length <= topLimit) {
       const page = Math.floor(topList.length / 250) + 1;
       const url = `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=${page}`;
       let j: any[];
@@ -792,7 +826,7 @@ async function moreTop() {
       topList = topList.concat(add); store.set('top', topList);
     }
     const before = topLimit; topLimit += 100;
-    if (top100(topLimit).length <= before) topEnd = true;
+    if (top100(topLimit, curTop()).length <= before) topEnd = true;
     if (homeOpen() && hListKind() === 'top') renderHome();
   } catch { /* try again on the next scroll */ } finally { topMoreBusy = false; }
 }
@@ -889,7 +923,7 @@ function renderHome() {
   renderChips(); paintBanner();
   const kind = hListKind(), name = hListName();
   $('hTitle').textContent = name; document.querySelector('.hsmall')!.textContent = name;
-  paintHCards(kind === 'top');
+  paintHCards(kind === 'top'); paintCats(kind === 'top'); if (kind === 'top' && topCat) void loadCat(topCat);
   // On-chain: the DEX discovery lives right here in the markets page, under the list chips
   $('homeList').hidden = kind === 'oc';
   if (kind === 'oc') { $('hSortLbl').textContent = 'every chain, live'; mountOc(); return; }
@@ -900,7 +934,7 @@ function renderHome() {
   const addRow = kind === 'wl' ? `<button class="maddrow" data-add="1"><span>${IC.plus}</span><span>Add symbol</span></button>` : '';
   if (!rows.length) {
     homeSig = homeSet = '';
-    box.innerHTML = kind === 'top' ? SKEL() : `<div class="mempty">This list is empty.<br>Add coins with the button below, or hold a coin in any list to flag it.</div>${addRow}`;
+    box.innerHTML = kind === 'top' ? (topCat && catLists.has(topCat) ? '<div class="mempty">No coins of this kind trade on our exchanges yet.</div>' : SKEL()) : `<div class="mempty">This list is empty.<br>Add coins with the button below, or hold a coin in any list to flag it.</div>${addRow}`;
     return;
   }
   const keys = rows.map(r => r[0]), sig = keys.join(), set = kind + hList + ':' + [...keys].sort().join() + ':' + keys.map(s => flags[s] ?? '').join();
@@ -1125,6 +1159,7 @@ $('homeBody').addEventListener('click', e => {
   if (Date.now() - pressAt < 600) return;
   const sf = el.closest<HTMLElement>('[data-sf]'); if (sf) { scrF = sf.dataset.sf!; store.set('scrf', scrF); scrSig = ''; renderScr(); return; }
   const ss = el.closest<HTMLElement>('[data-ss]'); if (ss) { const k = ss.dataset.ss as ScrK; scrSort = { k, d: scrSort.k === k ? (scrSort.d === 1 ? -1 : 1) : 1 }; store.set('scrsort', scrSort); scrSig = ''; renderScr(); return; }
+  const ct = el.closest<HTMLElement>('[data-cat]'); if (ct) { setCat(ct.dataset.cat!); return; }
   const c = el.closest<HTMLElement>('[data-hl]');
   if (c) { if (c.dataset.hl === 'new') { setTab('wl'); wlForm('new'); } else setHList(c.dataset.hl!); return; }
   if (el.closest('[data-add]')) { wlAdding = true; addFromHome = true; openSheet('srch'); return; }
