@@ -101,6 +101,11 @@ http.createServer(async (req, res) => {
   let hit = mem.get(key);
   if (!hit && isCandles(src, path)) { const d = diskGet(key); if (d) { hit = { t: settled(key) ? Date.now() : d.t, body: d.body, hits: 2 }; mem.set(key, hit); } }
   if (hit && settled(key) && isCandles(src, path)) { hit.hits++; return send(res, 200, hit.body, 0); }
+  // the latest candles are served from a saved copy only while it is recent; an older one would show a jump when
+  // live prices join it, so the fresh page is fetched first (the old copy is still the fallback)
+  if (hit && /\/ohlcv\//.test(path) && !settled(key) && Date.now() - hit.t > 600e3) {
+    try { const r = await pull(key, src, url, false); if (r.status === 200) return send(res, 200, r.body, 0); } catch { /* the old copy below */ }
+  }
   if (hit && (Date.now() - hit.t < MAX_STALE || isCandles(src, path))) {
     hit.hits++;
     const age = (Date.now() - hit.t) / 1000;
