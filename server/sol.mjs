@@ -161,6 +161,81 @@ export function solWatch(pool, token, ms = 6 * 3600e3) {
 setInterval(() => { const now = Date.now(); for (const [p, w] of watched) if (w.until <= now) { watched.delete(p); unsubscribe(p); } }, 60e3);
 connect();
 
+// ---------- history: a pool's past transactions read from the chain ----------
+// When a pool is asked for, its earlier transactions are read back (newest first) until the wanted time is covered,
+// up to a cap per pool and per day so the free node allowance lasts. Each transaction gives the price after it (from
+// the pool's vault balances, or the reserve change for launch curves) and its volume, in dollars at that minute.
+const HIST_CAP = 4000, DAY_CAP = 150000;
+let dayN = 0, dayAt = Date.now();
+let solHist = { t: 0, bars: [] }; // 5-minute SOL closes for the last 7 days
+async function solAt(t) {
+  if (Date.now() - solHist.t > 5 * 60e3) {
+    try {
+      const out = [], end = Date.now();
+      for (let from = end - 7 * 864e5; from < end; from += 1000 * 300e3) {
+        const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=SOLUSDT&interval=5m&startTime=${from}&limit=1000`, { signal: AbortSignal.timeout(10000) });
+        for (const k of await r.json()) out.push([k[0], +k[4]]);
+      }
+      if (out.length) solHist = { t: Date.now(), bars: out };
+    } catch { /* keep the last */ }
+  }
+  const b = solHist.bars; if (!b.length || t > b[b.length - 1][0] + 600e3) return solUsd;
+  let lo = 0, hi = b.length - 1; if (t <= b[0][0]) return b[0][1];
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (b[m][0] <= t) lo = m; else hi = m - 1; }
+  return b[lo][1];
+}
+let hIdx = 0;
+async function txOf(sig) {
+  for (let k = 0; k < HTTP.length; k++) {
+    const url = HTTP[(hIdx++ + k) % HTTP.length];
+    try {
+      const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTransaction', params: [sig, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed' }] }), signal: AbortSignal.timeout(8000) });
+      const j = await r.json(); if (j.result) return j.result;
+    } catch { /* next node */ }
+  }
+  return null;
+}
+async function histPoint(st, sig) {
+  const tx = await txOf(sig); if (!tx?.meta || tx.meta.err || !tx.blockTime) return null;
+  const m = st.meta, t = tx.blockTime * 1000, keys = (tx.transaction?.message?.accountKeys ?? []).map(k => typeof k === 'string' ? k : k.pubkey);
+  const bal = (list, acct) => { const i = keys.indexOf(acct); const b = (list ?? []).find(x => x.accountIndex === i); return b ? +(b.uiTokenAmount?.amount ?? 0) : null; };
+  const q = m.mq === WSOL ? await solAt(t) : USD.has(m.mq) ? 1 : 0; if (!q) return null;
+  if (m.kind === 'curve') {
+    // launch curve: the coin's change in the curve's own token account, and its plain SOL change
+    const own = (list) => (list ?? []).filter(x => x.owner === st.pool && x.mint === m.mb).reduce((a, x) => a + +(x.uiTokenAmount?.amount ?? 0), 0);
+    const db = own(tx.meta.postTokenBalances) - own(tx.meta.preTokenBalances), i = keys.indexOf(st.pool);
+    const dq = i >= 0 ? (tx.meta.postBalances[i] - tx.meta.preBalances[i]) : 0;
+    if (!db || !dq || Math.sign(db) === Math.sign(dq)) return null;
+    return { t, p: Math.abs(dq) / 1e9 / (Math.abs(db) / 10 ** m.db) * q, v: Math.abs(dq) / 1e9 * q, h: 1 };
+  }
+  const b1 = bal(tx.meta.postTokenBalances, m.vb), q1 = bal(tx.meta.postTokenBalances, m.vq), q0 = bal(tx.meta.preTokenBalances, m.vq);
+  if (!(b1 > 0) || !(q1 > 0) || q0 == null || q0 === q1) return null;
+  return { t, p: (q1 / 10 ** m.dq) / (b1 / 10 ** m.db) * q, v: Math.abs(q1 - q0) / 10 ** m.dq * q, h: 1 };
+}
+async function backfill(st, wantFrom, budgetMs) {
+  const t0 = Date.now(), h = st.hist ??= { before: '', lo: 0, n: 0, done: false };
+  // points older than the unbroken record (left from before a restart) are replaced by the history read now
+  if (!h.lo) { h.lo = st.since || Date.now(); st.pts = st.pts.filter(x => x.t >= h.lo); }
+  if (Date.now() - dayAt > 864e5) { dayAt = Date.now(); dayN = 0; }
+  while (!h.done && h.lo > wantFrom && h.n < HIST_CAP && dayN < DAY_CAP && Date.now() - t0 < budgetMs) {
+    const sigs = await rpc('getSignaturesForAddress', [st.pool, { limit: 200, ...(h.before ? { before: h.before } : {}), commitment: 'confirmed' }]);
+    if (!sigs.length) { h.done = true; break; }
+    h.before = sigs[sigs.length - 1].signature;
+    const todo = sigs.filter(x => !x.err && x.blockTime && x.blockTime * 1000 < h.lo);
+    const got = [];
+    for (let i = 0; i < todo.length; i += 8) {
+      const part = await Promise.all(todo.slice(i, i + 8).map(x => histPoint(st, x.signature).catch(() => null)));
+      for (const p of part) if (p) got.push(p);
+      dayN += Math.min(8, todo.length - i); h.n += Math.min(8, todo.length - i);
+    }
+    const oldest = sigs[sigs.length - 1].blockTime * 1000;
+    got.sort((a, z) => a.t - z.t);
+    st.pts = got.concat(st.pts); st.dirty = true;
+    h.lo = Math.min(h.lo, oldest || h.lo); st.since = Math.min(st.since || h.lo, h.lo);
+    if (sigs.length < 200) { h.done = true; st.since = Math.min(st.since, got[0]?.t ?? st.since); }
+  }
+}
+
 // ---------- candles ----------
 function candles(pts, ms, before, limit) {
   const out = []; let cur = null;
@@ -183,6 +258,13 @@ export async function solOhlcv(pool, tf, q) {
   const ms = TF[tf], limit = Math.min(1000, +q.get('limit') || 300), before = (+q.get('before') || 0) * 1000, end = before || Date.now();
   // only candles seen from their first second: a candle that began before the pool was first watched would have a
   // wrong open, high, low and volume, so the app takes those from elsewhere until Pivra has watched them whole
+  // read back the pool's own history first (a few seconds now; the rest keeps going in the background)
+  const want = (before || Date.now()) - ms * Math.min(limit, 300);
+  if (!st.since) st.since = Date.now();
+  if (!st.hist?.done && (st.hist?.lo ?? st.since) > want) {
+    if (!st.filling) st.filling = backfill(st, want, 4000).catch(() => {}).finally(() => { st.filling = null; if (!st.hist?.done && st.hist && st.hist.lo > want) st.filling = backfill(st, want, 60000).catch(() => {}).finally(() => { st.filling = null; }); });
+    await Promise.race([st.filling, new Promise(r => setTimeout(r, 4500))]);
+  }
   const first = st.since ? Math.ceil(st.since / ms) * ms : Infinity;
   const bars = candles(st.pts, ms, before, limit).filter(b => b[0] >= first);
   const wantFrom = end - ms * Math.min(limit, 300);
