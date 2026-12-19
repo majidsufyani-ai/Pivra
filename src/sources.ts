@@ -1,5 +1,5 @@
 import type { Bar } from './engine';
-import { edgeJson, edgeUrl, ownBars } from './edge';
+import { edgeJson, edgeUrl, ownBars, OWN_NETS } from './edge';
 import { alphaOf, alphaNow, alphaKlines, ALPHA_TF } from './alpha';
 import { liveTrades, liveOk } from './live';
 import { markEstablished, setMarket } from './safety';
@@ -688,7 +688,7 @@ export const dex: Source = {
     const { net, addr } = gtSym(sym), al = alphaNow(net, DEX_POOLS[`DEX:${net}:${addr}`]?.token ?? '');
     // Alpha coins update every second (1s frame) or two; one-second frames of other coins follow their trades
     const live = !al && liveOk(net, addr), pk = `DEX:${net}:${addr}`;
-    const every = al ? (tf === '1s' ? 1000 : 2000) : live ? 180000 : tf === '1s' ? 5000 : /^(eth|base|bsc):0x[0-9a-fA-F]{40}$/.test(sym) ? 15000 : 60000;
+    const every = al ? (tf === '1s' ? 1000 : 2000) : live ? 180000 : tf === '1s' ? 5000 : (OWN_NETS.has(sym.split(':')[0]) && /:0x[0-9a-fA-F]{40}$/.test(sym)) ? 15000 : 60000;
     if (!live) return pollKlines(() => gkBars(sym, tf, undefined, 3, true), onBar, onStatus, every);
     // every trade read from the chain moves the last candle at once; the slower history poll only fills gaps
     const T = parseTf(tf); let cur: Bar | null = null, liveT = 0;

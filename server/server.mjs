@@ -118,4 +118,4 @@ async function discover() {
 setTimeout(discover, 5000);
 setInterval(discover, 10 * 60e3);
 // a chain whose list could not be read (busy source) is tried again every 2 minutes
-setInterval(() => { const w = recorderStatus().watching; if (Object.values(w).some(n => n === 0) || !solStatus().watching) discover(); }, 2 * 60e3);
+setInterval(() => { const w = recorderStatus().watching; if (['eth', 'base', 'bsc'].some(n => !w[n]) || !solStatus().watching) discover(); }, 2 * 60e3);

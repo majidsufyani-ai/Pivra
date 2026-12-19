@@ -8,14 +8,48 @@ const RPC = {
   eth: ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://eth.llamarpc.com', 'https://1rpc.io/eth'],
   base: ['https://base-rpc.publicnode.com', 'https://base.drpc.org', 'https://mainnet.base.org', 'https://1rpc.io/base'],
   bsc: ['https://bsc-rpc.publicnode.com', 'https://bsc.drpc.org', 'https://binance.llamarpc.com', 'https://1rpc.io/bnb'],
+  arbitrum: ['https://arbitrum-one-rpc.publicnode.com', 'https://arbitrum.drpc.org'],
+  polygon_pos: ['https://polygon-bor-rpc.publicnode.com', 'https://polygon.drpc.org'],
+  avax: ['https://avalanche-c-chain-rpc.publicnode.com', 'https://avalanche.drpc.org'],
+  optimism: ['https://optimism-rpc.publicnode.com', 'https://optimism.drpc.org'],
+  linea: ['https://linea-rpc.publicnode.com', 'https://linea.drpc.org'],
+  sonic: ['https://sonic-rpc.publicnode.com', 'https://sonic.drpc.org'],
+  unichain: ['https://unichain-rpc.publicnode.com', 'https://unichain.drpc.org'],
+  mantle: ['https://mantle-rpc.publicnode.com', 'https://mantle.drpc.org'],
+  celo: ['https://celo-rpc.publicnode.com', 'https://celo.drpc.org'],
+  scroll: ['https://scroll-rpc.publicnode.com', 'https://scroll.drpc.org'],
+  berachain: ['https://berachain-rpc.publicnode.com', 'https://berachain.drpc.org'],
+  hyperevm: ['https://hyperliquid-rpc.publicnode.com', 'https://hyperliquid.drpc.org'],
+  zksync: ['https://mainnet.era.zksync.io', 'https://zksync.drpc.org'],
+  abstract: ['https://api.mainnet.abs.xyz', 'https://abstract.drpc.org'],
+  soneium: ['https://soneium-rpc.publicnode.com', 'https://soneium.drpc.org'],
+  ink: ['https://ink-rpc.publicnode.com', 'https://ink.drpc.org'],
 };
 // blocks per eth_getLogs call (halved automatically when a node refuses)
-const CHUNK = { eth: 5000, base: 20000, bsc: 50000 };
+const CHUNK = { eth: 5000, base: 20000, bsc: 50000, arbitrum: 50000, polygon_pos: 10000, avax: 10000, optimism: 20000, linea: 10000, sonic: 20000, unichain: 20000, mantle: 10000, celo: 10000, scroll: 10000, berachain: 10000, hyperevm: 10000, zksync: 10000, abstract: 10000, soneium: 20000, ink: 20000 };
 const NATIVE = {
   eth: { w: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', sym: 'ETHUSDT' },
   base: { w: '0x4200000000000000000000000000000000000006', sym: 'ETHUSDT' },
   bsc: { w: '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c', sym: 'BNBUSDT' },
+  arbitrum: { w: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1', sym: 'ETHUSDT' },
+  polygon_pos: { w: '0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270', sym: 'POLUSDT' },
+  avax: { w: '0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7', sym: 'AVAXUSDT' },
+  optimism: { w: '0x4200000000000000000000000000000000000006', sym: 'ETHUSDT' },
+  linea: { w: '0xe5d7c2a44ffddf6b295a15c148167daaaf5cf34f', sym: 'ETHUSDT' },
+  sonic: { w: '0x039e2fb66102314ce7b64ce5ce3e5183bc94ad38', sym: 'SUSDT' },
+  unichain: { w: '0x4200000000000000000000000000000000000006', sym: 'ETHUSDT' },
+  mantle: { w: '0x78c1b0c915c4faa5fffa6cabf0219da63d7f4cb8', sym: 'MNTUSDT', bybit: true },
+  celo: { w: '0x471ece3750da237f93b8e339c536989b8978a438', sym: 'CELOUSDT' },
+  scroll: { w: '0x5300000000000000000000000000000000000004', sym: 'ETHUSDT' },
+  berachain: { w: '0x6969696969696969696969696969696969696969', sym: 'BERAUSDT' },
+  hyperevm: { w: '0x5555555555555555555555555555555555555555', sym: 'HYPEUSDT' },
+  zksync: { w: '0x5aea5775959fbc2557cc8789bc1bf90a239d9a91', sym: 'ETHUSDT' },
+  abstract: { w: '0x3439153eb7af838ad19d56e1571fbd09333c2809', sym: 'ETHUSDT' },
+  soneium: { w: '0x4200000000000000000000000000000000000006', sym: 'ETHUSDT' },
+  ink: { w: '0x4200000000000000000000000000000000000006', sym: 'ETHUSDT' },
 };
+// dollar coins on chains without an address list here are recognised by their symbol
+const STABLE_SYM = new Set(['USDC', 'USDT', 'USDC.E', 'USDT.E', 'USDT0', 'USD₮0', 'USD₮', 'DAI', 'USDBC', 'FDUSD', 'USD1', 'USDS', 'BUSD']);
 const STABLE = new Set([
   '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', '0xdac17f958d2ee523a2206206994597c13d831ec7', '0x6b175474e89094c44da98b954eedeac495271d0f',
   '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', '0xd9aaec86b65d86f6a7b5b1b0c42ffa531710b6ca', '0x50c5725949a6f0c72e6c4a641f24049a917db0cb',
@@ -54,10 +88,20 @@ const num = (v, dec) => Number(v) / 10 ** dec;
 
 // ---------- native coin price in USD (to turn ETH/BNB-quoted swaps into dollars) ----------
 const nat = {}; // sym -> { t, bars: [[t, close]] } 5-minute closes for the last 7 days
-async function nativeSeries(sym) {
+async function nativeSeries(sym, bybit = false) {
   const c = nat[sym];
   if (c && Date.now() - c.t < 60e3) return c.bars;
   const out = [], end = Date.now();
+  if (bybit) {
+    for (let from = end - 7 * 864e5; from < end; from += 1000 * 300e3) {
+      const r = await fetch(`https://api.bybit.com/v5/market/kline?category=spot&symbol=${sym}&interval=5&start=${from}&end=${Math.min(end, from + 1000 * 300e3)}&limit=1000`, { signal: AbortSignal.timeout(10000) });
+      if (!r.ok) throw new Error('native price ' + r.status);
+      const j = await r.json();
+      for (const k of (j?.result?.list ?? []).reverse()) out.push([+k[0], +k[4]]);
+    }
+    nat[sym] = { t: Date.now(), bars: out };
+    return out;
+  }
   for (let from = end - 7 * 864e5; from < end; from += 1000 * 300e3) {
     const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${sym}&interval=5m&startTime=${from}&limit=1000`, { signal: AbortSignal.timeout(10000) });
     if (!r.ok) throw new Error('native price ' + r.status);
@@ -83,7 +127,10 @@ async function poolMeta(net, pool, token) {
   const dec = async a => { const d = await call(net, a, '0x313ce567'); return Number(big(d)); };
   const [d0, d1] = await Promise.all([dec(t0), dec(t1)]);
   const tk = (token || '').toLowerCase();
-  const nw = NATIVE[net].w, isQ = a => STABLE.has(a) || a === nw;
+  const symOf = async a => { try { const h = (await call(net, a, '0x95d89b41')).slice(2), n = parseInt(h.slice(64, 128), 16); return Buffer.from(h.slice(128, 128 + n * 2), 'hex').toString('utf8').toUpperCase(); } catch { return ''; } };
+  const [s0, s1] = await Promise.all([symOf(t0), symOf(t1)]), stab = new Set([...STABLE]);
+  if (STABLE_SYM.has(s0) && d0 >= 6 && d0 <= 18) stab.add(t0); if (STABLE_SYM.has(s1) && d1 >= 6 && d1 <= 18) stab.add(t1);
+  const nw = NATIVE[net].w, isQ = a => stab.has(a) || a === nw;
   let b = tk === t0 ? 0 : tk === t1 ? 1 : isQ(t1) ? 0 : isQ(t0) ? 1 : -1;
   if (b < 0) return null;
   const quote = b === 0 ? t1 : t0;
@@ -140,7 +187,7 @@ async function logs(net, st, from, to) {
 // turn raw logs of blocks [from, to] into swaps {t, p, v} in USD; block times are interpolated between two read blocks
 async function toSwaps(net, st, lgs, from, to, tsFrom, tsTo) {
   const span = Math.max(1, to - from), out = [];
-  const nb = st.meta.quoteNative ? await nativeSeries(NATIVE[net].sym) : null;
+  const nb = st.meta.quoteNative ? await nativeSeries(NATIVE[net].sym, !!NATIVE[net].bybit) : null;
   for (const lg of lgs) {
     const s = decode(st, lg); if (!s) continue;
     const bn = Number(big(lg.blockNumber)), t = tsFrom + (tsTo - tsFrom) * (bn - from) / span;
@@ -240,7 +287,7 @@ export async function ownOhlcv(net, pool, tf, q) {
 import fs from 'node:fs';
 import path from 'node:path';
 const DATA = process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.DATA_DIR || '/tmp/pivra-data';
-const watched = { eth: new Map(), base: new Map(), bsc: new Map() }; // pool -> { token, until }
+const watched = Object.fromEntries(Object.keys(RPC).map(n => [n, new Map()])); // net -> pool -> { token, until }
 const cursor = {};
 const MAX_WATCH = 60;
 
