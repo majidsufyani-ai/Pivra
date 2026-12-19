@@ -111,7 +111,7 @@ function solFeed(pool: string, token: string, refUsd: () => number, emit: (t: De
 function evmFeed(net: string, pool: string, token: string, refUsd: () => number, emit: (t: DexTrade) => void): () => void {
   const add = queue(4, 40), tok = token.toLowerCase();
   const word = (h: string, i: number) => BigInt('0x' + (h.slice(2 + i * 64, 2 + (i + 1) * 64) || '0'));
-  const signed = (v: bigint) => v >= (1n << 255n) ? v - (1n << 256n) : v;
+  const H = BigInt(2) ** BigInt(255), F = H * BigInt(2), signed = (v: bigint) => v >= H ? v - F : v;
   // which side of the pool is the coin, and the decimals of both sides (read once)
   const info = (async () => {
     const call = (to: string, data: string) => rpc(net, 'eth_call', [{ to, data }, 'latest']) as Promise<string>;
