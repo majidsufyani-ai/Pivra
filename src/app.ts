@@ -222,7 +222,7 @@ async function load() {
     const ck = key + '|' + state.tf;
     let cached = isDex(key) ? barCache.get(ck) : undefined;
     // a DEX chart opened before comes back at once from the device (up to 10 minutes old); live polling brings it up to date
-    if (isDex(key) && !cached) try { const c = JSON.parse(localStorage.getItem('pivra_bc_' + ck) || 'null'); if (c && Date.now() - c.t < 600000) { cached = c; barCache.set(ck, c); } } catch { /* none */ }
+    if (isDex(key) && !cached) try { const c = JSON.parse(localStorage.getItem('pivra_bc2_' + ck) || 'null'); if (c && Date.now() - c.t < 600000) { cached = c; barCache.set(ck, c); } } catch { /* none */ }
     let j = cached && Date.now() - cached.t < 600000 ? cached.b : await loadBars(src, sym, state.tf); if (my !== req) return;
     if (isDex(key) && j.length < 3 && state.tf !== '1m') {
       // a brand-new pair has almost no history on big timeframes: drop to 1-minute candles
@@ -235,7 +235,7 @@ async function load() {
       if (p > 0) { const ms = tfMs(state.tf); j = [{ t: Math.floor(Date.now() / ms) * ms, o: p, h: p, l: p, c: p, v: 0 }]; toast('No trades recorded yet — the chart fills in as trades come'); }
     }
     if (!j.length) throw new Error('no candles from ' + src.name);
-    if (isDex(key) && !cached) { const v = { t: Date.now(), b: j }; barCache.set(ck, v); try { localStorage.setItem('pivra_bc_' + ck, JSON.stringify({ t: v.t, b: j.slice(-500) })); } catch { /* full */ } }
+    if (isDex(key) && !cached) { const v = { t: Date.now(), b: j }; barCache.set(ck, v); try { localStorage.setItem('pivra_bc2_' + ck, JSON.stringify({ t: v.t, b: j.slice(-500) })); } catch { /* full */ } }
     chart.pricePrecision = m.pp;
     chart.setAxisFactor(isCapIndex(parseSym(key).sym) && key.startsWith('IDX:') ? IDX_SCALE : 1);
     chart.setData(j, tfMs(state.tf));
@@ -249,7 +249,7 @@ async function load() {
     // shown from the saved copy: fetch the latest candles behind it and add the ones that are newer
     if (cached && Date.now() - cached.t > 60000) loadBars(src, sym, state.tf).then(nb => {
       if (my !== req || !nb.length) return;
-      const v = { t: Date.now(), b: nb }; barCache.set(ck, v); try { localStorage.setItem('pivra_bc_' + ck, JSON.stringify({ t: v.t, b: nb.slice(-500) })); } catch { /* full */ }
+      const v = { t: Date.now(), b: nb }; barCache.set(ck, v); try { localStorage.setItem('pivra_bc2_' + ck, JSON.stringify({ t: v.t, b: nb.slice(-500) })); } catch { /* full */ }
       const lastT = chart.bars[chart.bars.length - 1]?.t ?? 0; for (const b of nb) if (b.t >= lastT) chart.update(b);
     }).catch(() => {});
     openWs(my); paintLegend(null); paintPrice(); applyAxis(); cmpAll();
