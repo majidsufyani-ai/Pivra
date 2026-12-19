@@ -278,7 +278,8 @@ async function load() {
       if (my !== req || !nb.length) return;
       // the saved candles stay; the fresh page replaces only the time it covers
       const from = nb[0].t, keep = (cached?.b ?? []).filter((x: any) => x.t < from), v = { t: Date.now(), b: keep.concat(nb) }; barCache.set(ck, v); keepBars('pivra_bc2_' + ck, v);
-      const lastT = chart.bars[chart.bars.length - 1]?.t ?? 0; for (const b of nb) if (b.t >= lastT) chart.update(b);
+      // the fresh page replaces the saved candles over the whole time it covers (flat stand-ins included), view kept
+      if (chartSym === key) { chart.mergeRecent(nb); paintLegend(null); }
     }).catch(() => {});
     openWs(my); paintLegend(null); paintPrice(); applyAxis(); cmpAll();
   } catch (e: any) {
