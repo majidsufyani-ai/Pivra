@@ -37,7 +37,7 @@ async function rpc(net, method, params) {
   for (let i = 0; i < list.length; i++) {
     const k = (start + i) % list.length;
     try {
-      const r = await fetch(list[k], { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params }), signal: AbortSignal.timeout(10000) });
+      const r = await fetch(list[k], { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params }), signal: AbortSignal.timeout(6000) });
       const j = await r.json();
       if (j.error) { last = new Error(j.error.message || 'rpc error'); continue; }
       if (j.result == null && method === 'eth_getBlockByNumber') { last = new Error('block not on this node yet'); continue; }
@@ -176,10 +176,12 @@ async function fill(net, st, wantFrom, budgetMs) {
     st.hi = head; st.hiT = headTs;
   }
   // backwards, one chunk at a time
-  while (st.loT > wantFrom && st.lo > 1 && !st.done && Date.now() - t0 < budgetMs) {
+  while (st.loT > wantFrom && st.lo > 1 && !st.done && !st.histEnd && Date.now() - t0 < budgetMs) {
     const to = st.lo - 1, from = Math.max(1, to - st.chunk * 8 + 1);
-    const lgs = await logs(net, st, from, to);
-    const fromTs = await blockTs(net, from);
+    let lgs, fromTs;
+    // free public nodes keep only recent blocks: past that point the history is read once our own record grows
+    try { lgs = await logs(net, st, from, to); fromTs = await blockTs(net, from); }
+    catch (e) { if (/archive|pruned|missing trie|not available|state.*not/i.test(String(e?.message))) { st.histEnd = true; break; } throw e; }
     const sw = await toSwaps(net, st, lgs, from, to, fromTs, st.loT);
     st.swaps = sw.concat(st.swaps);
     st.lo = from; st.loT = fromTs;
@@ -223,7 +225,7 @@ export async function ownOhlcv(net, pool, tf, q) {
     if (need > 150000) { st.tooBusy = true; return { status: 501, body: '{"error":"too busy to read on demand yet"}' }; }
   }
   // keep filling the rest of the history in the background
-  if (st.loT > end - ms * limit && !st.busy) st.busy = fill(net, st, end - ms * limit, 20000).catch(() => {}).finally(() => { st.busy = null; });
+  if (st.loT > end - ms * limit && !st.histEnd && !st.busy) st.busy = fill(net, st, end - ms * limit, 20000).catch(() => {}).finally(() => { st.busy = null; });
   const bars = candles(st.swaps, ms, before, limit);
   if (!bars.length) return { status: 501, body: '{"error":"no swaps in range yet"}' };
   const list = bars.reverse().map(b => [b[0] / 1000, b[1], b[2], b[3], b[4], b[5]]);
