@@ -56,6 +56,7 @@ function layout() {
   main.classList.toggle('txon', on);
   $('txp').hidden = !on;
   $('txOpen').hidden = !key || open;
+  window.dispatchEvent(new Event('resize'));
 }
 
 async function pullHist() {

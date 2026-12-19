@@ -746,9 +746,9 @@ body.hiderisky .drow:has(.sf-danger),body.hiderisky .dexrow:has(.sf-danger){disp
 
 /* trades under the chart (on-chain coins) */
 .main{--txh:40%}
-.main.txon{--barh:var(--txh)}
-.main.txon #chart{bottom:var(--txh)}
-.txp{position:absolute;left:0;right:0;bottom:0;height:var(--txh);z-index:4;display:flex;flex-direction:column;background:var(--bg);border-top:1px solid var(--line)}
+.main.txon{--barh:calc(var(--txh) + var(--bbh,0px))}
+.main.txon #chart{bottom:calc(var(--txh) + var(--bbh,0px))}
+.txp{position:absolute;left:0;right:0;bottom:0;height:calc(var(--txh) + var(--bbh,0px));z-index:4;display:flex;flex-direction:column;background:var(--bg);border-top:1px solid var(--line)}
 .txp[hidden]{display:none}
 .txtop{display:flex;align-items:center;gap:8px;padding:0 8px 4px}
 .txgrab{height:16px;display:grid;place-items:center;cursor:ns-resize;touch-action:none;flex:none}
@@ -762,7 +762,10 @@ body.hiderisky .drow:has(.sf-danger),body.hiderisky .dexrow:has(.sf-danger){disp
 @keyframes txp{50%{opacity:.35}}
 .txx{width:30px;height:30px;border:0;border-radius:50%;background:var(--panel2);color:var(--mute);display:grid;place-items:center}
 .txx svg{width:18px;height:18px}
-.txrows{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 6px 8px}
+.txrows{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 6px calc(var(--bbh,0px) + 8px)}
+/* phone: the bar under the chart turns into floating glass, with the trades passing behind it */
+body.txunder .top{background:transparent!important}
+body.txunder .main{border-radius:0}
 .txr{display:grid;grid-template-columns:34px 38px 1fr 1fr 1.2fr 1fr;gap:6px;align-items:center;padding:6px 4px;font-size:12px;font-variant-numeric:tabular-nums;border-bottom:1px solid rgba(255,255,255,.04)}
 .txr span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
 .txr span:first-child{text-align:left;color:var(--mute)}

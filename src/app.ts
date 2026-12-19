@@ -144,7 +144,14 @@ const drawings = mountDrawingUI(chart, store, m => toast(m));
 // mobile (TradingView look): the chart is a rounded card, the glass buttons sit on black below it
 {
   const bar = document.querySelector<HTMLElement>('.top')!;
-  const fit = () => { const over = getComputedStyle(bar).position === 'absolute' ? bar.offsetHeight : 0; document.querySelector<HTMLElement>('.main')!.style.bottom = over ? over + 'px' : ''; };
+  // with trades open, the chart card reaches the bottom of the screen and the trades scroll on under the glass bar
+  const fit = () => {
+    const over = getComputedStyle(bar).position === 'absolute' ? bar.offsetHeight : 0, m = document.querySelector<HTMLElement>('.main')!;
+    const under = !!over && m.classList.contains('txon');
+    m.style.bottom = over && !under ? over + 'px' : '';
+    m.style.setProperty('--bbh', under ? over + 'px' : '0px');
+    document.body.classList.toggle('txunder', under);
+  };
   new ResizeObserver(fit).observe(bar); addEventListener('resize', fit); fit();
 }
 drawings.setSymbol(state.symbol);
