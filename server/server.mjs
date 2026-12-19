@@ -8,6 +8,7 @@ const UP = {
   ds: 'https://api.dexscreener.com',
   rc: 'https://api.rugcheck.xyz',
   gp: 'https://api.gopluslabs.io',
+  cg: 'https://api.coingecko.com/api/v3',
 };
 // seconds a saved copy counts as fresh; older copies are still served at once while a new one is fetched
 function ttl(src, path) {
@@ -18,6 +19,7 @@ function ttl(src, path) {
     return 30;
   }
   if (src === 'ds') return 15;
+  if (src === 'cg') return 60;
   return 1800;
 }
 const MAX_STALE = 6 * 3600e3, MAX_ITEMS = 20000;
@@ -73,7 +75,7 @@ function send(res, status, body, age) {
 http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
   const u = new URL(req.url, 'http://x');
-  const m = u.pathname.match(/^\/(gt|ds|rc|gp)(\/.*)$/);
+  const m = u.pathname.match(/^\/(gt|ds|rc|gp|cg)(\/.*)$/);
   if (!m) return send(res, 200, JSON.stringify({ ok: true, name: 'pivra-data', items: mem.size, gtLastMin: gtTimes.length, queued: gtQueue.length }), 0);
   const [, src, path] = m;
   const key = src + path + u.search, url = UP[src] + path + u.search;

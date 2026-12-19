@@ -1,3 +1,4 @@
+import { edgeJson, edgeUrl } from './edge';
 /**
  * Token safety check for on-chain coins: can it be sold, taxes, what the developer can still do,
  * whether the liquidity is locked, and how much the biggest wallets hold.
@@ -92,6 +93,7 @@ export function safetyOf(net: string, token: string): Report | undefined {
 let chain: Promise<unknown> = Promise.resolve();
 const queue = <T>(f: () => Promise<T>) => { const p = chain.then(f, f); chain = p.then(() => new Promise(r => setTimeout(r, 700)), () => new Promise(r => setTimeout(r, 700))); return p; };
 async function getJson(url: string) {
+  if (edgeUrl(url)) { try { return await edgeJson(url); } catch (e: any) { if (e?.final) throw e; } }
   const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 12000);
   try { const r = await fetch(url, { signal: ctl.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); } finally { clearTimeout(tm); }
 }

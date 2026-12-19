@@ -1,4 +1,5 @@
 import type { Bar } from './engine';
+import { edgeJson, edgeUrl } from './edge';
 import { markEstablished, setMarket } from './safety';
 
 /** One exchange's public market data, in a common shape. All endpoints are public: no keys, no accounts. */
@@ -28,10 +29,15 @@ export const splitPair = (s: string) => { const q = QUOTES.find(q => s.endsWith(
 const dec = (s: string) => { const x = String(+s); return x.includes('.') ? x.split('.')[1].length : 0; };
 const ALL_TFS = ['1s', '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w', '1M'];
 
-async function getJson(url: string) {
+async function getDirect(url: string) {
   const r = await fetch(url);
   if (!r.ok) throw new Error('HTTP ' + r.status + ' from ' + new URL(url).host);
   return r.json();
+}
+/** Pivra's data server first (shared cached copy), the source itself if the server is unreachable */
+async function getJson(url: string) {
+  if (edgeUrl(url)) { try { return await edgeJson(url); } catch (e: any) { if (e?.final) throw new Error('HTTP 404 from ' + new URL(url).host); } }
+  return getDirect(url);
 }
 
 /** WebSocket that reconnects, sends a subscribe message on open and keeps itself alive */
@@ -444,9 +450,11 @@ async function gtSlot(bg: boolean) {
 function gtGet(url: string, bg = false): Promise<any> {
   const live = gtLive.get(url); if (live) return live;
   const run = (async () => {
+    // the data server holds one shared copy for all users and does its own pacing, so no slot is needed there
+    if (edgeUrl(url)) { try { return await edgeJson(url); } catch (e: any) { if (e?.final) throw new Error('HTTP 404 from api.geckoterminal.com'); } }
     for (let k = 0; ; k++) {
       await gtSlot(bg);
-      try { return await getJson(url); }
+      try { return await getDirect(url); }
       catch (e: any) {
         const m = String(e?.message ?? e), busy = /HTTP 429/.test(m) || /Failed to fetch|NetworkError|Load failed/i.test(m);
         if (k >= 3 || !busy) throw e; await sleep(4000 * (k + 1));

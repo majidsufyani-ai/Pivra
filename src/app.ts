@@ -1,4 +1,5 @@
 import { Chart, Bar } from './engine';
+import { edgeJson } from './edge';
 import { mountDrawingUI } from './drawui';
 import { TOOL } from './drawings';
 import { dexIcon, dexLetter, chainIcon } from './dexicon'
@@ -1232,9 +1233,9 @@ function dominanceFrom(list: Cap[]): Dom | null {
   return total ? { total, caps } : null;
 }
 async function fromCoinGecko() {
-  const r = await fetch('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=1');
-  if (!r.ok) throw new Error('coingecko ' + r.status);
-  const j: any[] = await r.json();
+  const CG = 'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=1';
+  let j: any[];
+  try { j = await edgeJson(CG); } catch { const r = await fetch(CG); if (!r.ok) throw new Error('coingecko ' + r.status); j = await r.json(); }
   saveLogos(j.filter(c => !DUP.test(String(c.id)) && !DUP.test(String(c.name))).map(c => ({ sym: String(c.symbol), img: String(c.image || '') })));
   if (!store.get('logos2', false)) setTimeout(moreLogos, 15000);
   setTop(j.filter(c => !DUP.test(String(c.id)) && !DUP.test(String(c.name))).map(c => ({ s: String(c.symbol).toUpperCase(), n: String(c.name), m: +c.market_cap || 0, p: +c.current_price || 0 })));
