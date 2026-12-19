@@ -33,3 +33,15 @@ export function dexIcon(id: string | undefined, name = ''): string {
   const n = k ?? candidates(id)[0], i = k ? candidates(id).indexOf(k) : 0;
   return `<img class="dxi" alt="${name.replace(/"/g, '')}" data-dx="${id.replace(/"/g, '')}" data-i="${Math.max(0, i)}" src="${BASE}${n}.png" loading="lazy" onload="__dxOk(this)" onerror="__dxNext(this)">`;
 }
+
+/** Small logo of a chain (Solana, Base…): tries the screeners' chain name, then other spellings, then a lettered badge */
+const CBASE = 'https://dd.dexscreener.com/ds-data/chains/';
+(window as any).__chNext = (img: HTMLImageElement) => {
+  const list = (img.dataset.c || '').split(','), i = +(img.dataset.i || 0) + 1;
+  if (i < list.length) { img.dataset.i = String(i); img.src = CBASE + list[i] + '.png'; return; }
+  img.outerHTML = letter(list[0] || img.alt, img.alt);
+};
+export function chainIcon(net: string, name: string, ds?: string): string {
+  const c = [...new Set([ds, net.replace(/[^a-z0-9]/gi, '').toLowerCase(), name.replace(/[^a-z0-9]/gi, '').toLowerCase()].filter(Boolean) as string[])];
+  return `<img class="dxi" alt="${name.replace(/"/g, '')}" data-c="${c.join(',')}" data-i="0" src="${CBASE}${c[0]}.png" loading="lazy" onerror="__chNext(this)">`;
+}

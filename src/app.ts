@@ -1,7 +1,7 @@
 import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
 import { TOOL } from './drawings';
-import { dexIcon, dexLetter } from './dexicon'
+import { dexIcon, dexLetter, chainIcon } from './dexicon'
 import { shareChart } from './share'
 import { DEX_ORDER, groupsFor, buildGroups, expandDex, icFor } from './dexgroups';
 import { checkSafety, safetyOf, onSafety, canCheck, shortAddr, type Report as SfReport } from './safety';
@@ -16,7 +16,7 @@ import { compile, run, guessPane, PSError, COLORS as PS_COLORS, type PSProgram, 
 import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone, isContainer, mountGrid } from './layout';
 import { dOpen, parseTf as psParseTf, bucketStart as psBucket, SRC } from './sources';
 import { idxSetup, makeIndexSource, INDEX_LIST, isCapIndex, IDX_SCALE } from './indices';
-import { dexTrades, type DexTrade } from './sources';
+import { dexTrades, dsChain, type DexTrade } from './sources';
 import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, dexDiscover, dexDiscoverCached, dexPrices, chainDexes, onDiscFresh, type DexPool, type DiscKind, type Win } from './sources';
 
 let lastErr = '';
@@ -1373,7 +1373,7 @@ async function renderDexChips() {
   box.innerHTML = `<button data-d="" class="${on.size ? '' : 'on'}">All DEXs</button>` + list.map(d => `<button data-d="${esc(d.id)}" class="${on.has(d.id) ? 'on' : ''}">${dexIcon(d.id, d.name)}${esc(d.name)}</button>`).join('');
 }
 var discTimer = 0; let discReq = 0;
-$('discNets').innerHTML = DISC_NETS.map(([id, n]) => `<button data-n="${id}">${n}</button>`).join('');
+$('discNets').innerHTML = DISC_NETS.map(([id, n]) => `<button data-n="${id}">${id === 'all' ? '' : chainIcon(id, n, dsChain(id))}${n}</button>`).join('');
 const ageOf = (t: number) => { if (!t) return ''; const m = (Date.now() - t) / 6e4; return m < 60 ? Math.max(1, Math.round(m)) + 'm' : m < 1440 ? Math.round(m / 60) + 'h' : m < 43200 ? Math.round(m / 1440) + 'd' : m < 525600 ? Math.round(m / 43200) + 'mo' : Math.round(m / 525600) + 'y'; };
 const pctTxt = (v: number) => (v >= 0 ? '+' : '') + (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString('en-US') : v.toFixed(2)) + '%';
 function discRow(p: DexPool, i: number) {
