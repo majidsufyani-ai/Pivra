@@ -347,7 +347,7 @@ function load() {
 }
 load();
 setInterval(save, 5 * 60e3);
-process.on('SIGTERM', () => { save(); process.exit(0); });
+process.on('SIGTERM', () => { save(); setTimeout(() => process.exit(0), 500); });
 
 export function recorderStatus() {
   const by = {};
