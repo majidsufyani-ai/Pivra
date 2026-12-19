@@ -2,6 +2,9 @@
 // The app asks here first. A saved copy is served at once and refreshed in the background,
 // so the data sources see one request per item (not one per user) and users never wait on them.
 import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
 import { ownOhlcv, watch, recorderStatus } from './own.mjs';
 import { solOhlcv, solWatch, solStatus } from './sol.mjs';
 
@@ -26,6 +29,19 @@ function ttl(src, path) {
 }
 const MAX_STALE = 6 * 3600e3, MAX_ITEMS = 20000;
 const mem = new Map();  // key -> { t, body, hits }
+
+// ---------- candles kept on disk for good ----------
+// A closed candle never changes, so every candle answer from GeckoTerminal is written to the server's disk and never
+// asked for again: history pages (before a set time) are kept forever, the latest page is served at once from disk
+// and only refreshed in the background. Restarts and updates keep everything.
+const DISK = path.join(process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.DATA_DIR || '/tmp/pivra-data', 'candles');
+try { fs.mkdirSync(DISK, { recursive: true }); } catch { /* read-only: memory only */ }
+const isCandles = (src, p) => src === 'gt' && /\/ohlcv\//.test(p);
+const fileOf = key => path.join(DISK, crypto.createHash('sha1').update(key).digest('hex') + '.json');
+// a history page: every candle in it ended before the page's set time, which is in the past
+const settled = key => { const m = /before_timestamp=(\d+)/.exec(key); return !!m && +m[1] * 1000 < Date.now() - 60e3; };
+function diskGet(key) { try { return JSON.parse(fs.readFileSync(fileOf(key), 'utf8')); } catch { return null; } }
+function diskPut(key, t, body) { fs.writeFile(fileOf(key), JSON.stringify({ t, body }), () => {}); }
 const live = new Map(); // key -> Promise
 
 // GeckoTerminal's keyless API allows only ~10 calls a minute per IP. The server never queues behind that limit:
@@ -55,6 +71,7 @@ function pull(key, src, url, bg) {
     if (r.status === 200) {
       const old = mem.get(key);
       mem.set(key, { t: Date.now(), body: r.body, hits: old ? old.hits : 1 });
+      if (isCandles(src, url.slice(UP[src].length))) diskPut(key, Date.now(), r.body);
       if (mem.size > MAX_ITEMS) mem.delete(mem.keys().next().value);
     }
     return r;
@@ -81,8 +98,10 @@ http.createServer(async (req, res) => {
   if (!m) return send(res, 200, JSON.stringify({ ok: true, name: 'pivra-data', items: mem.size, gtLastMin: gtTimes.length, cooling: Date.now() < gtCoolUntil, recorder: recorderStatus(), solana: solStatus() }), 0);
   const [, src, path] = m;
   const key = src + path + u.search, url = UP[src] + path + u.search;
-  const hit = mem.get(key);
-  if (hit && Date.now() - hit.t < MAX_STALE) {
+  let hit = mem.get(key);
+  if (!hit && isCandles(src, path)) { const d = diskGet(key); if (d) { hit = { t: settled(key) ? Date.now() : d.t, body: d.body, hits: 2 }; mem.set(key, hit); } }
+  if (hit && settled(key) && isCandles(src, path)) { hit.hits++; return send(res, 200, hit.body, 0); }
+  if (hit && (Date.now() - hit.t < MAX_STALE || isCandles(src, path))) {
     hit.hits++;
     const age = (Date.now() - hit.t) / 1000;
     if (age > ttl(src, path)) pull(key, src, url, true).catch(() => {});

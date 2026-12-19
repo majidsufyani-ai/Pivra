@@ -205,6 +205,20 @@ $('logBtn').addEventListener('click', () => { scaleSt.m = scaleSt.m === 'log' ? 
 /** shimmer placeholder rows — Pivra never shows a 'Loading' word */
 const SKEL = (n = 8) => '<div class="skl">' + '<div class="skr"><i></i><b></b><u></u></div>'.repeat(n) + '</div>';
 const barCache = new Map<string, { t: number; b: any[] }>();
+// candles kept on the device for a month: a coin opened again shows at once and only the newest candles are fetched.
+// When the device's storage is full, the copies used longest ago make room.
+const KEEP = 30 * 864e5;
+function keepBars(k: string, v: { t: number; b: any[] }) {
+  const s = JSON.stringify({ t: v.t, b: v.b.slice(-1500) });
+  for (let i = 0; i < 12; i++) {
+    try { localStorage.setItem(k, s); return; } catch {
+      const old = Object.keys(localStorage).filter(x => /^pivra_(bc2|sb)_/.test(x) && x !== k)
+        .map(x => { try { return [x, JSON.parse(localStorage.getItem(x) || '{}').t || 0] as [string, number]; } catch { return [x, 0] as [string, number]; } })
+        .sort((a, z) => a[1] - z[1]).slice(0, 5);
+      if (!old.length) return; for (const [x] of old) localStorage.removeItem(x);
+    }
+  }
+}
 var rpOn = false;
 async function load() {
   if (rpOn) rpQuit(false);
@@ -222,8 +236,8 @@ async function load() {
     const ck = key + '|' + state.tf;
     let cached = isDex(key) ? barCache.get(ck) : undefined;
     // a DEX chart opened before comes back at once from the device (up to 10 minutes old); live polling brings it up to date
-    if (isDex(key) && !cached) try { const c = JSON.parse(localStorage.getItem('pivra_bc2_' + ck) || 'null'); if (c && Date.now() - c.t < 600000) { cached = c; barCache.set(ck, c); } } catch { /* none */ }
-    let j = cached && Date.now() - cached.t < 600000 ? cached.b : await loadBars(src, sym, state.tf); if (my !== req) return;
+    if (isDex(key) && !cached) try { const c = JSON.parse(localStorage.getItem('pivra_bc2_' + ck) || 'null'); if (c && Date.now() - c.t < KEEP && c.b?.length) { cached = c; barCache.set(ck, c); } } catch { /* none */ }
+    let j = cached ? cached.b : await loadBars(src, sym, state.tf); if (my !== req) return;
     if (isDex(key) && j.length < 3 && state.tf !== '1m') {
       // a brand-new pair has almost no history on big timeframes: drop to 1-minute candles
       const m1 = await loadBars(src, sym, '1m').catch(() => []); if (my !== req) return;
@@ -235,7 +249,7 @@ async function load() {
       if (p > 0) { const ms = tfMs(state.tf); j = [{ t: Math.floor(Date.now() / ms) * ms, o: p, h: p, l: p, c: p, v: 0 }]; toast('No trades recorded yet — the chart fills in as trades come'); }
     }
     if (!j.length) throw new Error('no candles from ' + src.name);
-    if (isDex(key) && !cached) { const v = { t: Date.now(), b: j }; barCache.set(ck, v); try { localStorage.setItem('pivra_bc2_' + ck, JSON.stringify({ t: v.t, b: j.slice(-500) })); } catch { /* full */ } }
+    if (isDex(key) && !cached) { const v = { t: Date.now(), b: j }; barCache.set(ck, v); keepBars('pivra_bc2_' + ck, v); }
     chart.pricePrecision = m.pp;
     chart.setAxisFactor(isCapIndex(parseSym(key).sym) && key.startsWith('IDX:') ? IDX_SCALE : 1);
     chart.setData(j, tfMs(state.tf));
@@ -249,7 +263,8 @@ async function load() {
     // shown from the saved copy: fetch the latest candles behind it and add the ones that are newer
     if (cached && Date.now() - cached.t > 60000) loadBars(src, sym, state.tf).then(nb => {
       if (my !== req || !nb.length) return;
-      const v = { t: Date.now(), b: nb }; barCache.set(ck, v); try { localStorage.setItem('pivra_bc2_' + ck, JSON.stringify({ t: v.t, b: nb.slice(-500) })); } catch { /* full */ }
+      // the saved candles stay; the fresh page replaces only the time it covers
+      const from = nb[0].t, keep = (cached?.b ?? []).filter((x: any) => x.t < from), v = { t: Date.now(), b: keep.concat(nb) }; barCache.set(ck, v); keepBars('pivra_bc2_' + ck, v);
       const lastT = chart.bars[chart.bars.length - 1]?.t ?? 0; for (const b of nb) if (b.t >= lastT) chart.update(b);
     }).catch(() => {});
     openWs(my); paintLegend(null); paintPrice(); applyAxis(); cmpAll();
@@ -2518,9 +2533,9 @@ async function symBars(k: string, tfs: string[]): Promise<Bar[]> {
   const tf = tfs.find(t => canTf(src, t)) ?? tfs[tfs.length - 1];
   const ck = k + '|' + tf; let c = symBarCache.get(ck);
   // a coin opened before shows its saved line at once (up to 10 minutes old) while a fresh one is fetched
-  if (!c) try { const j = JSON.parse(localStorage.getItem('pivra_sb_' + ck) || 'null'); if (j && Date.now() - j.t < 600000) { c = j; symBarCache.set(ck, j); } } catch { /* none */ }
+  if (!c) try { const j = JSON.parse(localStorage.getItem('pivra_sb_' + ck) || 'null'); if (j && Date.now() - j.t < KEEP && j.b?.length) { c = j; symBarCache.set(ck, j); } } catch { /* none */ }
   if (c && Date.now() - c.t < 60000) return c.b;
-  const fresh = src.klines(sym, tf).then(b => { const v = { t: Date.now(), b }; symBarCache.set(ck, v); try { localStorage.setItem('pivra_sb_' + ck, JSON.stringify({ t: v.t, b: b.slice(-400) })); } catch { /* full */ } return b; });
+  const fresh = src.klines(sym, tf).then(b => { const v = { t: Date.now(), b }; symBarCache.set(ck, v); keepBars('pivra_sb_' + ck, v); return b; });
   if (c) { fresh.then(() => { if (symKey === k) { if (tfs.includes('1d') && tfs.length === 1) loadSymDaily(); else loadSymRange(true); } }).catch(() => {}); return c.b; }
   return fresh;
 }
