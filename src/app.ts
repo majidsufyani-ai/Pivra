@@ -1003,22 +1003,39 @@ function flagMenu(k: string, row: HTMLElement) {
     if (!drag) return;
     // the dragged coin keeps its slot in the list (the gap) and is drawn under the finger
     const rows = [...box.querySelectorAll<HTMLElement>('.mrow')].filter(r => r !== drag);
-    const before = rows.find(r => { const b = r.getBoundingClientRect(); return lastY < b.top + b.height / 2; });
-    if (before) { if (drag.nextElementSibling !== before) before.before(drag); }
-    else { const last = rows[rows.length - 1]; if (last && last.nextElementSibling !== drag) last.after(drag); }
+    // the target slot: compare with each row's resting place (not its animated one), so rows don't flicker back and forth
+    const rest = (r: HTMLElement) => r.getBoundingClientRect().top - (new DOMMatrixReadOnly(getComputedStyle(r).transform).m42 || 0);
+    const before = rows.find(r => lastY < rest(r) + r.offsetHeight / 2);
+    const moves = before ? drag.nextElementSibling !== before : !!rows.length && rows[rows.length - 1].nextElementSibling !== drag;
+    if (moves) {
+      // FLIP: remember where the other rows are, move the slot, then let them glide to their new places
+      const old = new Map(rows.map(r => [r, r.getBoundingClientRect().top]));
+      if (before) before.before(drag); else rows[rows.length - 1].after(drag);
+      for (const r of rows) {
+        const dy = old.get(r)! - r.getBoundingClientRect().top; if (!dy) continue;
+        r.style.transition = 'none'; r.style.transform = `translateY(${dy}px)`;
+        void r.offsetHeight;
+        r.style.transition = 'transform .2s cubic-bezier(.2,.8,.2,1)'; r.style.transform = '';
+      }
+    }
     const natural = drag.getBoundingClientRect().top - curT;
     curT = lastY - grab - natural; drag.style.transform = `translateY(${curT}px)`;
   };
   const drop = () => {
     cancelAnimationFrame(raf);
     if (!drag) { armed = null; return; }
-    drag.style.transform = ''; drag.classList.remove('mdrag');
+    // the coin glides into its slot, then the list is saved and redrawn
+    const d = drag; drag = null; d.style.transition = 'transform .18s cubic-bezier(.2,.8,.2,1), box-shadow .18s'; d.style.transform = '';
+    setTimeout(() => { d.classList.remove('mdrag'); d.style.transition = ''; finish(d); }, 190);
+  };
+  const finish = (d: HTMLElement) => {
+    void d;
     const order = [...box.querySelectorAll<HTMLElement>('.mrow')].map(r => r.dataset.s!);
     const l = wl.lists.find(x => x.id === hList);
     if (l) { const rest = l.items.filter(s => !order.includes(s)); l.items = [...order, ...rest]; wlSave(); }
     // the list now shows the user's own order
     if (hSort.k !== 'mcap' || hSort.d !== 1) { hSort.k = 'mcap'; hSort.d = 1; store.set('hsort', hSort); }
-    homeSig = order.join(); pressAt = Date.now(); drag = null; renderHome();
+    homeSig = order.join(); pressAt = Date.now(); renderHome();
   };
   box.addEventListener('pointerdown', e => {
     const r = (e.target as HTMLElement).closest<HTMLElement>('.mrow'); if (!r) return;
