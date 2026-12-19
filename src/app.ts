@@ -1364,7 +1364,7 @@ async function renderDexChips() {
   const known = new Set(list.map(d => d.id)); for (const p of Object.values(DEX_POOLS)) if (p.net === net && p.dexId && !known.has(p.dexId)) { known.add(p.dexId); list.push({ id: p.dexId, name: p.dex || p.dexId }); }
   list.sort((a, z) => (seen[z.id] ?? 0) - (seen[a.id] ?? 0) || a.name.localeCompare(z.name));
   const on = new Set(chosenDex());
-  box.innerHTML = `<button data-d="" class="${on.size ? '' : 'on'}">All DEXs</button>` + list.map(d => `<button data-d="${esc(d.id)}" class="${on.has(d.id) ? 'on' : ''}">${esc(d.name)}</button>`).join('');
+  box.innerHTML = `<button data-d="" class="${on.size ? '' : 'on'}">All DEXs</button>` + list.map(d => `<button data-d="${esc(d.id)}" class="${on.has(d.id) ? 'on' : ''}">${dexIcon(d.id, d.name)}${esc(d.name)}</button>`).join('');
 }
 var discTimer = 0; let discReq = 0;
 $('discNets').innerHTML = DISC_NETS.map(([id, n]) => `<button data-n="${id}">${n}</button>`).join('');
