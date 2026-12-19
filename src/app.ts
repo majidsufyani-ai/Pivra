@@ -17,6 +17,7 @@ import { compile, run, guessPane, PSError, COLORS as PS_COLORS, type PSProgram, 
 import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone, isContainer, mountGrid } from './layout';
 import { dOpen, parseTf as psParseTf, bucketStart as psBucket, SRC } from './sources';
 import { idxSetup, makeIndexSource, INDEX_LIST, isCapIndex, IDX_SCALE } from './indices';
+import { liveTrades, liveRecent } from './live';
 import { gtNewView, dexTrades, dsChain, dexTokenInfo, type DexTrade, type TokenInfo } from './sources';
 import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, dexDiscover, dexDiscoverCached, dexPrices, chainDexes, onDiscFresh, type DexPool, type DiscKind, type Win } from './sources';
 
@@ -2998,9 +2999,9 @@ function pulseHtml(k: string) {
   return `<div class="pulse">${chips}${mood}${tiles}${links.length ? `<div class="plinks">${links.join('')}</div>` : ''}${ti?.desc ? `<p class="pdesc">${esc(ti.desc)}</p>` : ''}</div>`;
 }
 
-let trTimer = 0, trCache: { k: string; list: DexTrade[]; at: number } = { k: '', list: [], at: 0 };
+let trLive: (() => void) | null = null, trTimer = 0, trCache: { k: string; list: DexTrade[]; at: number } = { k: '', list: [], at: 0 };
 function paintSymDex() {
-  const el = document.getElementById('symDex'); clearInterval(trTimer); trTimer = 0;
+  const el = document.getElementById('symDex'); clearInterval(trTimer); trTimer = 0; trLive?.(); trLive = null;
   if (!el || !isDex(symKey)) return;
   const k = symKey, p = DEX_POOLS[k];
   if (!p) { el.innerHTML = SKEL(); return; }
@@ -3021,7 +3022,10 @@ function paintSymDex() {
   } else if (symTab === 'tr') {
     const draw = () => {
       const box = document.getElementById('symDex'); if (!box || symKey !== k || symTab !== 'tr') { clearInterval(trTimer); return; }
-      const L = trCache.k === k ? trCache.list : [];
+      // live trades read from the chain first, then the older history (each trade once)
+      const seen = new Set<string>(), L: DexTrade[] = [];
+      for (const t of [...liveRecent(p.net, p.addr), ...(trCache.k === k ? trCache.list : [])]) { const id = t.tx.toLowerCase(); if (t.tx && seen.has(id)) continue; seen.add(id); L.push(t); }
+      L.sort((a, b) => b.t - a.t);
       if (!L.length) { box.innerHTML = SKEL(); return; }
       const bu = L.filter(t => t.buy), se = L.filter(t => !t.buy), sum = (a: DexTrade[]) => a.reduce((x, t) => x + t.usd, 0);
       const ago = (t: number) => { const s = Math.max(0, (Date.now() - t) / 1000); return s < 60 ? Math.round(s) + 's' : s < 3600 ? Math.round(s / 60) + 'm' : Math.round(s / 3600) + 'h'; };
@@ -3031,7 +3035,10 @@ function paintSymDex() {
     };
     const pull = async () => { try { const L = await dexTrades(p.net, p.addr); if (symKey === k) { trCache = { k, list: L, at: Date.now() }; draw(); } } catch { if (symKey === k && trCache.k !== k) { const b = document.getElementById('symDex'); if (b) b.innerHTML = '<div class="sfnote">Could not load trades right now — retrying</div>'; } } };
     draw(); if (trCache.k !== k || Date.now() - trCache.at > 10000) void pull();
-    trTimer = window.setInterval(() => { if (symKey !== k || symTab !== 'tr' || !$('symS').classList.contains('open')) { clearInterval(trTimer); return; } draw(); void pull(); }, 15000);
+    let dirty = false, n = 0;
+    trLive = liveTrades(p.net, p.addr, p.token, () => DEX_POOLS[k]?.price ?? 0, () => { dirty = true; });
+    // redraw each second (ages tick, new trades slide in); the history is fetched again only once a minute
+    trTimer = window.setInterval(() => { if (symKey !== k || symTab !== 'tr' || !$('symS').classList.contains('open')) { clearInterval(trTimer); trLive?.(); trLive = null; return; } n++; if (dirty || n % 5 === 0) { dirty = false; draw(); } if (n % 60 === 0) void pull(); }, 1000);
   }
 }
 // a shared chart link lands straight on the chart

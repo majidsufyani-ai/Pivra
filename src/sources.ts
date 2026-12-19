@@ -1,6 +1,7 @@
 import type { Bar } from './engine';
 import { edgeJson, edgeUrl, ownBars } from './edge';
 import { alphaOf, alphaNow, alphaKlines, ALPHA_TF } from './alpha';
+import { liveTrades, liveOk } from './live';
 import { markEstablished, setMarket } from './safety';
 
 /** One exchange's public market data, in a common shape. All endpoints are public: no keys, no accounts. */
@@ -671,8 +672,26 @@ export const dex: Source = {
   streamKlines: (sym, tf, onBar, onStatus) => {
     const { net, addr } = gtSym(sym), al = alphaNow(net, DEX_POOLS[`DEX:${net}:${addr}`]?.token ?? '');
     // Alpha coins update every second (1s frame) or two; one-second frames of other coins follow their trades
-    const every = al ? (tf === '1s' ? 1000 : 2000) : tf === '1s' ? 5000 : /^(eth|base|bsc):0x[0-9a-fA-F]{40}$/.test(sym) ? 15000 : 60000;
-    return pollKlines(() => gkBars(sym, tf, undefined, 3, true), onBar, onStatus, every);
+    const live = !al && liveOk(net, addr), pk = `DEX:${net}:${addr}`;
+    const every = al ? (tf === '1s' ? 1000 : 2000) : live ? (tf === '1s' ? 30000 : 20000) : tf === '1s' ? 5000 : /^(eth|base|bsc):0x[0-9a-fA-F]{40}$/.test(sym) ? 15000 : 60000;
+    if (!live) return pollKlines(() => gkBars(sym, tf, undefined, 3, true), onBar, onStatus, every);
+    // every trade read from the chain moves the last candle at once; the slower history poll only fills gaps
+    const T = parseTf(tf); let cur: Bar | null = null, liveT = 0;
+    const put = (b: Bar) => {
+      if (cur && b.t < cur.t) return;
+      if (cur && b.t === cur.t && liveT === b.t) b = { t: b.t, o: cur.o, h: Math.max(cur.h, b.h), l: Math.min(cur.l, b.l), c: cur.c, v: Math.max(cur.v, b.v) };
+      cur = { ...b }; onBar(b);
+    };
+    const stopPoll = pollKlines(() => gkBars(sym, tf, undefined, 3, true), put, onStatus, every);
+    const stopLive = liveTrades(net, addr, DEX_POOLS[pk]?.token ?? '', () => DEX_POOLS[pk]?.price ?? 0, x => {
+      if (!(x.price > 0) || !T) return;
+      const t = bucketStart(T, x.t);
+      if (cur && t < cur.t) return;
+      const c: Bar | null = cur;
+      cur = c && c.t === t ? { t, o: c.o, h: Math.max(c.h, x.price), l: Math.min(c.l, x.price), c: x.price, v: c.v + x.usd } : { t, o: c ? c.c : x.price, h: Math.max(x.price, c ? c.c : x.price), l: Math.min(x.price, c ? c.c : x.price), c: x.price, v: x.usd };
+      liveT = t; onBar({ ...cur }); onStatus('live');
+    });
+    return () => { stopPoll(); stopLive(); };
   },
   // price every 10 s from DexScreener; GeckoTerminal only if DexScreener does not have the pool
   streamTicker: (sym, onTick) => pollTicker(async () => (await dexPrices([sym]).catch(() => ({} as Record<string, Tick>)))[sym] ?? dexTicker(await gtPool(sym, 90000, true)), onTick, 10000),
