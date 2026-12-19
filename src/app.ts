@@ -33,10 +33,19 @@ if (CELL) { document.body.classList.add('cell'); document.documentElement.classL
 const logoColor = (s: string) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return `hsl(${h % 360} 55% 45%)`; };
 /** Official coin logos (the projects' own artwork, as listed on CoinGecko), cached; our bundled icons are the fallback */
 let logoMap: Record<string, string> = store.get('logos', {});
+/** our own index icons: white artwork on a coloured disc, drawn as SVG so they stay sharp at any size */
+const IDX_MARKET = '<circle cx="16" cy="16" r="7.5" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M8.5 16h15M16 8.5c2.6 2.4 2.6 12.6 0 15M16 8.5c-2.6 2.4-2.6 12.6 0 15" fill="none" stroke="#fff" stroke-width="1.8"/>';
+const IDX_STABLE = '<path d="M16 7.5v17M20.5 11.5c-1-1.6-2.7-2.2-4.5-2.2-2.6 0-4.4 1.3-4.4 3.3 0 4.6 9.2 2.4 9.2 7.2 0 2-1.9 3.4-4.8 3.4-2 0-3.8-.8-4.8-2.4" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>';
+const idxIcon = (cls: string, bg: string, art: string) =>
+  `<span class="${cls}"><img src="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="${bg}"/>${art}</svg>`)}" alt=""></span>`;
 /** coins whose official logo is used instead of the bundled icon, the same one the on-chain lists show */
 const OWN_LOGO: Record<string, string> = { SOL: 'https://dd.dexscreener.com/ds-data/chains/solana.png' };
 /** Coin logo: bundled vector icon → listed logo → coloured letter badge */
-const logo = (base: string, cls = 'ic', img?: string) => {
+const logo = (base: string, cls = 'ic', img?: string): string => {
+  // market indices: dominance shows its coin's logo (BTC.D → BTC); whole-market caps get one market icon
+  const dm = /^([A-Z0-9]+)\.D$/.exec(base);
+  if (dm && img === undefined) return dm[1] === 'STABLE' ? idxIcon(cls, '#26a17b', IDX_STABLE) : logo(dm[1], cls);
+  if (img === undefined && /^(TOTAL|TOTAL2|TOTAL3|OTHERS)$/.test(base)) return idxIcon(cls, '#3d5afe', IDX_MARKET);
   // DEX tokens: only the token's own image, never another coin's logo; no image → letter badge
   if (img !== undefined) return img ? `<span class="${cls}" data-c="${logoColor(base)}" data-l="${esc(base.slice(0, 1))}"><img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>`
     : `<span class="${cls} letter" style="background:${logoColor(base)}">${esc(base.slice(0, 1))}</span>`;
@@ -45,6 +54,7 @@ const logo = (base: string, cls = 'ic', img?: string) => {
   const alt = remote ? remote.replace('/small/', '/large/') : '';
   return `<span class="${cls}" data-c="${logoColor(base)}" data-l="${esc(base.slice(0, 1))}"><img src="${local}"${alt ? ` data-alt="${esc(alt)}"` : ''} alt="" loading="lazy" referrerpolicy="no-referrer"></span>`;
 };
+(window as any).__logo = logo;
 document.addEventListener('error', e => {
   const t = e.target as HTMLImageElement; if (t.tagName !== 'IMG' || t.parentElement?.dataset.l === undefined) return;
   if (t.dataset.alt) { const a = t.dataset.alt; delete t.dataset.alt; t.src = a; return; }
