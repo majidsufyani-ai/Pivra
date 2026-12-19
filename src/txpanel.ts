@@ -6,7 +6,7 @@ import { liveTrades, liveRecent } from './live';
 import { safetyOf, checkSafety, canCheck, onSafety, shortAddr } from './safety';
 
 const $ = (id: string) => document.getElementById(id)!;
-const LS = 'pivra_txp';
+const LS = 'pivra_txp', LSH = 'pivra_txh';
 let key = '', tab: 'tr' | 'tt' | 'hd' = 'tr', who = '', hist: DexTrade[] = [], stopLive: (() => void) | null = null, timer = 0, dirty = true, histAt = 0;
 let open = (() => { try { return localStorage.getItem(LS) !== '0'; } catch { return true; } })();
 
@@ -92,7 +92,27 @@ function setOpen(v: boolean) {
   window.dispatchEvent(new Event('resize'));
 }
 
+// the panel's height, as a share of the chart area: dragged with the bar on top, kept for next time
+function setH(pct: number) {
+  const main = document.querySelector<HTMLElement>('.main'); if (!main) return;
+  pct = Math.max(14, Math.min(78, pct));
+  main.style.setProperty('--txh', pct.toFixed(1) + '%');
+  try { localStorage.setItem(LSH, pct.toFixed(1)); } catch { /* storage off */ }
+}
+function grab() {
+  const g = $('txGrab'); let y0 = 0, h0 = 0, H = 1, on = false;
+  g.addEventListener('pointerdown', e => {
+    const main = document.querySelector<HTMLElement>('.main')!; H = main.clientHeight || 1; h0 = $('txp').offsetHeight; y0 = e.clientY; on = true;
+    g.classList.add('drag'); g.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  g.addEventListener('pointermove', e => { if (on) setH((h0 + y0 - e.clientY) / H * 100); });
+  const end = (e: PointerEvent) => { if (!on) return; on = false; g.classList.remove('drag'); try { g.releasePointerCapture(e.pointerId); } catch { /* released */ } window.dispatchEvent(new Event('resize')); };
+  g.addEventListener('pointerup', end); g.addEventListener('pointercancel', end);
+}
+
 export function txInit() {
+  try { const h = +(localStorage.getItem(LSH) || 0); if (h) setH(h); } catch { /* storage off */ }
+  grab();
   $('txClose').addEventListener('click', () => setOpen(false));
   $('txOpen').addEventListener('click', () => setOpen(true));
   $('txp').addEventListener('click', e => {

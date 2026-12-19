@@ -750,7 +750,10 @@ body.hiderisky .drow:has(.sf-danger),body.hiderisky .dexrow:has(.sf-danger){disp
 .main.txon #chart{bottom:var(--txh)}
 .txp{position:absolute;left:0;right:0;bottom:0;height:var(--txh);z-index:4;display:flex;flex-direction:column;background:var(--bg);border-top:1px solid var(--line)}
 .txp[hidden]{display:none}
-.txtop{display:flex;align-items:center;gap:8px;padding:6px 8px 4px}
+.txtop{display:flex;align-items:center;gap:8px;padding:0 8px 4px}
+.txgrab{height:16px;display:grid;place-items:center;cursor:ns-resize;touch-action:none;flex:none}
+.txgrab i{width:40px;height:4px;border-radius:2px;background:rgba(255,255,255,.22)}
+.txgrab:active i,.txgrab.drag i{background:var(--pa,#7b6cff)}
 .txtabs{display:flex;gap:4px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
 .txtabs button{border:0;background:transparent;color:var(--mute);font-size:12.5px;font-weight:700;padding:6px 11px;border-radius:999px;white-space:nowrap}
 .txtabs button.on{background:rgba(123,108,255,.18);color:#fff;box-shadow:inset 0 0 0 1px rgba(123,108,255,.5)}
@@ -813,7 +816,7 @@ body.hiderisky .drow:has(.sf-danger),body.hiderisky .dexrow:has(.sf-danger){disp
   <button class="chdown" id="chDown" aria-label="Back to markets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button><button class="autobtn" id="autoBtn" aria-label="Auto scale">A</button><button class="logbtn" id="logBtn" aria-label="Logarithmic scale" title="Logarithmic scale">L</button><button class="axbtn" id="axBtn" aria-label="Switch price axis between price and market cap">USD</button>
   <div class="toast" id="toast"></div>
   <div class="rpbar" id="rpBar"><span class="rptxt" id="rpTxt"></span><button id="rpPick" title="Choose the starting candle"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="20" r="3"/><circle cx="8" cy="8" r="3"/><path d="M10.5 9.6 23 19M10.5 18.4 23 9"/></svg></button><button id="rpPlay" title="Play / pause"></button><button id="rpStep" title="Next candle"><svg viewBox="0 0 28 28" fill="currentColor"><path d="M7 7.5v13l9-6.5z"/><rect x="18" y="7.5" width="2.6" height="13" rx="1"/></svg></button><button id="rpSpeed" class="rpsp" title="Speed">1x</button><button id="rpExit" class="rpx" title="Exit replay"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 8l12 12M20 8 8 20"/></svg></button></div>
-  <div class="txp" id="txp" hidden><div class="txtop"><div class="txtabs"><button data-tx="tr" class="on">Trades</button><button data-tx="tt">Top traders</button><button data-tx="hd">Holders</button></div><span class="txlive"><i></i>Live</span><button class="txx" id="txClose" aria-label="Hide trades"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="txrows" id="txRows"></div></div>
+  <div class="txp" id="txp" hidden><div class="txgrab" id="txGrab" aria-label="Drag to resize"><i></i></div><div class="txtop"><div class="txtabs"><button data-tx="tr" class="on">Trades</button><button data-tx="tt">Top traders</button><button data-tx="hd">Holders</button></div><span class="txlive"><i></i>Live</span><button class="txx" id="txClose" aria-label="Hide trades"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="txrows" id="txRows"></div></div>
   <button class="txopen" id="txOpen" hidden aria-label="Show trades"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m6 15 6-6 6 6"/></svg>Trades</button>
   <button class="latest" id="latest" aria-label="Go to latest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 6 6 6-6 6M19 5v14"/></svg></button>
 </main>
