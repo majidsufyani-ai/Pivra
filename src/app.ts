@@ -2821,7 +2821,7 @@ function paintSymDex() {
     const mx = Math.max(...r.holders.map(h => h.pct), 1);
     el.innerHTML = `<div class="trsum"><div>Top 10 wallets<b>${r.top10.toFixed(1)}%</b></div><div>Holders<b>${r.holderCount ? r.holderCount.toLocaleString('en-US') : '—'}</b></div></div>`
       + `<div class="hdrow trhd"><span>#</span><span style="text-align:left">Wallet</span><span>Share</span><span></span></div>`
-      + r.holders.map((h, i) => `<div class="hdrow"><span>${i + 1}</span><span style="text-align:left">${esc(shortAddr(h.addr))}${h.tag ? ` <small style="color:var(--pa)">${esc(h.tag)}</small>` : ''}</span><span>${h.pct.toFixed(2)}%</span><span><span class="hdbar"><i style="width:${(h.pct / mx * 100).toFixed(1)}%"></i></span></span></div>`).join('');
+      + r.holders.map((h, i) => `<div class="hdrow"><span>${i + 1}</span><span style="text-align:left">${esc(shortAddr(h.addr))}${h.tag ? ` <small style="color:var(--pa)">${esc(h.tag === 'Pool' ? 'Pool · not bought yet' : h.tag)}</small>` : ''}</span><span>${h.pct.toFixed(2)}%</span><span><span class="hdbar"><i style="width:${(h.pct / mx * 100).toFixed(1)}%"></i></span></span></div>`).join('');
   } else if (symTab === 'tr') {
     const draw = () => {
       const box = document.getElementById('symDex'); if (!box || symKey !== k || symTab !== 'tr') { clearInterval(trTimer); return; }

@@ -5,8 +5,8 @@
  */
 export type Level = 'safe' | 'warn' | 'danger' | 'unknown';
 export interface Flag { ok: true | false | 'warn'; t: string; k?: 'auth' | 'lp' | 'meta' | 'conc' | 'mkt' }
-export interface Holder { addr: string; pct: number; tag: string }
-export interface Report { level: Level; score: number; flags: Flag[]; holders: Holder[]; top10: number; lpLocked: number; buyTax: number; sellTax: number; holderCount: number; at: number; src: string }
+export interface Holder { addr: string; pct: number; tag: string; acct?: string }
+export interface Report { level: Level; score: number; flags: Flag[]; holders: Holder[]; top10: number; lpLocked: number; buyTax: number; sellTax: number; holderCount: number; at: number; src: string; creatorPct?: number }
 
 /** GeckoTerminal network id → GoPlus chain id */
 const EVM: Record<string, string> = {
@@ -27,11 +27,13 @@ const est = new Set<string>();
 export function markEstablished(net: string, token: string) { if (token) est.add(key(net, token)); }
 
 // ---------- market facts: how the coin actually trades (from its deepest pool) ----------
-export interface Market { liq: number; mcap: number; created: number; txns: number; wallets: number; dex: string; links?: boolean }
+export interface Market { liq: number; mcap: number; created: number; txns: number; wallets: number; dex: string; links?: boolean; pool?: string }
+const poolsOf = new Map<string, Set<string>>();
 const mkt = new Map<string, Market>();
 /** the deepest pool of a coin tells how it trades; called whenever a pool is seen */
 export function setMarket(net: string, token: string, m: Market) {
   if (!token) return; const k = key(net, token), o = mkt.get(k);
+  if (m.pool) { let ps = poolsOf.get(k); if (!ps) poolsOf.set(k, ps = new Set()); ps.add(m.pool.toLowerCase()); }
   if (!o || m.liq >= o.liq) mkt.set(k, { ...m, links: m.links ?? o?.links });
 }
 /** whether the coin lists a website or an X / Telegram account */
@@ -67,14 +69,22 @@ function view(k: string, r: Report): Report {
     flags.push(established && f.k === 'auth' && f.ok !== true ? { ok: true, t: f.t.replace(/ \(.*\)$/, '') + NOTE, k: 'auth' }
       : established && f.k === 'conc' && f.ok === false ? { ...f, ok: 'warn' } : f); // big holders of an established coin are often bridges or exchanges
   }
+  // holders: coins nobody has bought yet sit in the pool or the launch curve — that is not a wallet owning them
+  const pools = poolsOf.get(k) ?? new Set<string>(), isPool = (h: Holder) => pools.has(h.addr.toLowerCase()) || (!!h.acct && pools.has(h.acct.toLowerCase()));
+  // still on a launch curve (pump.fun and the like): the biggest holder is the curve itself
+  const m = mkt.get(k), onCurve = !!m && /pump\.?fun|launch|curve|bonk|moonit|bags/i.test(m.dex) && !/swap|amm|cpmm|damm/i.test(m.dex);
+  const holders = r.holders.map((h, i) => h.tag !== 'Pool' && (isPool(h) || (onCurve && i === 0 && h.pct > 15)) ? { ...h, tag: 'Pool' } : h);
+  const people = holders.filter(h => h.tag !== 'Contract' && !/lock|burn|null|dead|pool|pair|lp|uniswap|pancake|exchange|curve/i.test(h.tag) && !/dead$|^0x0{30,}/i.test(h.addr));
+  const top10 = people.slice(0, 10).reduce((a, h) => a + h.pct, 0);
+  if (holders.length) flags.push(...holderFlags(people, top10, r.creatorPct ?? 0).map(f => established && f.ok === false ? { ...f, ok: 'warn' as const } : f));
   if (!established) flags.push(...marketFlags(mkt.get(k), r));
-  return { ...r, ...grade(flags), flags };
+  return { ...r, ...grade(flags), flags, holders, top10 };
 }
 /** what we already know (no network) */
 export function safetyOf(net: string, token: string): Report | undefined {
   if (!token) return undefined;
   const k = key(net, token), m = mem.get(k); if (m) return view(k, m);
-  try { const s = localStorage.getItem('pivra_sf5_' + k); if (s) { const r = JSON.parse(s) as Report; if (Date.now() - r.at < TTL) { mem.set(k, r); return view(k, r); } } } catch { /* ignore */ }
+  try { const s = localStorage.getItem('pivra_sf6_' + k); if (s) { const r = JSON.parse(s) as Report; if (Date.now() - r.at < TTL) { mem.set(k, r); return view(k, r); } } } catch { /* ignore */ }
   return undefined;
 }
 
@@ -96,7 +106,7 @@ export function checkSafety(net: string, token: string): Promise<Report> {
       else if (EVM[net]) r = fromGoplus(await getJson(`https://api.gopluslabs.io/api/v1/token_security/${EVM[net]}?contract_addresses=${token.toLowerCase()}`), token.toLowerCase());
       else r = unknown('This chain is not checked yet');
     } catch { r = unknown('The safety check could not be reached — try again later'); }
-    if (r.level !== 'unknown') { mem.set(k, r); try { localStorage.setItem('pivra_sf5_' + k, JSON.stringify(r)); } catch { /* full */ } }
+    if (r.level !== 'unknown') { mem.set(k, r); try { localStorage.setItem('pivra_sf6_' + k, JSON.stringify(r)); } catch { /* full */ } }
     const v = view(k, r); for (const f of listeners) f(net, token, v);
     return v;
   }).finally(() => live.delete(k));
@@ -146,10 +156,8 @@ function fromGoplus(j: any, token: string): Report {
   if (lp >= 0) flags.push(lp >= 80 ? { ok: true, t: `Liquidity locked or burned (${lp.toFixed(0)}%)` } : lp >= 30 ? { ok: 'warn', t: `Only ${lp.toFixed(0)}% of the liquidity is locked`, k: 'lp' } : { ok: false, t: lp > 0 ? `Only ${lp.toFixed(0)}% of the liquidity is locked — the rest can be pulled` : 'Liquidity is not locked — it can be pulled', k: 'lp' });
   const holders: Holder[] = (r.holders ?? []).slice(0, 15).map((h: any) => ({ addr: String(h.address ?? ''), pct: num(h.percent) * 100, tag: h.tag || (on(h.is_locked) ? 'Locked' : on(h.is_contract) ? 'Contract' : '') }));
   // pools, lockers and other contracts are not people: they do not count in the concentration rules
-  const people = holders.filter(h => h.tag !== 'Contract' && !/lock|burn|null|dead|pool|pair|lp|uniswap|pancake|exchange/i.test(h.tag) && !/dead$|^0x0{30,}/i.test(h.addr));
-  const top10 = people.slice(0, 10).reduce((a, h) => a + h.pct, 0);
-  flags.push(...holderFlags(people, top10, num(r.creator_percent) * 100));
-  return { ...grade(flags), flags, holders, top10, lpLocked: lp, buyTax: buy * 100, sellTax: sell * 100, holderCount: num(r.holder_count), at: Date.now(), src: 'goplus' };
+  // the holder rules are applied in view(), where the coin's own pools are known
+  return { ...grade(flags), flags, holders, top10: 0, lpLocked: lp, buyTax: buy * 100, sellTax: sell * 100, holderCount: num(r.holder_count), at: Date.now(), src: 'goplus', creatorPct: num(r.creator_percent) * 100 };
 }
 
 function fromRugcheck(j: any): Report {
@@ -170,7 +178,7 @@ function fromRugcheck(j: any): Report {
   }
   // the pool's own accounts (bonding curve, AMM vault) are not holders
   const lpOwners = new Set(mk.flatMap(m => [m?.liquidityAAccount?.owner, m?.liquidityBAccount?.owner, m?.pubkey]).filter(Boolean));
-  const holders: Holder[] = (j.topHolders ?? []).slice(0, 20).map((h: any) => { const a = String(h.owner ?? h.address ?? ''); return { addr: a, pct: +h.pct || 0, tag: lpOwners.has(a) ? 'Pool' : h.insider ? 'Insider' : '' }; });
+  const holders: Holder[] = (j.topHolders ?? []).slice(0, 20).map((h: any) => { const a = String(h.owner ?? h.address ?? ''), t = String(h.address ?? ''); return { addr: a, acct: t, pct: +h.pct || 0, tag: lpOwners.has(a) || lpOwners.has(t) ? 'Pool' : h.insider ? 'Insider' : '' }; });
   const real = holders.filter(h => h.tag !== 'Pool'), top10 = real.slice(0, 10).reduce((a, h) => a + h.pct, 0);
   // pump.fun rugs: the contract is clean, the danger is in who holds the coin
   if (j.rugged) flags.unshift({ ok: false, t: 'Marked as rugged — the liquidity was pulled' });
@@ -178,8 +186,8 @@ function fromRugcheck(j: any): Report {
   if (+j.graphInsidersDetected > 0 || ins > 0) flags.push(ins > 15 ? { ok: false, t: `Insider wallets linked to the creator${ins ? ` hold ${ins.toFixed(0)}%` : ` (${j.graphInsidersDetected} found)`}`, k: 'conc' } : { ok: 'warn', t: `Some insider wallets found${ins ? ` (${ins.toFixed(1)}%)` : ''}`, k: 'conc' });
   const sup = +(tk.supply ?? 0), cb = +(j.creatorBalance ?? 0), cpct = sup > 0 && cb > 0 ? cb / sup * 100 : 0;
   if (j.tokenMeta?.mutable) flags.push({ ok: 'warn', t: 'Name and picture can still be changed by the creator', k: 'meta' });
-  flags.push(...holderFlags(real, top10, cpct));
-  return { ...grade(flags), flags, holders, top10, lpLocked: lp, buyTax: -1, sellTax: -1, holderCount: +j.totalHolders || 0, at: Date.now(), src: 'rugcheck' };
+  void top10;
+  return { ...grade(flags), flags, holders, top10: 0, lpLocked: lp, buyTax: -1, sellTax: -1, holderCount: +j.totalHolders || 0, at: Date.now(), src: 'rugcheck', creatorPct: cpct };
 }
 
 function fromGoplusSol(j: any, token: string): Report {
@@ -191,8 +199,6 @@ function fromGoplusSol(j: any, token: string): Report {
   if (st(r.closable)) flags.push({ ok: 'warn', t: 'Token accounts can be closed' });
   if (st(r.non_transferable)) flags.push({ ok: false, t: 'Token cannot be transferred' });
   const holders: Holder[] = (r.holders ?? []).slice(0, 15).map((h: any) => ({ addr: String(h.account ?? h.token_account ?? ''), pct: (+h.percent || 0) * 100, tag: h.tag ?? '' }));
-  const top10 = holders.slice(0, 10).reduce((a, h) => a + h.pct, 0);
-  flags.push(...holderFlags(holders, top10, (+r.creator_percentage || 0) * 100));
-  return { ...grade(flags), flags, holders, top10, lpLocked: -1, buyTax: -1, sellTax: -1, holderCount: +r.holder_count || 0, at: Date.now(), src: 'goplus' };
+  return { ...grade(flags), flags, holders, top10: 0, lpLocked: -1, buyTax: -1, sellTax: -1, holderCount: +r.holder_count || 0, at: Date.now(), src: 'goplus', creatorPct: (+r.creator_percentage || 0) * 100 };
 }
 export { short as shortAddr };
