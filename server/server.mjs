@@ -2,7 +2,7 @@
 // The app asks here first. A saved copy is served at once and refreshed in the background,
 // so the data sources see one request per item (not one per user) and users never wait on them.
 import http from 'node:http';
-import { ownOhlcv } from './own.mjs';
+import { ownOhlcv, watch, recorderStatus } from './own.mjs';
 
 const UP = {
   gt: 'https://api.geckoterminal.com/api/v2',
@@ -77,7 +77,7 @@ http.createServer(async (req, res) => {
     catch (e) { return send(res, 502, JSON.stringify({ error: String(e?.message || e) }), 0); }
   }
   const m = u.pathname.match(/^\/(gt|ds|rc|gp|cg)(\/.*)$/);
-  if (!m) return send(res, 200, JSON.stringify({ ok: true, name: 'pivra-data', items: mem.size, gtLastMin: gtTimes.length, cooling: Date.now() < gtCoolUntil }), 0);
+  if (!m) return send(res, 200, JSON.stringify({ ok: true, name: 'pivra-data', items: mem.size, gtLastMin: gtTimes.length, cooling: Date.now() < gtCoolUntil, recorder: recorderStatus() }), 0);
   const [, src, path] = m;
   const key = src + path + u.search, url = UP[src] + path + u.search;
   const hit = mem.get(key);
@@ -100,3 +100,19 @@ setInterval(() => {
   const now = Date.now();
   for (const [k, v] of mem) if (now - v.t > 3600e3 && v.hits < 2) mem.delete(k);
 }, 60e3);
+
+// the recorder watches each chain's trending pools (refreshed every 10 minutes) besides every pool someone opens
+async function discover() {
+  for (const net of ['eth', 'base', 'bsc']) {
+    const p = `/networks/${net}/trending_pools?page=1&include=base_token`;
+    try {
+      const r = mem.get('gt' + p)?.body ? { status: 200, body: mem.get('gt' + p).body } : await pull('gt' + p, 'gt', UP.gt + p, true);
+      if (r.status !== 200) continue;
+      const j = JSON.parse(r.body), inc = {};
+      for (const x of j.included || []) inc[x.id] = x.attributes || {};
+      for (const d of j.data || []) { const a = d.attributes || {}, bt = inc[d.relationships?.base_token?.data?.id] || {}; watch(net, a.address, bt.address, 30 * 60e3); }
+    } catch (e) { console.log('discover', net, e.message); }
+  }
+}
+setTimeout(discover, 5000);
+setInterval(discover, 10 * 60e3);

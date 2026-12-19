@@ -158,7 +158,7 @@ async function stateFor(net, pool, token) {
   const meta = await poolMeta(net, pool, token);
   st = { pool, meta, swaps: [], lo: 0, hi: 0, loT: 0, chunk: CHUNK[net], busy: null, used: Date.now() };
   pools.set(k, st);
-  if (pools.size > 300) { const old = [...pools.entries()].sort((a, b) => a[1].used - b[1].used)[0]; pools.delete(old[0]); }
+  if (pools.size > 400) { const old = [...pools.entries()].sort((a, b) => a[1].used - b[1].used)[0]; pools.delete(old[0]); }
   return st;
 }
 
@@ -213,7 +213,8 @@ export async function ownOhlcv(net, pool, tf, q) {
   try { st = await stateFor(net, pool, q.get('token')); } catch (e) { return { status: 502, body: JSON.stringify({ error: 'chain: ' + e.message }) }; }
   if (!st.meta) return { status: 501, body: '{"error":"pool kind not read yet"}' };
   if (st.tooBusy) return { status: 501, body: '{"error":"too busy to read on demand yet"}' };
-  st.used = Date.now();
+  st.used = Date.now(); st.dirty = true;
+  watch(net, pool, q.get('token'), 6 * 3600e3);
   const end = before || Date.now(), wantFrom = end - ms * Math.min(limit, 300);
   try {
     if (!st.busy) st.busy = fill(net, st, wantFrom, 3500).finally(() => { st.busy = null; });
@@ -230,4 +231,127 @@ export async function ownOhlcv(net, pool, tf, q) {
   if (!bars.length) return { status: 501, body: '{"error":"no swaps in range yet"}' };
   const list = bars.reverse().map(b => [b[0] / 1000, b[1], b[2], b[3], b[4], b[5]]);
   return { status: 200, body: JSON.stringify({ data: { attributes: { ohlcv_list: list } }, meta: { src: 'pivra-own', swaps: st.swaps.length, covered: st.loT <= wantFrom || !!st.done } }) };
+}
+
+// ================= recorder: records the swaps of watched pools around the clock =================
+// One eth_getLogs call per chain every few seconds covers every watched pool on that chain. Swaps older than two
+// hours are folded into four points per minute (open, high, low, close), so a pool's whole history stays small,
+// and everything is saved to disk, so Pivra's own history keeps growing and survives restarts.
+import fs from 'node:fs';
+import path from 'node:path';
+const DATA = process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.DATA_DIR || '/tmp/pivra-data';
+const watched = { eth: new Map(), base: new Map(), bsc: new Map() }; // pool -> { token, until }
+const cursor = {};
+const MAX_WATCH = 60;
+
+export function watch(net, pool, token, ms = 6 * 3600e3) {
+  const w = watched[net]; if (!w || !/^0x[0-9a-fA-F]{40}$/.test(pool)) return;
+  pool = pool.toLowerCase();
+  const until = Date.now() + ms, cur = w.get(pool);
+  w.set(pool, { token: (token || cur?.token || '').toLowerCase(), until: Math.max(until, cur?.until || 0) });
+  if (w.size > MAX_WATCH) { const old = [...w.entries()].sort((a, b) => a[1].until - b[1].until)[0]; w.delete(old[0]); }
+}
+
+function compact(st) {
+  const cut = Date.now() - 2 * 3600e3, sw = st.swaps;
+  let a = 0; while (a < sw.length && sw[a].c) a++;
+  let b = a; while (b < sw.length && sw[b].t < cut) b++;
+  if (b - a < 8) return;
+  const out = [];
+  let m = -1, g = null;
+  const flush = () => { if (!g) return; const v = g.v; out.push({ t: m, p: g.o, v: 0, c: 1 }, { t: m + 15e3, p: g.h, v: 0, c: 1 }, { t: m + 30e3, p: g.l, v: 0, c: 1 }, { t: m + 45e3, p: g.cl, v, c: 1 }); };
+  for (let i = a; i < b; i++) {
+    const s = sw[i], mm = Math.floor(s.t / 60e3) * 60e3;
+    if (mm !== m) { flush(); m = mm; g = { o: s.p, h: s.p, l: s.p, cl: s.p, v: 0 }; }
+    if (s.p > g.h) g.h = s.p; if (s.p < g.l) g.l = s.p; g.cl = s.p; g.v += s.v;
+  }
+  flush();
+  st.swaps = sw.slice(0, a).concat(out, sw.slice(b));
+}
+
+async function multiLogs(net, addrs, from, to) {
+  const out = [];
+  for (let a = from; a <= to; a += 500) {
+    const z = Math.min(to, a + 499);
+    out.push(...await rpc(net, 'eth_getLogs', [{ address: addrs, fromBlock: '0x' + a.toString(16), toBlock: '0x' + z.toString(16), topics: [[T_V2, T_V3, T_PCS3, T_AERO]] }]));
+  }
+  return out;
+}
+
+async function recordNet(net) {
+  const now = Date.now(), list = [...watched[net].entries()].filter(([, w]) => w.until > now);
+  for (const [p, w] of watched[net]) if (w.until <= now) watched[net].delete(p);
+  if (!list.length) return;
+  const sts = [];
+  for (const [p, w] of list) { try { const st = await stateFor(net, p, w.token); if (st.meta) { st.used = now; sts.push(st); } } catch { /* not readable */ } }
+  if (!sts.length) return;
+  const head = Number(big(await rpc(net, 'eth_blockNumber', []))) - 1, headTs = await blockTs(net, head);
+  if (!cursor[net]) cursor[net] = { b: head, t: headTs };
+  const c = cursor[net];
+  if (head <= c.b) return;
+  const ready = [];
+  for (const st of sts) {
+    if (st.busy) continue;
+    if (!st.hi) { st.hi = c.b; st.hiT = c.t; st.lo = c.b + 1; st.loT = c.t; }
+    if (st.hi < c.b) { // a gap (new to the list, or a restart): catch it up on its own, or skip it if the nodes no longer have it
+      try { const lgs = await logs(net, st, st.hi + 1, c.b); st.swaps.push(...await toSwaps(net, st, lgs, st.hi, c.b, st.hiT, c.t)); }
+      catch { /* history no longer on the free nodes */ }
+      st.hi = c.b; st.hiT = c.t;
+    }
+    if (st.hi === c.b) ready.push(st);
+  }
+  if (!ready.length) { cursor[net] = { b: head, t: headTs }; return; }
+  const lgs = await multiLogs(net, ready.map(s => s.pool), c.b + 1, head);
+  const by = new Map(); for (const lg of lgs) { const a = lg.address.toLowerCase(); if (!by.has(a)) by.set(a, []); by.get(a).push(lg); }
+  for (const st of ready) {
+    const mine = by.get(st.pool) || [];
+    if (mine.length) st.swaps.push(...await toSwaps(net, st, mine, c.b, head, c.t, headTs));
+    st.hi = head; st.hiT = headTs; st.dirty = true;
+  }
+  cursor[net] = { b: head, t: headTs };
+}
+
+let recording = false;
+setInterval(async () => {
+  if (recording) return; recording = true;
+  try { for (const net of Object.keys(watched)) { try { await recordNet(net); } catch (e) { console.log('record', net, e.message); } } }
+  finally { recording = false; }
+}, 8000);
+
+// ---------- saving and loading ----------
+function save() {
+  try { fs.mkdirSync(DATA, { recursive: true }); } catch { return; }
+  for (const [k, st] of pools) {
+    if (!st.meta) continue;
+    compact(st);
+    if (!st.dirty) continue;
+    const [net] = k.split(':');
+    const body = JSON.stringify({ net, pool: st.pool, meta: st.meta, lo: st.lo, loT: st.loT, hi: st.hi, hiT: st.hiT, done: !!st.done, histEnd: !!st.histEnd,
+      swaps: st.swaps.map(s => [Math.round(s.t), s.p, +s.v.toFixed(2), s.c ? 1 : 0]) });
+    try { fs.writeFileSync(path.join(DATA, k.replace(':', '_') + '.json.tmp'), body); fs.renameSync(path.join(DATA, k.replace(':', '_') + '.json.tmp'), path.join(DATA, k.replace(':', '_') + '.json')); st.dirty = false; }
+    catch (e) { console.log('save', k, e.message); }
+  }
+}
+function load() {
+  let files = [];
+  try { files = fs.readdirSync(DATA).filter(f => f.endsWith('.json')); } catch { return; }
+  for (const f of files) {
+    try {
+      const j = JSON.parse(fs.readFileSync(path.join(DATA, f), 'utf8'));
+      const st = { pool: j.pool, meta: j.meta, swaps: j.swaps.map(s => ({ t: s[0], p: s[1], v: s[2], c: s[3] === 1 })), lo: j.lo, loT: j.loT, hi: j.hi, hiT: j.hiT, done: j.done, histEnd: j.histEnd, chunk: CHUNK[j.net], busy: null, used: Date.now() };
+      pools.set(j.net + ':' + j.pool, st);
+      watch(j.net, j.pool, j.meta.b === 0 ? j.meta.t0 : j.meta.t1, 24 * 3600e3);
+    } catch (e) { console.log('load', f, e.message); }
+  }
+  console.log('loaded', files.length, 'recorded pools from', DATA);
+}
+load();
+setInterval(save, 5 * 60e3);
+process.on('SIGTERM', () => { save(); process.exit(0); });
+
+export function recorderStatus() {
+  const by = {};
+  for (const net of Object.keys(watched)) by[net] = watched[net].size;
+  let swaps = 0; for (const st of pools.values()) swaps += st.swaps.length;
+  return { watching: by, pools: pools.size, points: swaps, dataDir: DATA };
 }
