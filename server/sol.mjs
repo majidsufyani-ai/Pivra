@@ -262,8 +262,9 @@ export async function solOhlcv(pool, tf, q) {
   const want = (before || Date.now()) - ms * Math.min(limit, 300);
   if (!st.since) st.since = Date.now();
   if (!st.hist?.done && (st.hist?.lo ?? st.since) > want) {
+    const fresh = !st.filling;
     if (!st.filling) st.filling = backfill(st, want, 4000).catch(() => {}).finally(() => { st.filling = null; if (!st.hist?.done && st.hist && st.hist.lo > want) st.filling = backfill(st, want, 60000).catch(() => {}).finally(() => { st.filling = null; }); });
-    await Promise.race([st.filling, new Promise(r => setTimeout(r, 4500))]);
+    if (fresh) await Promise.race([st.filling, new Promise(r => setTimeout(r, 3000))]);
   }
   const first = st.since ? Math.ceil(st.since / ms) * ms : Infinity;
   const bars = candles(st.pts, ms, before, limit).filter(b => b[0] >= first);

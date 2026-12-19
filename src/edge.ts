@@ -34,7 +34,7 @@ export async function edgeJson(url: string): Promise<any> {
 }
 
 /** Pivra's own on-chain engine (candles built from the chain's swaps); throws when it cannot serve this pool */
-export const OWN_NETS = new Set(['eth', 'base', 'bsc', 'arbitrum', 'polygon_pos', 'avax', 'optimism', 'linea', 'sonic', 'unichain', 'mantle', 'celo', 'scroll', 'berachain', 'hyperevm', 'zksync', 'abstract', 'soneium', 'ink']);
+export const OWN_NETS = new Set(['solana', 'eth', 'base', 'bsc', 'arbitrum', 'polygon_pos', 'avax', 'optimism', 'linea', 'sonic', 'unichain', 'mantle', 'celo', 'scroll', 'berachain', 'hyperevm', 'zksync', 'abstract', 'soneium', 'ink']);
 const ownOff = new Map<string, number>(); // pool -> until when not to ask (pool kind not read yet)
 export async function ownBars(net: string, pool: string, tf: string, token: string, limit: number, beforeSec?: number): Promise<any> {
   if (!OWN_NETS.has(net) || !(net === 'solana' ? /^[1-9A-HJ-NP-Za-km-z]{32,44}$/ : /^0x[0-9a-fA-F]{40}$/).test(pool) || Date.now() < downUntil || (ownOff.get(pool) ?? 0) > Date.now()) throw new Error('no own');
