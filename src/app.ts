@@ -88,6 +88,10 @@ let pendingRange: number | 'ytd' | 'all' | null = null;
 
 interface Meta { base: string; quote: string; pp: number }
 const state = { symbol: store.get('symbol', plain('symbol', 'BTCUSDT')), tf: store.get('tf', CELL > 1 ? (['', '', '15m', '1d', '4h', '5m', '1w'][CELL] ?? '1h') : '1h'), axis: store.get<'usd' | 'mcap'>('axis', 'usd') };
+// a shared chart link (?c=BINANCE:BTCUSDT&tf=1d) opens that exact chart
+const DEEP = CELL ? null : (() => { const q = new URLSearchParams(location.search), c = q.get('c'); if (!c) return null; return { c, tf: q.get('tf') || '' }; })();
+if (DEEP) { state.symbol = DEEP.c; store.set('symbol', DEEP.c); if (DEEP.tf) { state.tf = DEEP.tf; store.set('tf', DEEP.tf); } try { history.replaceState(null, '', location.pathname); } catch { /* keep the address */ } }
+(window as any).__state = state;
 const meta: Record<string, Meta> = {};
 /** each chart remembers its own timeframe: BTC on 1D stays 1D after visiting another coin */
 const tfBy: Record<string, string> = store.get('tfby', {});
@@ -2796,3 +2800,5 @@ function paintSymDex() {
     trTimer = window.setInterval(() => { if (symKey !== k || symTab !== 'tr' || !$('symS').classList.contains('open')) { clearInterval(trTimer); return; } draw(); void pull(); }, 15000);
   }
 }
+// a shared chart link lands straight on the chart
+if (DEEP) setTimeout(() => hideHome(false), 0);

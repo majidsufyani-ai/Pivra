@@ -67,7 +67,7 @@ async function coinLogo(g: CanvasRenderingContext2D, d: Document, x: number, y: 
   g.fillText((letter || '?').toUpperCase(), x + s / 2, y + s / 2 + 1); g.restore();
 }
 
-export async function buildChartImage(): Promise<{ blob: Blob; name: string; title: string }> {
+export async function buildChartImage(): Promise<{ blob: Blob; name: string; title: string; url: string }> {
   const d = chartDoc(), host = d.getElementById('chart');
   if (!host) throw new Error('no chart');
   const r = host.getBoundingClientRect(); if (r.width < 50 || r.height < 50) throw new Error('chart hidden');
@@ -113,7 +113,9 @@ export async function buildChartImage(): Promise<{ blob: Blob; name: string; tit
   g.textAlign = 'right'; g.fillStyle = mute; g.font = font(500, 12); g.fillText(when, W - 14, fy + 22); g.textAlign = 'left';
   const blob: Blob = await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('no image')), 'image/png'));
   const safe = (sym + (tf ? '-' + tf : '')).replace(/[^A-Za-z0-9._-]+/g, '-');
-  return { blob, name: `Pivra-${safe}.png`, title: `${sym}${tf ? ' · ' + tf : ''} — Pivra` };
+  const st = ((d.defaultView ?? window) as any).__state, base = location.origin + location.pathname;
+  const url = st?.symbol ? `${base}?c=${encodeURIComponent(st.symbol)}&tf=${encodeURIComponent(st.tf || '')}` : base;
+  return { blob, name: `Pivra-${safe}.png`, title: `${sym}${tf ? ' · ' + tf : ''} — Pivra`, url };
 }
 
 export async function shareChart(toast: (m: string) => void) {
@@ -122,7 +124,7 @@ export async function shareChart(toast: (m: string) => void) {
   const file = new File([img.blob], img.name, { type: 'image/png' });
   const nav = navigator as any;
   if (nav.canShare?.({ files: [file] })) {
-    try { await nav.share({ files: [file], title: img.title, text: img.title + '\n' + location.origin + location.pathname }); return; }
+    try { await nav.share({ files: [file], title: img.title, text: img.title + '\nLive chart: ' + img.url }); return; }
     catch (e: any) { if (e?.name === 'AbortError') return; }
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(img.blob); a.download = img.name;
