@@ -9,7 +9,7 @@ const WS: Record<string, string> = { solana: 'wss://solana-rpc.publicnode.com', 
 const HTTP: Record<string, string> = { solana: 'https://solana-rpc.publicnode.com', eth: 'https://ethereum-rpc.publicnode.com', base: 'https://base-rpc.publicnode.com', bsc: 'https://bsc-rpc.publicnode.com' };
 const WSOL = 'So11111111111111111111111111111111111111112';
 const SOL_STABLE = new Set(['EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB']);
-const NATIVE: Record<string, string> = { eth: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', base: '0x4200000000000000000000000000000000000006', bsc: '0xbb4cdb9cbd36b01bd1cbaef60ad8ab3c0cc2b13a' };
+const NATIVE: Record<string, string> = { eth: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', base: '0x4200000000000000000000000000000000000006', bsc: '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c' };
 const EVM_STABLE = new Set(['0x55d398326f99059ff775485246999027b3197955', '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d', '0x8d0d000ee44948fc98c9b98a4fa4921476f08b0d', '0xdac17f958d2ee523a2206206994597c13d831ec7', '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', '0xfde4c96c8593536e31f229ea8f37b2ada2699bb2']);
 const NATIVE_PAIR: Record<string, string> = { solana: 'SOLUSDT', eth: 'ETHUSDT', base: 'ETHUSDT', bsc: 'BNBUSDT' };
 // Swap events: Uniswap v2 style, Uniswap v3 style, PancakeSwap v3
