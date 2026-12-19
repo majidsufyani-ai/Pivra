@@ -3,7 +3,7 @@ import { mountDrawingUI } from './drawui';
 import { TOOL } from './drawings';
 import { dexIcon, dexLetter } from './dexicon'
 import { shareChart } from './share'
-import { DEX_ORDER, groupsFor, buildGroups, expandDex } from './dexgroups';
+import { DEX_ORDER, groupsFor, buildGroups, expandDex, icFor } from './dexgroups';
 import { checkSafety, safetyOf, onSafety, canCheck, shortAddr, type Report as SfReport } from './safety';
 import { MarketEye, type EyeOpts, type Peer } from './eye';
 import { Indicators, DEFS, DEF, divergences, hexA, type Inst, type Def, type Out } from './indicators';
@@ -1381,7 +1381,7 @@ function discRow(p: DexPool, i: number) {
   const w = disc.w, st = p.st, c = st ? st.chg[w] : p.chg, v = st ? st.vol[w] : p.vol, age = st ? ageOf(st.created) : '';
   const tx = st ? `<span class="by">${st.buys[w].toLocaleString('en-US')}</span>/<span class="sl">${st.sells[w].toLocaleString('en-US')}</span>` : '';
   return `<button class="drow" data-s="${esc(p.key)}"><span class="rk">${i + 1}</span>${logo(p.base, 'ic', p.img)}<span class="mid"><span class="t1"><span class="dnm">${esc(p.base)}<span class="q">/${esc(p.quote || 'USD')}</span></span>${sfBadge(p.net, p.token, i < 30)}</span>`
-    + `<span class="t2"><span class="ch">${esc(chainName(p.net))}</span> ${age ? `<span class="age">${age}</span> · ` : ''}${p.dex ? dexIcon(p.dexId, p.dex) + esc(p.dex) + ' · ' : ''}Vol <b>${money(v)}</b> · Liq <b>${money(p.liq)}</b> · MC <b>${p.mcap ? money(p.mcap) : '—'}</b>${tx ? ' · Txns ' + tx : ''}</span></span>`
+    + `<span class="t2"><span class="ch">${esc(chainName(p.net))}</span> ${age ? `<span class="age">${age}</span> · ` : ''}${p.dex ? dexIcon(icFor(p.net, p.dexId), p.dex) + esc(p.dex) + ' · ' : ''}Vol <b>${money(v)}</b> · Liq <b>${money(p.liq)}</b> · MC <b>${p.mcap ? money(p.mcap) : '—'}</b>${tx ? ' · Txns ' + tx : ''}</span></span>`
     + `<span class="rt"><span class="pr">${p.price ? '$' + fmtW(p.price) : '—'}</span><span class="pc ${c >= 0 ? 'up' : 'dn'}">${pctTxt(c)}</span></span></button>`;
 }
 function discMarks() {

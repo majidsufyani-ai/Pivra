@@ -92,3 +92,9 @@ export function expandDex(net: string, keys: string[]): { ids: string[]; main: s
   const sel = g.filter(x => keys.includes(x.k));
   return { ids: sel.flatMap(x => x.ids), main: sel.map(x => x.ids[0]) };
 }
+/** the logo name for one of the data source's DEX ids, from the button it belongs to (Aero Slipstream (Base) → aerodrome) */
+export function icFor(net: string, id?: string): string | undefined {
+  if (!id) return id;
+  const g = groupsFor(net)?.find(x => x.ids.includes(id));
+  return g ? (g.ic || undefined) ?? id : id;
+}
