@@ -623,7 +623,7 @@ async function gkBars(sym: string, tf: string, end?: number, limit = 1000, bg = 
   const { net, addr } = gtSym(sym), [unit, agg] = GT_TF[tf];
   let j: any;
   // Pivra's own engine first: candles built straight from the chain's swaps
-  try { j = await ownBars(net, addr, tf, DEX_POOLS[`DEX:${net}:${addr}`]?.token ?? '', limit, end ? Math.floor(end / 1000) : undefined); const n = j?.data?.attributes?.ohlcv_list?.length ?? 0; if (n < 2 && limit > 3) j = undefined; } catch { j = undefined; }
+  try { j = await ownBars(net, addr, tf, DEX_POOLS[`DEX:${net}:${addr}`]?.token ?? '', limit, end ? Math.floor(end / 1000) : undefined); const n = j?.data?.attributes?.ohlcv_list?.length ?? 0; if (limit > 3 && (n < 2 || !j?.meta?.covered)) j = undefined; /* not enough history read yet: the engine keeps reading in the background */ } catch { j = undefined; }
   if (!j) try { j = await gtGet(`${GKT}/networks/${net}/pools/${addr}/ohlcv/${unit}?aggregate=${agg}&limit=${limit}&currency=usd${end ? `&before_timestamp=${Math.floor(end / 1000)}` : ''}`, bg); }
   catch (e: any) { if (/HTTP 404/.test(String(e?.message))) return []; throw e; } // brand-new pool: no candles indexed yet
   const rows: any[] = j?.data?.attributes?.ohlcv_list ?? [];

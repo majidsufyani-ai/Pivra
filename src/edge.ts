@@ -38,7 +38,7 @@ const OWN_NETS = new Set(['eth', 'base', 'bsc']);
 const ownOff = new Map<string, number>(); // pool -> until when not to ask (pool kind not read yet)
 export async function ownBars(net: string, pool: string, tf: string, token: string, limit: number, beforeSec?: number): Promise<any> {
   if (!OWN_NETS.has(net) || !/^0x[0-9a-fA-F]{40}$/.test(pool) || Date.now() < downUntil || (ownOff.get(pool) ?? 0) > Date.now()) throw new Error('no own');
-  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 12000);
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 6000);
   try {
     const r = await fetch(`${SRV}/own/${net}/${pool}/${tf}?limit=${limit}&token=${token}${beforeSec ? '&before=' + beforeSec : ''}`, { signal: ctl.signal });
     if (r.status === 501) { if (!beforeSec) ownOff.set(pool, Date.now() + 600000); throw new Error('own: not read'); }

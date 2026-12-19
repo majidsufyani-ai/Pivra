@@ -10,7 +10,7 @@ const RPC = {
   bsc: ['https://bsc-rpc.publicnode.com', 'https://bsc.drpc.org', 'https://binance.llamarpc.com', 'https://1rpc.io/bnb'],
 };
 // blocks per eth_getLogs call (halved automatically when a node refuses)
-const CHUNK = { eth: 2000, base: 5000, bsc: 5000 };
+const CHUNK = { eth: 5000, base: 20000, bsc: 50000 };
 const NATIVE = {
   eth: { w: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', sym: 'ETHUSDT' },
   base: { w: '0x4200000000000000000000000000000000000006', sym: 'ETHUSDT' },
@@ -117,17 +117,22 @@ function decode(st, lg) {
 }
 
 async function logs(net, st, from, to) {
+  // the range is split into chunks read 4 at a time; a chunk a node refuses is split in half and read again
+  const parts = [];
+  for (let a = from; a <= to; a += st.chunk) parts.push([a, Math.min(to, a + st.chunk - 1)]);
   const out = [];
-  let size = st.chunk, a = from;
-  while (a <= to) {
-    const z = Math.min(to, a + size - 1);
+  const one = async (a, z) => {
     try {
-      const r = await rpc(net, 'eth_getLogs', [{ address: st.pool, fromBlock: '0x' + a.toString(16), toBlock: '0x' + z.toString(16), topics: [[T_V2, T_V3, T_PCS3, T_AERO]] }]);
-      out.push(...r); a = z + 1;
+      return await rpc(net, 'eth_getLogs', [{ address: st.pool, fromBlock: '0x' + a.toString(16), toBlock: '0x' + z.toString(16), topics: [[T_V2, T_V3, T_PCS3, T_AERO]] }]);
     } catch (e) {
-      if (size > 50) { size = Math.floor(size / 2); st.chunk = size; continue; }
-      throw e;
+      if (z - a < 50) throw e;
+      const m = (a + z) >> 1; st.chunk = Math.max(50, Math.floor(st.chunk / 2));
+      return [...await one(a, m), ...await one(m + 1, z)];
     }
+  };
+  for (let i = 0; i < parts.length; i += 4) {
+    const got = await Promise.all(parts.slice(i, i + 4).map(([a, z]) => one(a, z)));
+    for (const g of got) out.push(...g);
   }
   return out;
 }
@@ -171,13 +176,16 @@ async function fill(net, st, wantFrom, budgetMs) {
     st.hi = head; st.hiT = headTs;
   }
   // backwards, one chunk at a time
-  while (st.loT > wantFrom && st.lo > 1 && Date.now() - t0 < budgetMs) {
-    const to = st.lo - 1, from = Math.max(1, to - st.chunk * 4 + 1);
+  while (st.loT > wantFrom && st.lo > 1 && !st.done && Date.now() - t0 < budgetMs) {
+    const to = st.lo - 1, from = Math.max(1, to - st.chunk * 8 + 1);
     const lgs = await logs(net, st, from, to);
     const fromTs = await blockTs(net, from);
     const sw = await toSwaps(net, st, lgs, from, to, fromTs, st.loT);
     st.swaps = sw.concat(st.swaps);
     st.lo = from; st.loT = fromTs;
+    // three empty steps in a row with swaps already found after them: the pool had not started trading yet
+    st.empty = sw.length ? 0 : (st.empty || 0) + 1;
+    if (st.empty >= 3 && st.swaps.length) { st.done = true; break; }
     if (st.swaps.length > 200000) { st.swaps = st.swaps.slice(-200000); st.loT = st.swaps[0].t; break; }
   }
 }
@@ -205,7 +213,7 @@ export async function ownOhlcv(net, pool, tf, q) {
   st.used = Date.now();
   const end = before || Date.now(), wantFrom = end - ms * Math.min(limit, 300);
   try {
-    if (!st.busy) st.busy = fill(net, st, wantFrom, 7000).finally(() => { st.busy = null; });
+    if (!st.busy) st.busy = fill(net, st, wantFrom, 3500).finally(() => { st.busy = null; });
     await st.busy;
   } catch (e) { if (!st.swaps.length) return { status: 502, body: JSON.stringify({ error: 'chain: ' + e.message }) }; }
   // keep filling the rest of the history in the background
@@ -213,5 +221,5 @@ export async function ownOhlcv(net, pool, tf, q) {
   const bars = candles(st.swaps, ms, before, limit);
   if (!bars.length) return { status: 501, body: '{"error":"no swaps in range yet"}' };
   const list = bars.reverse().map(b => [b[0] / 1000, b[1], b[2], b[3], b[4], b[5]]);
-  return { status: 200, body: JSON.stringify({ data: { attributes: { ohlcv_list: list } }, meta: { src: 'pivra-own', swaps: st.swaps.length } }) };
+  return { status: 200, body: JSON.stringify({ data: { attributes: { ohlcv_list: list } }, meta: { src: 'pivra-own', swaps: st.swaps.length, covered: st.loT <= wantFrom || !!st.done } }) };
 }
