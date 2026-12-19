@@ -2594,6 +2594,8 @@ async function loadSymRange(keep = false) {
 }
 async function loadSymDaily() {
   const k = symKey;
+  // a DEX coin younger than a month has too few days for these figures: no call spent on it
+  const cr = isDex(k) ? DEX_POOLS[k]?.st?.created ?? 0 : 0; if (cr && Date.now() - cr < 30 * 864e5) return;
   try { const b = await symBars(k, ['1d']); if (k !== symKey) return; symDaily = b; paintSymData(); } catch { /* the page works without it */ }
 }
 const paintSymChart = () => { const el = document.getElementById('symChart'); if (el) el.innerHTML = symChartSvg(); };
@@ -3038,7 +3040,7 @@ function paintSymDex() {
     let dirty = false, n = 0;
     trLive = liveTrades(p.net, p.addr, p.token, () => DEX_POOLS[k]?.price ?? 0, () => { dirty = true; });
     // redraw each second (ages tick, new trades slide in); the history is fetched again only once a minute
-    trTimer = window.setInterval(() => { if (symKey !== k || symTab !== 'tr' || !$('symS').classList.contains('open')) { clearInterval(trTimer); trLive?.(); trLive = null; return; } n++; if (dirty || n % 5 === 0) { dirty = false; draw(); } if (n % 60 === 0) void pull(); }, 1000);
+    trTimer = window.setInterval(() => { if (symKey !== k || symTab !== 'tr' || !$('symS').classList.contains('open')) { clearInterval(trTimer); trLive?.(); trLive = null; return; } n++; if (dirty || n % 5 === 0) { dirty = false; draw(); } if (n % 300 === 0) void pull(); }, 1000);
   }
 }
 // a shared chart link lands straight on the chart
