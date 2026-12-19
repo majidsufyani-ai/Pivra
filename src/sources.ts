@@ -633,7 +633,7 @@ async function gkBars(sym: string, tf: string, end?: number, limit = 1000, bg = 
   const b = await gkBarsRaw(sym, tf, end, limit, bg), ms = IVMS[tf];
   if (!ms || !b.length) return b;
   // older pages fill up to where the newer page starts, so pages join without a jump
-  const out: Bar[] = [], stop = Math.max(b[b.length - 1].t, Math.floor((end ?? Date.now()) / ms) * ms - (end ? ms : 0));
+  const out: Bar[] = [], stop = Math.max(b[b.length - 1].t, Math.floor((end ?? Date.now()) / ms) * ms);
   for (let i = 0; i < b.length; i++) {
     const x = b[i]; out.push(x);
     const next = i + 1 < b.length ? b[i + 1].t : stop + ms;
