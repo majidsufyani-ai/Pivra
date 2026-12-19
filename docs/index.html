@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="pivra-build" content="1797712604">
-<script>(function(){try{var me="1797712604";function chk(){fetch(location.pathname+"?b="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){var m=t.match(/name="pivra-build" content="([^"]+)"/);if(m&&+m[1]>+me){var k="pivra_upd_"+m[1];if(!sessionStorage.getItem(k)){sessionStorage.setItem(k,"1");location.reload();}}}).catch(function(){})}window.addEventListener("load",function(){setTimeout(chk,1500)});document.addEventListener("visibilitychange",function(){if(!document.hidden)chk()});}catch(e){}})();</script>
+<meta name="pivra-build" content="1797713738">
+<script>(function(){try{var me="1797713738";function chk(){fetch(location.pathname+"?b="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){var m=t.match(/name="pivra-build" content="([^"]+)"/);if(m&&+m[1]>+me){var k="pivra_upd_"+m[1];if(!sessionStorage.getItem(k)){sessionStorage.setItem(k,"1");location.reload();}}}).catch(function(){})}window.addEventListener("load",function(){setTimeout(chk,1500)});document.addEventListener("visibilitychange",function(){if(!document.hidden)chk()});}catch(e){}})();</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
 <title>Pivra</title>
 <link rel="icon" type="image/svg+xml" href="brand/pivra.svg"><link rel="apple-touch-icon" href="brand/apple-touch-icon.png">
@@ -486,6 +486,8 @@ background:linear-gradient(180deg,rgba(44,47,56,.62),rgba(24,26,32,.7));border:1
 .hdock>.mini{bottom:calc(78px + env(safe-area-inset-bottom));height:54px}
 .hdock>.wlban{bottom:calc(140px + env(safe-area-inset-bottom));height:60px}
 .hdock .tabs button{transition:opacity .16s ease}
+.hdock>.tabs{box-sizing:border-box;padding:5px;grid-template-rows:1fr;align-items:stretch}
+.hdock>.tabs button{height:100%;min-height:0;box-sizing:border-box;padding:0;justify-content:center}
 .tcur{position:absolute;inset:0;display:grid;place-items:center;opacity:0;pointer-events:none;color:var(--t-hi);transition:opacity .2s ease}.tcur svg{width:27px;height:27px}
 .hdock.cl>.tabs{right:calc(100% - 74px);height:62px;border-radius:31px}
 .hdock.cl .tabs button{opacity:0;pointer-events:none}
