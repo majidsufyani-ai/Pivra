@@ -649,7 +649,7 @@ export const dex: Source = {
   klines: (sym, tf, end) => gkBars(sym, tf, end),
   async tickers() { return {}; },
   // no public live stream for pools: poll gently (the free API allows ~30 calls a minute)
-  streamKlines: (sym, tf, onBar, onStatus) => pollKlines(() => gkBars(sym, tf, undefined, 3, true), onBar, onStatus, /^((eth|base|bsc):0x[0-9a-fA-F]{40}|solana:[1-9A-HJ-NP-Za-km-z]{32,44})$/.test(sym) ? 15000 : 60000),
+  streamKlines: (sym, tf, onBar, onStatus) => pollKlines(() => gkBars(sym, tf, undefined, 3, true), onBar, onStatus, /^(eth|base|bsc):0x[0-9a-fA-F]{40}$/.test(sym) ? 15000 : 60000),
   // price every 10 s from DexScreener; GeckoTerminal only if DexScreener does not have the pool
   streamTicker: (sym, onTick) => pollTicker(async () => (await dexPrices([sym]).catch(() => ({} as Record<string, Tick>)))[sym] ?? dexTicker(await gtPool(sym, 90000, true)), onTick, 10000),
 };
