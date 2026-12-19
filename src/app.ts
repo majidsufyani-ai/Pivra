@@ -884,10 +884,11 @@ $('homeBody').addEventListener('scroll', () => { if (MENUS.some(id => !$(id).hid
 // each exchange's own site icon
 const EX_DOM: Record<string, string> = { binance: 'binance.com', bybit: 'bybit.com', okx: 'okx.com', coinbase: 'coinbase.com', bitget: 'bitget.com', kucoin: 'kucoin.com', gate: 'gate.io', mexc: 'mexc.com' };
 const ALL_SVG = '<svg viewBox="0 0 20 20" width="14" height="14" fill="currentColor"><rect x="2" y="2" width="7" height="7" rx="2"/><rect x="11" y="2" width="7" height="7" rx="2"/><rect x="2" y="11" width="7" height="7" rx="2"/><rect x="11" y="11" width="7" height="7" rx="2"/></svg>';
+function exIc(id: string, n: string) { return id === 'all' ? `<i class="exi exall">${ALL_SVG}</i>` : `<img class="exi" alt="" src="https://www.google.com/s2/favicons?domain=${EX_DOM[id] ?? id + '.com'}&sz=64" onerror="this.outerHTML='<i class=&quot;exi exl&quot;>${n.charAt(0)}</i>'">`; }
 function paintExs(on: boolean) {
   if (!$('hExBtn').innerHTML) $('hExBtn').innerHTML = CARET;
   $('hExBtn').hidden = !on; if (!on) { $('hExMenu').hidden = true; return; }
-  const ic = (id: string, n: string) => id === 'all' ? `<i class="exi exall">${ALL_SVG}</i>` : `<img class="exi" alt="" src="https://www.google.com/s2/favicons?domain=${EX_DOM[id] ?? id + '.com'}&sz=64" onerror="this.outerHTML='<i class=&quot;exi exl&quot;>${n.charAt(0)}</i>'">`;
+  const ic = exIc;
   const html = [['all', 'All'], ...HEXS.map(x => [x.id, x.name])].map(([id, n]) => `<button data-hex="${id}" class="${homeEx === id ? 'on' : ''}">${ic(id, n)}<span>${n}</span></button>`).join('');
   const m = $('hExMenu'); if (m.dataset.sig !== html) { m.dataset.sig = html; m.innerHTML = html; }
 }
@@ -1016,7 +1017,8 @@ function renderHome() {
   if (!homeOpen()) return;
   renderChips(); paintBanner();
   const kind = hListKind(), name = hListName();
-  $('hTitle').textContent = kind === 'top' && homeEx !== 'all' ? HEXS.find(x => x.id === homeEx)!.name : name; document.querySelector('.hsmall')!.textContent = name;
+  { const ex = kind === 'top' && homeEx !== 'all' ? HEXS.find(x => x.id === homeEx)! : null;
+    const html = ex ? exIc(ex.id, ex.name) + esc(ex.name) : esc(name); const t = $('hTitle'); if (t.dataset.sig !== html) { t.dataset.sig = html; t.innerHTML = html; } } document.querySelector('.hsmall')!.textContent = name;
   paintHCards(kind === 'top'); paintCats(kind === 'top'); if (kind === 'top' && topCat) void loadCat(topCat);
   // On-chain: the DEX discovery lives right here in the markets page, under the list chips
   $('homeList').hidden = kind === 'oc';
