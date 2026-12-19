@@ -537,6 +537,17 @@ async function gtFetchList(path: string, bg: boolean): Promise<DexPool[]> {
 }
 const uniq = (a: DexPool[]) => { const s = new Set<string>(); return a.filter(p => !s.has(p.key) && (s.add(p.key), true)); };
 /** the DEXs of a chain (Orca, Raydium, Pump.fun …), kept a day on the device so it costs one call per chain */
+/** a token's own links and description (website, X, Telegram, Discord), kept on the device for a day */
+export interface TokenInfo { web: string[]; x: string; tg: string; dc: string; desc: string }
+export async function dexTokenInfo(net: string, token: string): Promise<TokenInfo | null> {
+  const k = 'pivra_ti_' + net + ':' + token;
+  try { const c = JSON.parse(localStorage.getItem(k) || 'null'); if (c && Date.now() - c.t < 864e5) return c.v; } catch { /* no storage */ }
+  const j = await gtGet(`${GKT}/networks/${net}/tokens/${token}/info`, true).catch(() => null);
+  const a = j?.data?.attributes; if (!a) return null;
+  const v: TokenInfo = { web: (a.websites ?? []).filter((u: any) => typeof u === 'string').slice(0, 2), x: a.twitter_handle || '', tg: a.telegram_handle || '', dc: a.discord_url || '', desc: String(a.description || '').slice(0, 400) };
+  try { localStorage.setItem(k, JSON.stringify({ t: Date.now(), v })); } catch { /* full */ }
+  return v;
+}
 export async function chainDexes(net: string): Promise<{ id: string; name: string }[]> {
   const k = 'pivra_dexes2_' + net;
   try { const c = JSON.parse(localStorage.getItem(k) || 'null'); if (c && Date.now() - c.t < 864e5) return c.v; } catch { /* no storage */ }

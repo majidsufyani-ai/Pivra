@@ -16,7 +16,7 @@ import { compile, run, guessPane, PSError, COLORS as PS_COLORS, type PSProgram, 
 import { CELL, LAYOUTS, getLayout, setLayout, activeLayout, isPhone, isContainer, mountGrid } from './layout';
 import { dOpen, parseTf as psParseTf, bucketStart as psBucket, SRC } from './sources';
 import { idxSetup, makeIndexSource, INDEX_LIST, isCapIndex, IDX_SCALE } from './indices';
-import { dexTrades, dsChain, type DexTrade } from './sources';
+import { dexTrades, dsChain, dexTokenInfo, type DexTrade, type TokenInfo } from './sources';
 import { SOURCES, parseSym, keyOf, splitPair, parseTf, canTf, loadBars, streamBars, bucketStart, DEX_POOLS, dexTrending, dexSearch, dexTicker, chainName, gtPool, dexDiscover, dexDiscoverCached, dexPrices, chainDexes, onDiscFresh, type DexPool, type DiscKind, type Win } from './sources';
 
 let lastErr = '';
@@ -2449,7 +2449,7 @@ function paintSymData() {
   if (symDaily.length > 30) { const ath = Math.max(...symDaily.map(b => b.h)), yrs = (symDaily[symDaily.length - 1].t - symDaily[0].t) / (365 * 864e5); rows.push([yrs >= 1.5 ? `Highest (${yrs.toFixed(1)} years)` : 'Highest (listed period)', fmtW(ath) + ' ' + q]); }
   const tr = techRating(symDaily);
   if (isDex(k)) dexRows(k, rows);
-  el.innerHTML = (isDex(k) ? sfCardHtml(k) : '') + `<h3>Key data points</h3>${rows.map(([a, b]) => a === 'Contract' && isDex(k) && DEX_POOLS[k] ? `<div class="kv"><span>${a}</span><button class="cpy" data-copy="${esc(DEX_POOLS[k].token || DEX_POOLS[k].addr)}" aria-label="Copy contract">${esc(b)}${CPY_IC}</button></div>` : `<div class="kv"><span>${a}</span><b>${esc(b)}</b></div>`).join('') || '<div class="kv"><span>Loading…</span></div>'}`
+  el.innerHTML = (isDex(k) ? sfCardHtml(k) + pulseHtml(k) : '') + `<h3>Key data points</h3>${rows.map(([a, b]) => a === 'Contract' && isDex(k) && DEX_POOLS[k] ? `<div class="kv"><span>${a}</span><button class="cpy" data-copy="${esc(DEX_POOLS[k].token || DEX_POOLS[k].addr)}" aria-label="Copy contract">${esc(b)}${CPY_IC}</button></div>` : `<div class="kv"><span>${a}</span><b>${esc(b)}</b></div>`).join('') || '<div class="kv"><span>Loading…</span></div>'}`
     + (tr ? `<h3>Technicals</h3><div class="gwrap">${gaugeSvg(tr.score, tr.label)}<div class="gcount"><span class="dn">Sell ${tr.sell}</span><span>Neutral ${tr.neu}</span><span class="up">Buy ${tr.buy}</span></div><small class="gnote">Daily · moving averages and oscillators</small></div>` : '');
 }
 function symMarketsHtml() {
@@ -2475,6 +2475,7 @@ $('symS').addEventListener('click', e => {
   else if (sa === 'full') symToChart();
   else if (sa === 'star') { if (wlCur().items.includes(symKey)) { wlRemove(symKey); toast(`Removed from ${wlCur().name}`); } else wlAdd(symKey); renderSymHead(); paintBanner(); }
   else if (sr && sr !== symRange) { symRange = sr; symScrub = -1; for (const b of document.querySelectorAll<HTMLElement>('#symS [data-sr]')) b.classList.toggle('on', b.dataset.sr === sr); paintSymPrice(); loadSymRange(); }
+  else if (el.closest('[data-pw]')) { pulseW = el.closest<HTMLElement>('[data-pw]')!.dataset.pw as Win; paintSymData(); }
   else if (st && st !== symTab) { symTab = st; renderSymBody(); }
   else if (el.closest('[data-sfgo]')) { symTab = 'sf'; renderSymBody(); }
   else if (sm && sm !== symKey) { symKey = sm; symPts = []; symDaily = []; symTab = 'ov'; renderSymHead(); renderSymBody(); loadSymRange(); loadSymDaily(); $('symBody').scrollTop = 0; }
@@ -2754,14 +2755,51 @@ function sfCardHtml(k: string) {
 }
 function dexRows(k: string, rows: [string, string][]) {
   const p = DEX_POOLS[k]; if (!p) return; const st = p.st;
-  if (p.liq) rows.unshift(['Liquidity', '$' + fmtBig(p.liq)]);
-  if (p.mcap) rows.unshift(['Market cap', '$' + fmtBig(p.mcap)]);
-  if (st) {
-    rows.push(['Buys / sells (24h)', `${st.buys.h24.toLocaleString('en-US')} / ${st.sells.h24.toLocaleString('en-US')}`]);
-    if (st.buyers?.h24 || st.sellers?.h24) rows.push(['Buyers / sellers (24h)', `${(st.buyers?.h24 ?? 0).toLocaleString('en-US')} / ${(st.sellers?.h24 ?? 0).toLocaleString('en-US')}`]);
-    if (st.created) rows.push(['Pool created', ageOf(st.created) + ' ago']);
-  }
+  // liquidity, market cap, age and buys/sells are shown in the Pulse above
+  if (st?.fdv && p.mcap && Math.abs(st.fdv - p.mcap) / p.mcap > 0.02) rows.push(['Fully diluted value', '$' + fmtBig(st.fdv)]);
+  if (p.dex) rows.push(['Exchange', p.dex]);
   rows.push(['Contract', shortAddr(p.token || p.addr)]);
+}
+
+// ---------- Pulse: a DEX coin at a glance — who is winning, how deep the pool is, how old, and its links ----------
+let pulseW: Win = 'h24';
+const tokenInfo: Record<string, TokenInfo | null | undefined> = {};
+const PULSE_W: [Win, string][] = [['m5', '5M'], ['h1', '1H'], ['h6', '6H'], ['h24', '24H']];
+const LINK_IC: Record<string, string> = {
+  web: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 2.5 15.4 0 18M12 3c-2.5 2.6-2.5 15.4 0 18"/></svg>',
+  x: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M17.8 3h3.1l-6.8 7.8L22 21h-6.2l-4.9-6.4L5.3 21H2.2l7.3-8.4L2 3h6.4l4.4 5.8L17.8 3Zm-1.1 16.2h1.7L7.4 4.7H5.6l11.1 14.5Z"/></svg>',
+  tg: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M21.4 4.3 18.3 19c-.2 1-.8 1.3-1.7.8l-4.6-3.4-2.2 2.1c-.3.3-.5.5-1 .5l.3-4.7 8.6-7.8c.4-.3-.1-.5-.6-.2L6.5 13 2 11.6c-1-.3-1-1 .2-1.5L20 3.2c.8-.3 1.6.2 1.4 1.1Z"/></svg>',
+  dc: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.3 5.3A16.5 16.5 0 0 0 15.2 4l-.5 1a15 15 0 0 0-5.4 0l-.5-1a16.5 16.5 0 0 0-4.1 1.3C2.1 9.2 1.4 13 1.7 16.8a16.6 16.6 0 0 0 5 2.5l1.1-1.7a10.7 10.7 0 0 1-1.7-.8l.4-.3a11.9 11.9 0 0 0 11 0l.4.3-1.7.8 1.1 1.7a16.6 16.6 0 0 0 5-2.5c.4-4.4-.7-8.2-3-11.5ZM8.7 14.5c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Zm6.6 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Z"/></svg>',
+};
+function pulseHtml(k: string) {
+  const p = DEX_POOLS[k]; if (!p) return '';
+  const st = p.st, w = pulseW;
+  const chips = `<div class="pwin">${PULSE_W.map(([id, n]) => { const c = st ? st.chg[id] : NaN; return `<button data-pw="${id}" class="${id === w ? 'on' : ''}"><span>${n}</span><b class="${c >= 0 ? 'up' : 'dn'}">${isFinite(c) ? (c >= 0 ? '+' : '') + (Math.abs(c) >= 1000 ? Math.round(c).toLocaleString('en-US') : c.toFixed(1)) + '%' : '—'}</b></button>`; }).join('')}</div>`;
+  let mood = '';
+  if (st) {
+    const b = st.buys[w], s = st.sells[w], tot = b + s, pb = tot ? b / tot * 100 : 50;
+    const who = !tot ? 'No trades yet' : pb >= 55 ? 'Buyers are in control' : pb <= 45 ? 'Sellers are in control' : 'Buyers and sellers are even';
+    const by = st.buyers?.[w], sy = st.sellers?.[w];
+    mood = `<div class="pmood"><div class="pmt"><b class="${pb >= 55 ? 'up' : pb <= 45 ? 'dn' : ''}">${who}</b><span>Vol ${money(st.vol[w])}</span></div>`
+      + `<div class="pbar"><i class="pb" style="width:${pb.toFixed(1)}%"></i><i class="ps"></i></div>`
+      + `<div class="pml"><span class="up">${b.toLocaleString('en-US')} buys${by ? ` · ${by.toLocaleString('en-US')} wallets` : ''}</span><span class="dn">${s.toLocaleString('en-US')} sells${sy ? ` · ${sy.toLocaleString('en-US')} wallets` : ''}</span></div></div>`;
+  }
+  // depth: a pool much smaller than the coin's value moves a lot on small trades
+  const thin = p.liq > 0 && (p.liq < 20000 || (p.mcap > 0 && p.liq / p.mcap < 0.02));
+  const tile = (t: string, v: string, note = '', warn = false) => `<div class="ptile${warn ? ' warn' : ''}"><span>${t}</span><b>${v}</b>${note ? `<small>${note}</small>` : ''}</div>`;
+  const tiles = `<div class="ptiles">${tile('Liquidity', p.liq ? '$' + fmtBig(p.liq) : '—', thin ? 'Thin — price moves fast' : p.liq ? 'Pool depth' : '', thin)}${tile('Market cap', p.mcap ? '$' + fmtBig(p.mcap) : st?.fdv ? '$' + fmtBig(st.fdv) : '—', p.mcap ? '' : st?.fdv ? 'Fully diluted' : '')}${tile('Age', st?.created ? ageOf(st.created) : '—', st?.created && Date.now() - st.created < 864e5 ? 'Brand new' : '')}</div>`;
+  const tok = p.token || '', ti = tok ? tokenInfo[p.net + ':' + tok] : null;
+  if (tok && ti === undefined) { tokenInfo[p.net + ':' + tok] = null; void dexTokenInfo(p.net, tok).then(v => { tokenInfo[p.net + ':' + tok] = v; if (symKey === k) paintSymData(); }); }
+  const links: string[] = [];
+  if (ti) {
+    for (const u of ti.web) links.push(`<a class="plink" href="${esc(u)}" target="_blank" rel="noopener">${LINK_IC.web}<span>${esc(u.replace(/^https?:\/\/(www\.)?/, '').replace(/\/.*$/, ''))}</span></a>`);
+    if (ti.x) links.push(`<a class="plink" href="https://x.com/${esc(ti.x)}" target="_blank" rel="noopener">${LINK_IC.x}<span>@${esc(ti.x)}</span></a>`);
+    if (ti.tg) links.push(`<a class="plink" href="https://t.me/${esc(ti.tg)}" target="_blank" rel="noopener">${LINK_IC.tg}<span>Telegram</span></a>`);
+    if (ti.dc) links.push(`<a class="plink" href="${esc(ti.dc)}" target="_blank" rel="noopener">${LINK_IC.dc}<span>Discord</span></a>`);
+  }
+  // what people say about it right now, even when the coin lists no links
+  if (tok) links.push(`<a class="plink" href="https://x.com/search?q=${encodeURIComponent(tok)}&f=live" target="_blank" rel="noopener">${LINK_IC.x}<span>Posts about it</span></a>`);
+  return `<div class="pulse">${chips}${mood}${tiles}${links.length ? `<div class="plinks">${links.join('')}</div>` : ''}${ti?.desc ? `<p class="pdesc">${esc(ti.desc)}</p>` : ''}</div>`;
 }
 
 let trTimer = 0, trCache: { k: string; list: DexTrade[]; at: number } = { k: '', list: [], at: 0 };
