@@ -24,6 +24,7 @@ function trades(): DexTrade[] {
 }
 
 function paint() {
+  lensSoon();
   const box = $('txRows'); if (!open || !key) return;
   const p = DEX_POOLS[key];
   for (const b of document.querySelectorAll<HTMLElement>('#txp [data-tx]')) b.classList.toggle('on', b.dataset.tx === tab);
@@ -124,3 +125,38 @@ export function txInit() {
   });
   onSafety(() => { if (tab === 'hd') paint(); });
 }
+
+// Real glass over the trades: each bar button carries a magnified, darkened copy of the rows behind it,
+// so the numbers slide behind the glass and bend through it like a lens (works on iPhone Safari too).
+let lensHtml = '';
+function lensOn() { return open && document.body.classList.contains('txunder'); }
+function lensPlace() {
+  const rows = $('txRows'); const rr = rows.getBoundingClientRect(); const st = rows.scrollTop;
+  for (const b of document.querySelectorAll<HTMLElement>('.top .tb')) {
+    const L = b.querySelector<HTMLElement>(':scope>.lens>.lensin'); if (!L) continue;
+    const r = b.getBoundingClientRect();
+    L.style.width = rr.width + 'px';
+    L.style.left = (rr.left - r.left) + 'px'; L.style.top = (rr.top - r.top - st) + 'px';
+    L.style.transformOrigin = `${r.left + r.width / 2 - rr.left}px ${r.top + r.height / 2 - rr.top + st}px`;
+  }
+}
+function lens() {
+  const bs = document.querySelectorAll<HTMLElement>('.top .tb');
+  if (!lensOn()) { for (const b of bs) b.querySelector(':scope>.lens')?.remove(); lensHtml = ''; return; }
+  const html = $('txRows').innerHTML;
+  for (const b of bs) {
+    if (!b.offsetParent) continue;
+    let w = b.querySelector<HTMLElement>(':scope>.lens');
+    if (!w) { w = document.createElement('i'); w.className = 'lens'; w.setAttribute('aria-hidden', 'true'); w.innerHTML = '<div class="lensin txrows"></div>'; b.prepend(w); }
+    const L = w.firstElementChild as HTMLElement; if (L.innerHTML !== html || !lensHtml) L.innerHTML = html;
+  }
+  lensHtml = html; lensPlace();
+}
+let lensRaf = 0;
+function lensSoon() { if (!lensRaf) lensRaf = requestAnimationFrame(() => { lensRaf = 0; lens(); }); }
+
+setTimeout(() => {
+  $('txRows').addEventListener('scroll', () => requestAnimationFrame(lensPlace), { passive: true });
+  addEventListener('resize', lensSoon);
+  new MutationObserver(lensSoon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+}, 0);
