@@ -936,6 +936,8 @@ function renderChips() {
   if (html !== chipSig) { chipSig = html; $('hChips').innerHTML = html; $('hChips').querySelector('.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }
 }
 function setHList(id: string) {
+  // tapping the list already shown just goes back to the top, without redrawing the rows (no logo flicker)
+  if (id === hList && homeSet) { $('homeBody').scrollTo({ top: 0, behavior: 'smooth' }); return; }
   hList = id; store.set('hlist', id);
   if (hListKind() === 'wl') { wl.cur = id; wlSave(); wlStar(); wlLive(true); } else wlLive(false);
   $('homeBody').scrollTop = 0; homeSet = ''; renderHome();
