@@ -5,9 +5,9 @@
 // or 501 when the pool is of a kind the engine does not read yet (the app then uses its old path).
 
 const RPC = {
-  eth: ['https://ethereum-rpc.publicnode.com', 'https://eth.llamarpc.com', 'https://rpc.ankr.com/eth'],
-  base: ['https://base-rpc.publicnode.com', 'https://mainnet.base.org', 'https://base.llamarpc.com'],
-  bsc: ['https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.bnbchain.org', 'https://bsc-dataseed1.defibit.io'],
+  eth: ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://eth.llamarpc.com', 'https://1rpc.io/eth'],
+  base: ['https://base-rpc.publicnode.com', 'https://base.drpc.org', 'https://mainnet.base.org', 'https://1rpc.io/base'],
+  bsc: ['https://bsc-rpc.publicnode.com', 'https://bsc.drpc.org', 'https://binance.llamarpc.com', 'https://1rpc.io/bnb'],
 };
 // blocks per eth_getLogs call (halved automatically when a node refuses)
 const CHUNK = { eth: 2000, base: 5000, bsc: 5000 };
@@ -30,15 +30,19 @@ const T_AERO = '0xb3e2773606abfd36b5bd91394b3a54d1398336c65005baf7bf7a05efeffaf7
 const TF = { '1m': 60e3, '5m': 300e3, '15m': 900e3, '1h': 3600e3, '4h': 14400e3, '12h': 43200e3, '1d': 86400e3 };
 
 let rpcId = 0;
+const good = {}; // net -> index of the node that answered last (tried first next time)
 async function rpc(net, method, params) {
   let last;
-  for (const url of RPC[net]) {
+  const list = RPC[net], start = good[net] ?? 0;
+  for (let i = 0; i < list.length; i++) {
+    const k = (start + i) % list.length;
     try {
-      const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params }), signal: AbortSignal.timeout(10000) });
+      const r = await fetch(list[k], { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params }), signal: AbortSignal.timeout(10000) });
       const j = await r.json();
-      if (j.error) { last = new Error(j.error.message || 'rpc error'); last.rpc = true; if (/range|limit|too many|exceed|10000/i.test(last.message)) throw last; continue; }
-      return j.result;
-    } catch (e) { last = e; if (e.rpc && /range|limit|too many|exceed|10000/i.test(e.message)) throw e; }
+      if (j.error) { last = new Error(j.error.message || 'rpc error'); continue; }
+      if (j.result == null && method === 'eth_getBlockByNumber') { last = new Error('block not on this node yet'); continue; }
+      good[net] = k; return j.result;
+    } catch (e) { last = e; }
   }
   throw last || new Error('rpc failed');
 }
@@ -156,7 +160,9 @@ async function stateFor(net, pool, token) {
 // bring a pool up to the newest block, and back in time until `wantFrom` is covered (or the time budget runs out)
 async function fill(net, st, wantFrom, budgetMs) {
   const t0 = Date.now();
-  const head = Number(big(await rpc(net, 'eth_blockNumber', [])));
+  if (st.hi && t0 - (st.fwdAt || 0) < 3000 && st.loT <= wantFrom) return;
+  st.fwdAt = t0;
+  const head = Number(big(await rpc(net, 'eth_blockNumber', []))) - 1; // one block back: every node has it
   const headTs = await blockTs(net, head);
   if (!st.hi) { st.hi = head; st.lo = head + 1; st.loT = headTs; st.hiT = headTs; }
   else if (head > st.hi) {
