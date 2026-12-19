@@ -776,7 +776,7 @@ function hRows(): [string, string][] {
 }
 // sectors of the Exchanges list: Binance's own zones, in Binance's order, read from the tags Binance puts on each coin;
 // within a zone coins go by market cap (Binance price x circulating supply)
-const CATS: [string, string][] = [['', 'All'], ['bStocks', 'bStocks'], ['Launchpool', 'Launchpool'], ['Solana', 'Solana'], ['Megadrop', 'Megadrop'], ['tCommodities', 'tCommodities'], ['defi', 'DeFi'], ['Seed', 'Seed'], ['Layer1_Layer2', 'Layer 1 / Layer 2'], ['Monitoring', 'Monitoring'], ['Infrastructure', 'Infrastructure'], ['AI', 'AI'], ['NFT', 'NFT'], ['storage-zone', 'Storage'], ['RWA', 'RWA'], ['Meme', 'Meme'], ['BSC', 'BSC'], ['Gaming', 'Gaming'], ['Launchpad', 'Launchpad'], ['Payments', 'Payments'], ['fan_token', 'Fan Token']];
+const CATS: [string, string][] = [['', 'All zones'], ['bStocks', 'bStocks'], ['Launchpool', 'Launchpool'], ['Solana', 'Solana'], ['Megadrop', 'Megadrop'], ['tCommodities', 'tCommodities'], ['defi', 'DeFi'], ['Seed', 'Seed'], ['Layer1_Layer2', 'Layer 1 / Layer 2'], ['Monitoring', 'Monitoring'], ['Infrastructure', 'Infrastructure'], ['AI', 'AI'], ['NFT', 'NFT'], ['storage-zone', 'Storage'], ['RWA', 'RWA'], ['Meme', 'Meme'], ['BSC', 'BSC'], ['Gaming', 'Gaming'], ['Launchpad', 'Launchpad'], ['Payments', 'Payments'], ['fan_token', 'Fan Token']];
 var topCat: string = store.get('tcat', ''), catLists = new Map<string, Top[]>(), catEnd = new Set<string>(), catBusy = '';
 if (!CATS.some(c => c[0] === topCat)) topCat = '';
 const curTop = () => topCat ? (catLists.get(topCat) ?? []) : topList;
@@ -836,6 +836,7 @@ async function loadCat(cat: string) {
   if (topCat === cat && homeOpen() && hListKind() === 'top') { homeSet = ''; renderHome(); }
 }
 function setCat(cat: string) {
+  $('hZoneMenu').hidden = true;
   if (cat === topCat) return;
   topCat = cat; store.set('tcat', cat); topLimit = 100; topEnd = false; homeSet = homeSig = '';
   const b = $('homeBody'), t = document.querySelector<HTMLElement>('.htitle'); if (t && b.scrollTop > t.offsetTop) b.scrollTop = t.offsetTop;
@@ -861,9 +862,12 @@ function paintExs(on: boolean) {
 }
 function paintCats(on: boolean) {
   paintExs(on);
-  const box = $('hCats'); box.hidden = !on; if (!on) return;
+  const btn = $('hZoneBtn'); btn.hidden = !on; if (!on) { $('hZoneMenu').hidden = true; return; }
+  const lab = `${esc(CATS.find(c => c[0] === topCat)?.[1] ?? 'All zones')}${CARET}`;
+  if (btn.dataset.sig !== lab) { btn.dataset.sig = lab; btn.innerHTML = lab; }
+  btn.classList.toggle('on', !!topCat);
   const html = CATS.map(([id, n]) => `<button data-cat="${id}" class="${topCat === id ? 'on' : ''}">${n}</button>`).join('');
-  if (box.dataset.sig !== html) { box.dataset.sig = html; box.innerHTML = html; }
+  const m = $('hZoneMenu'); if (m.dataset.sig !== html) { m.dataset.sig = html; m.innerHTML = html; }
 }
 // the Exchanges list grows as you scroll: 100 more coins each time the bottom comes near, by market cap,
 // reading the next page of the ranking when the coins already known run out
@@ -1220,8 +1224,10 @@ $('homeBody').addEventListener('click', e => {
   const ss = el.closest<HTMLElement>('[data-ss]'); if (ss) { const k = ss.dataset.ss as ScrK; scrSort = { k, d: scrSort.k === k ? (scrSort.d === 1 ? -1 : 1) : 1 }; store.set('scrsort', scrSort); scrSig = ''; renderScr(); return; }
   const ct = el.closest<HTMLElement>('[data-cat]'); if (ct) { setCat(ct.dataset.cat!); return; }
   const hx = el.closest<HTMLElement>('[data-hex]'); if (hx) { setHomeEx(hx.dataset.hex!); return; }
-  if (el.closest('#hTitleBtn') && !$('hExBtn').hidden) { $('hExMenu').hidden = !$('hExMenu').hidden; return; }
+  if (el.closest('#hTitleBtn') && !$('hExBtn').hidden) { $('hZoneMenu').hidden = true; $('hExMenu').hidden = !$('hExMenu').hidden; return; }
+  if (el.closest('#hZoneBtn')) { $('hExMenu').hidden = true; $('hZoneMenu').hidden = !$('hZoneMenu').hidden; return; }
   if (!$('hExMenu').hidden && !el.closest('#hExMenu')) $('hExMenu').hidden = true;
+  if (!$('hZoneMenu').hidden && !el.closest('#hZoneMenu')) $('hZoneMenu').hidden = true;
   const c = el.closest<HTMLElement>('[data-hl]');
   if (c) { if (c.dataset.hl === 'new') { setTab('wl'); wlForm('new'); } else setHList(c.dataset.hl!); return; }
   if (el.closest('[data-add]')) { wlAdding = true; addFromHome = true; openSheet('srch'); return; }
