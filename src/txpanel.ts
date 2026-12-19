@@ -147,7 +147,7 @@ function lens() {
   for (const b of bs) {
     if (!b.offsetParent) continue;
     let w = b.querySelector<HTMLElement>(':scope>.lens');
-    if (!w) { w = document.createElement('i'); w.className = 'lens'; w.setAttribute('aria-hidden', 'true'); w.innerHTML = '<div class="lensin txrows"></div>'; b.prepend(w); }
+    if (!w) { w = document.createElement('i'); w.className = 'lens'; w.setAttribute('aria-hidden', 'true'); w.inert = true; w.innerHTML = '<div class="lensin txrows"></div>'; b.prepend(w); }
     const L = w.firstElementChild as HTMLElement; if (L.innerHTML !== html || !lensHtml) L.innerHTML = html;
   }
   lensHtml = html; lensPlace();
