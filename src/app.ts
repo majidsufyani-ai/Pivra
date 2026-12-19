@@ -706,12 +706,12 @@ interface Top { s: string; n: string; m: number; p?: number; b?: boolean }
 var topList: Top[] = store.get<Top[]>('top', []);
 function setTop(list: Top[]) { if (list.length < 50) return; const have = new Set(list.map(c => c.s)); topList = list.concat(topList.slice(list.length).filter(c => !have.has(c.s))); store.set('top', list); void idxTickers(); if (homeOpen() && tab === 'mk') renderHome(); }
 /** the top 100 coins that trade on our exchanges: [market key, coin name] */
-function top100(limit = 100, list: Top[] = topList, raw = list !== topList): [string, string][] {
+function top100(limit = 100, list: Top[] = topList, raw = list !== topList, ex = 'all'): [string, string][] {
   // every USDT pair of each coin, so a dead or wrongly-named pair on one exchange can be skipped
   const pairs = new Map<string, string[]>();
   for (const s of all) { if (!/^(USDT|USDC|USD|FDUSD)$/.test(quoteOf(s))) continue; const b = nameOf(s); (pairs.get(b) ?? pairs.set(b, []).get(b)!).push(s); }
   const pickPair = (c: Top) => {
-    const ok = (pairs.get(c.s) ?? []).filter(k => { const t = tickers[k]; if (!t || !(t.c > 0)) return false; return !c.p || Math.abs(t.c / c.p - 1) < 0.2; });
+    const ok = (pairs.get(c.s) ?? []).filter(k => { if (ex !== 'all' && exOf(k).id !== ex) return false; const t = tickers[k]; if (!t || !(t.c > 0)) return false; return !c.p || Math.abs(t.c / c.p - 1) < 0.2; });
     // Binance first (its change is from today's open, like TradingView), then USDT pairs, then the most traded
     const rank = (k: string) => (exOf(k).id === 'binance' ? 2 : 0) + (quoteOf(k) === 'USDT' ? 1 : 0);
     return ok.sort((a, b) => rank(b) - rank(a) || (tickers[b]?.v ?? 0) - (tickers[a]?.v ?? 0))[0];
@@ -772,7 +772,7 @@ function hRows(): [string, string][] {
   const k = hListKind();
   if (k === 'wl') return wl.lists.find(l => l.id === hList)!.items.map(s => [s, rowSub(s)]);
   if (k === 'flag') return Object.keys(flags).filter(s => flags[s] === hList.slice(2)).map(s => [s, rowSub(s)]);
-  return top100(topLimit, curTop());
+  return top100(topLimit, curTop(), undefined, homeEx);
 }
 // sectors of the Exchanges list: Binance's own zones, in Binance's order, read from the tags Binance puts on each coin;
 // within a zone coins go by market cap (Binance price x circulating supply)
@@ -841,7 +841,23 @@ function setCat(cat: string) {
   const b = $('homeBody'), t = document.querySelector<HTMLElement>('.htitle'); if (t && b.scrollTop > t.offsetTop) b.scrollTop = t.offsetTop;
   renderHome(); void loadCat(cat);
 }
+// which exchange the Exchanges list shows: all of them, or one (only coins listed there, priced from there)
+const HEXS = SOURCES.filter(x => x.id !== 'dex');
+var homeEx: string = store.get('hex', 'all');
+if (homeEx !== 'all' && !HEXS.some(x => x.id === homeEx)) homeEx = 'all';
+function setHomeEx(id: string) {
+  if (id === homeEx) return;
+  homeEx = id; store.set('hex', id); topLimit = 100; topEnd = false; homeSet = homeSig = '';
+  const b = $('homeBody'), t = document.querySelector<HTMLElement>('.htitle'); if (t && b.scrollTop > t.offsetTop) b.scrollTop = t.offsetTop;
+  renderHome();
+}
+function paintExs(on: boolean) {
+  const box = $('hExs'); box.hidden = !on; if (!on) return;
+  const html = [['all', 'All exchanges'], ...HEXS.map(x => [x.id, x.name])].map(([id, n]) => `<button data-hex="${id}" class="${homeEx === id ? 'on' : ''}">${n}</button>`).join('');
+  if (box.dataset.sig !== html) { box.dataset.sig = html; box.innerHTML = html; }
+}
 function paintCats(on: boolean) {
+  paintExs(on);
   const box = $('hCats'); box.hidden = !on; if (!on) return;
   const html = CATS.map(([id, n]) => `<button data-cat="${id}" class="${topCat === id ? 'on' : ''}">${n}</button>`).join('');
   if (box.dataset.sig !== html) { box.dataset.sig = html; box.innerHTML = html; }
@@ -853,8 +869,8 @@ async function moreTop() {
   if (topMoreBusy || topEnd) return; topMoreBusy = true;
   try {
     if (topCat) {
-      if (top100(topLimit + 100, curTop()).length <= topLimit && !catEnd.has(topCat)) await catPage(topCat, Math.floor((catLists.get(topCat)?.length ?? 0) / 250) + 1);
-    } else if (top100(topLimit + 100).length <= topLimit) {
+      if (top100(topLimit + 100, curTop(), undefined, homeEx).length <= topLimit && !catEnd.has(topCat)) await catPage(topCat, Math.floor((catLists.get(topCat)?.length ?? 0) / 250) + 1);
+    } else if (top100(topLimit + 100, topList, false, homeEx).length <= topLimit) {
       const page = Math.floor(topList.length / 250) + 1;
       const url = `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=${page}`;
       let j: any[];
@@ -866,7 +882,7 @@ async function moreTop() {
       topList = topList.concat(add); store.set('top', topList);
     }
     const before = topLimit; topLimit += 100;
-    if (top100(topLimit, curTop()).length <= before) topEnd = true;
+    if (top100(topLimit, curTop(), undefined, homeEx).length <= before) topEnd = true;
     if (homeOpen() && hListKind() === 'top') renderHome();
   } catch { /* try again on the next scroll */ } finally { topMoreBusy = false; }
 }
@@ -969,12 +985,12 @@ function renderHome() {
   if (kind === 'oc') { $('hSortLbl').textContent = 'every chain, live'; mountOc(); return; }
   unmountOc();
   if (kind === 'scr') { $('hSortLbl').textContent = 'top 100 · daily candles'; renderScr(); return; }
-  $('hSortLbl').textContent = kind === 'top' ? hSortLabel() : hSort.k === 'mcap' && hSort.d === 1 ? '' : hSortLabel().replace('by market cap', 'your order');
+  $('hSortLbl').textContent = kind === 'top' ? (homeEx !== 'all' ? HEXS.find(x => x.id === homeEx)!.name + ' · ' : '') + hSortLabel() : hSort.k === 'mcap' && hSort.d === 1 ? '' : hSortLabel().replace('by market cap', 'your order');
   const box = $('homeList'), rows = sortRows(hRows());
   const addRow = kind === 'wl' ? `<button class="maddrow" data-add="1"><span>${IC.plus}</span><span>Add symbol</span></button>` : '';
   if (!rows.length) {
     homeSig = homeSet = '';
-    box.innerHTML = kind === 'top' ? (topCat && catLists.has(topCat) ? '<div class="mempty">No coins of this kind trade on our exchanges yet.</div>' : SKEL()) : `<div class="mempty">This list is empty.<br>Add coins with the button below, or hold a coin in any list to flag it.</div>${addRow}`;
+    box.innerHTML = kind === 'top' ? (topCat && catLists.has(topCat) ? `<div class="mempty">No coins of this kind trade on ${homeEx !== 'all' ? esc(HEXS.find(x => x.id === homeEx)!.name) : 'our exchanges'} yet.</div>` : SKEL()) : `<div class="mempty">This list is empty.<br>Add coins with the button below, or hold a coin in any list to flag it.</div>${addRow}`;
     return;
   }
   const keys = rows.map(r => r[0]), sig = keys.join(), set = kind + hList + ':' + [...keys].sort().join() + ':' + keys.map(s => flags[s] ?? '').join();
@@ -1200,6 +1216,7 @@ $('homeBody').addEventListener('click', e => {
   const sf = el.closest<HTMLElement>('[data-sf]'); if (sf) { scrF = sf.dataset.sf!; store.set('scrf', scrF); scrSig = ''; renderScr(); return; }
   const ss = el.closest<HTMLElement>('[data-ss]'); if (ss) { const k = ss.dataset.ss as ScrK; scrSort = { k, d: scrSort.k === k ? (scrSort.d === 1 ? -1 : 1) : 1 }; store.set('scrsort', scrSort); scrSig = ''; renderScr(); return; }
   const ct = el.closest<HTMLElement>('[data-cat]'); if (ct) { setCat(ct.dataset.cat!); return; }
+  const hx = el.closest<HTMLElement>('[data-hex]'); if (hx) { setHomeEx(hx.dataset.hex!); return; }
   const c = el.closest<HTMLElement>('[data-hl]');
   if (c) { if (c.dataset.hl === 'new') { setTab('wl'); wlForm('new'); } else setHList(c.dataset.hl!); return; }
   if (el.closest('[data-add]')) { wlAdding = true; addFromHome = true; openSheet('srch'); return; }
