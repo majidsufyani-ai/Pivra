@@ -700,7 +700,7 @@ function cexCoins() {
 }
 // Tokenized real-world assets (loans, money-market and treasury funds, gold) are listed by CoinGecko with crypto
 // but are not part of TradingView's TOTAL (Figure HELOC alone is ~$30B), so they are left out of the total too.
-const RWA = /heloc|fund|treasur|t-?bills?|(^|[-\s])gold($|[-\s])|dollar[-\s]yield|usyc|usdy|buidl|ustb|jaaa|jtrsy|eutbl|spiko|ousg|benji|xstock|tokenized|silver|bond/i;
+const RWA = /heloc|fund|treasur|t-?bills?|(^|[-\s])gold($|[-\s])|dollar[-\s]yield|usyc|usdy|buidl|ustb|jaaa|jtrsy|eutbl|spiko|ousg|benji|xstock|tokenized|silver|bond|blackrock|powered by/i;
 interface Top { s: string; n: string; m: number; p?: number }
 /** coins ranked by market cap (CoinGecko, CoinLore as fallback); refreshed with the dominance data every 3 minutes */
 var topList: Top[] = store.get<Top[]>('top', []);
