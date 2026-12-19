@@ -733,8 +733,10 @@ function sortRows(rows: [string, string][]) {
 }
 const hSortLabel = () => { const l = HSORT.find(s => s[0] === hSort.k)![1]; return hSort.k === 'mcap' && hSort.d === 1 ? 'by market cap' : `by ${l.toLowerCase()}${hSort.d === 1 ? '' : ' · reversed'}`; };
 // ---- the lists on the home screen: Top 100, the user's watchlists, and one list per flag colour ----
-const FLAGS: [string, string, string][] = [['red', 'Red', '#f23645'], ['orange', 'Orange', '#ff9800'], ['yellow', 'Yellow', '#fdd835'], ['green', 'Green', '#4caf50'], ['blue', 'Blue', '#2962ff'], ['purple', 'Purple', '#9c27b0'], ['pink', 'Pink', '#e91e63']];
+const FLAGS: [string, string, string][] = [['purple', 'Pivra', '#7b6cff'], ['red', 'Red', '#f23645'], ['green', 'Green', '#4caf50'], ['yellow', 'Yellow', '#fdd835'], ['blue', 'Blue', '#2962ff']];
 var flags: Record<string, string> = store.get('flags', {});
+// colours no longer offered (orange, pink) are dropped
+for (const k in flags) if (!FLAGS.some(f => f[0] === flags[k])) delete flags[k];
 var hList: string = store.get('hlist', 'top');
 /** the second line of a row: the coin's name, or the DEX and chain of a pool */
 function rowSub(k: string) {
