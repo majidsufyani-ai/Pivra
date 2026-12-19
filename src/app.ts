@@ -854,6 +854,30 @@ function setHomeEx(id: string) {
   renderHome();
 }
 const CARET = '<svg viewBox="0 0 12 12" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 4.5 3 3 3-3"/></svg>';
+// the exchange and zone lists float over the whole page (above the bottom bars) and scroll inside themselves
+const MENUS = ['hExMenu', 'hZoneMenu'];
+const closeMenus = () => { for (const id of MENUS) $(id).hidden = true; };
+function toggleMenu(id: string, btn: HTMLElement, right: boolean) {
+  const m = $(id), open = m.hidden; closeMenus(); if (!open) return;
+  if (m.parentElement !== document.body) {
+    document.body.appendChild(m);
+    m.addEventListener('click', e => {
+      const t = e.target as HTMLElement, hx = t.closest<HTMLElement>('[data-hex]'), ct = t.closest<HTMLElement>('[data-cat]');
+      if (hx) setHomeEx(hx.dataset.hex!); else if (ct) setCat(ct.dataset.cat!);
+    });
+  }
+  const r = btn.getBoundingClientRect();
+  m.style.top = r.bottom + 6 + 'px';
+  if (right) { m.style.right = Math.max(8, innerWidth - r.right) + 'px'; m.style.left = 'auto'; }
+  else { m.style.left = Math.max(8, r.left - 4) + 'px'; m.style.right = 'auto'; }
+  m.style.maxHeight = Math.max(180, innerHeight - r.bottom - 20) + 'px';
+  m.hidden = false; m.scrollTop = 0;
+}
+document.addEventListener('pointerdown', e => {
+  const t = e.target as HTMLElement;
+  if (MENUS.some(id => !$(id).hidden) && !t.closest('.hexmenu,#hTitleBtn,#hZoneBtn')) closeMenus();
+}, true);
+$('homeBody').addEventListener('scroll', () => { if (MENUS.some(id => !$(id).hidden)) closeMenus(); }, { passive: true });
 function paintExs(on: boolean) {
   if (!$('hExBtn').innerHTML) $('hExBtn').innerHTML = CARET;
   $('hExBtn').hidden = !on; if (!on) { $('hExMenu').hidden = true; return; }
@@ -1224,10 +1248,8 @@ $('homeBody').addEventListener('click', e => {
   const ss = el.closest<HTMLElement>('[data-ss]'); if (ss) { const k = ss.dataset.ss as ScrK; scrSort = { k, d: scrSort.k === k ? (scrSort.d === 1 ? -1 : 1) : 1 }; store.set('scrsort', scrSort); scrSig = ''; renderScr(); return; }
   const ct = el.closest<HTMLElement>('[data-cat]'); if (ct) { setCat(ct.dataset.cat!); return; }
   const hx = el.closest<HTMLElement>('[data-hex]'); if (hx) { setHomeEx(hx.dataset.hex!); return; }
-  if (el.closest('#hTitleBtn') && !$('hExBtn').hidden) { $('hZoneMenu').hidden = true; $('hExMenu').hidden = !$('hExMenu').hidden; return; }
-  if (el.closest('#hZoneBtn')) { $('hExMenu').hidden = true; $('hZoneMenu').hidden = !$('hZoneMenu').hidden; return; }
-  if (!$('hExMenu').hidden && !el.closest('#hExMenu')) $('hExMenu').hidden = true;
-  if (!$('hZoneMenu').hidden && !el.closest('#hZoneMenu')) $('hZoneMenu').hidden = true;
+  if (el.closest('#hTitleBtn') && !$('hExBtn').hidden) { toggleMenu('hExMenu', $('hTitleBtn'), false); return; }
+  if (el.closest('#hZoneBtn')) { toggleMenu('hZoneMenu', $('hZoneBtn'), true); return; }
   const c = el.closest<HTMLElement>('[data-hl]');
   if (c) { if (c.dataset.hl === 'new') { setTab('wl'); wlForm('new'); } else setHList(c.dataset.hl!); return; }
   if (el.closest('[data-add]')) { wlAdding = true; addFromHome = true; openSheet('srch'); return; }
