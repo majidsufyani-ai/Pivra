@@ -1,7 +1,7 @@
 import { Chart, Bar } from './engine';
 import { mountDrawingUI } from './drawui';
 import { TOOL } from './drawings';
-import { dexIcon } from './dexicon'
+import { dexIcon, dexLetter } from './dexicon'
 import { shareChart } from './share'
 import { DEX_GROUPS, expandDex } from './dexgroups';
 import { checkSafety, safetyOf, onSafety, canCheck, shortAddr, type Report as SfReport } from './safety';
@@ -1362,7 +1362,7 @@ async function renderDexChips() {
   const box = $('discDex'), net = disc.net, my = ++dexChipReq;
   if (net === 'all') { box.innerHTML = ''; return; }
   const grp = DEX_GROUPS[net];
-  if (grp) { const on = new Set(chosenDex()); box.innerHTML = `<button data-d="" class="${on.size ? '' : 'on'}">All DEXs</button>` + grp.map(d => `<button data-d="${esc(d.k)}" class="${on.has(d.k) ? 'on' : ''}">${dexIcon(d.ic, d.n)}${esc(d.n)}</button>`).join(''); return; }
+  if (grp) { const on = new Set(chosenDex()); box.innerHTML = `<button data-d="" class="${on.size ? '' : 'on'}">All DEXs</button>` + grp.map(d => `<button data-d="${esc(d.k)}" class="${on.has(d.k) ? 'on' : ''}">${d.ic ? dexIcon(d.ic, d.n) : dexLetter(d.k, d.n)}${esc(d.n)}</button>`).join(''); return; }
   const list = await chainDexes(net).catch(() => [] as { id: string; name: string }[]); if (my !== dexChipReq) return;
   const seen: Record<string, number> = {}; for (const p of Object.values(DEX_POOLS)) if (p.net === net && p.dexId) seen[p.dexId] = (seen[p.dexId] ?? 0) + 1;
   const known = new Set(list.map(d => d.id)); for (const p of Object.values(DEX_POOLS)) if (p.net === net && p.dexId && !known.has(p.dexId)) { known.add(p.dexId); list.push({ id: p.dexId, name: p.dex || p.dexId }); }

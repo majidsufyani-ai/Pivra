@@ -25,6 +25,7 @@ const letter = (id: string, name: string) =>
   if (known[id] !== n) { known[id] = n; save(); }
 };
 
+export const dexLetter = (id: string, name = '') => letter(id, name);
 export function dexIcon(id: string | undefined, name = ''): string {
   if (!id) return '';
   const k = known[id];

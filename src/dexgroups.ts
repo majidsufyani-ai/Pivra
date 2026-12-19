@@ -1,7 +1,7 @@
 /**
  * The DEX filter shows, for each chain, the same exchanges in the same order as the big screeners do,
  * one button per exchange even when the data source splits it into versions (Raydium, Raydium CLMM…).
- * ic = the logo name; ids = the data source's ids for that exchange (the first one is its busiest).
+ * ic = the logo name ('' = no logo known: a lettered badge); ids = the data source's ids for that exchange (the first one is its busiest).
  * Chains not listed here fall back to the data source's own list.
  */
 export interface DexGroup { k: string; n: string; ic: string; ids: string[] }
@@ -33,7 +33,7 @@ export const DEX_GROUPS: Record<string, DexGroup[]> = {
     { k: 'topaz', n: 'Topaz', ic: 'topaz', ids: ['topaz-robinhood'] },
     { k: 'abyss', n: 'Abyss', ic: 'abyss', ids: ['abyss'] },
     { k: 'sushiswap', n: 'SushiSwap', ic: 'sushiswap', ids: ['sushiswap-v3-robinhood', 'sushiswap-v2-robinhood'] },
-    { k: 'goo', n: 'Goo Exchange', ic: 'goo', ids: ['goo-exchange'] },
+    { k: 'goo', n: 'Goo Exchange', ic: '', ids: ['goo-exchange'] },
     { k: 'pancakeswap', n: 'PancakeSwap', ic: 'pancakeswap', ids: ['pancakeswap-v3-robinhood', 'pancakeswap-infinity-clmm-robinhood', 'pancakeswap-v2-robinhood'] },
     { k: 'giga', n: 'GIGA', ic: 'giga', ids: ['giga-v3', 'giga-v2'] },
     { k: 'synthra', n: 'Synthra', ic: 'synthra', ids: ['synthra-robinhood'] },
