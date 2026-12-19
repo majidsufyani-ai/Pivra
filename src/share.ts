@@ -40,7 +40,7 @@ function behindMark(c: HTMLCanvasElement, k: number, W: number, top: number, h: 
   drawLogo(mg, wx, wy, ms, '#000', '#fff');   // the arrow is cut out of the square (white = no tint)
   mg.fillStyle = '#000'; mg.textBaseline = 'middle'; mg.fillText('Pivra', wx + ms + gap, wy + ms / 2);
   const g = c.getContext('2d')!, img = g.getImageData(x0, y0, w, hh), mk = mg.getImageData(0, 0, w, hh).data, px = img.data;
-  const [br, bgg, bb] = rgbOf(bg), tint: [number, number, number] = light ? [107, 114, 128] : [156, 163, 175], a = light ? 0.07 : 0.06;
+  const [br, bgg, bb] = rgbOf(bg), tint: [number, number, number] = light ? [107, 114, 128] : [156, 163, 175], a = light ? 0.13 : 0.14;
   for (let i = 0; i < px.length; i += 4) {
     const m4 = mk[i + 3]; if (!m4) continue;
     if (Math.abs(px[i] - br) > 6 || Math.abs(px[i + 1] - bgg) > 6 || Math.abs(px[i + 2] - bb) > 6) continue;   // something is drawn here: leave it
