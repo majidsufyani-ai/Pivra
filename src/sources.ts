@@ -586,6 +586,9 @@ export async function dexDiscover(kind: DiscKind, net: string, win: Win, bg = fa
   await Promise.all(paths.map((pa, i) => gtList(pa).then(v => { lists.set(pa, v); }, e => { if (i === 0) throw e; lists.set(pa, []); })));
   return discRank(kind, net, win, dexes, main, pa => lists.get(pa) ?? []);
 }
+// coins still on a launch curve (pump.fun and the like) have no real pool yet: their 'liquidity' is the curve's
+// small virtual reserve and their volume is always many times it, so the pool-liquidity rules cannot apply to them
+const onCurve = (p: DexPool) => { const d = (p.dexId || p.dex || '').toLowerCase(); return /pump-?fun|launch|curve|bonk|moonit|bags/.test(d) && !/swap|amm/.test(d); };
 function discRank(kind: DiscKind, net: string, win: Win, dexes: string[], main: string[], get: (path: string) => DexPool[]): DexPool[] {
   const base = net === 'all' ? '/networks' : `/networks/${net}`, only = net !== 'all' && dexes.length ? new Set(dexes) : null;
   const pick = (a: DexPool[]) => only ? a.filter(p => only.has(p.dexId ?? '')) : a;
@@ -601,10 +604,10 @@ function discRank(kind: DiscKind, net: string, win: Win, dexes: string[], main: 
     const v = (p: DexPool) => p.st?.vol[win] ?? p.vol;
     const traders = (p: DexPool) => { const st = p.st; if (!st) return 0; const u = (st.buyers?.[win] ?? 0) + (st.sellers?.[win] ?? 0); return u || (st.buys[win] + st.sells[win]) * 0.5; };
     const score = (p: DexPool) => traders(p) * Math.log10(10 + v(p));
-    return pools.filter(p => p.liq >= 5000 && (p.st?.vol.h24 ?? p.vol) <= p.liq * 80).sort((a, z) => score(z) - score(a));
+    return pools.filter(p => onCurve(p) ? (p.st?.vol.h24 ?? p.vol) >= 1000 : p.liq >= 5000 && (p.st?.vol.h24 ?? p.vol) <= p.liq * 80).sort((a, z) => score(z) - score(a));
   }
   // gainers, losers and volume come from the same list, keeping only pools with real liquidity (filters out most scams)
-  const ok = pools.filter(p => p.liq >= 10000), c = (p: DexPool) => p.st?.chg[win] ?? p.chg, v = (p: DexPool) => p.st?.vol[win] ?? p.vol;
+  const ok = pools.filter(p => onCurve(p) ? (p.st?.vol.h24 ?? p.vol) >= 1000 : p.liq >= 10000), c = (p: DexPool) => p.st?.chg[win] ?? p.chg, v = (p: DexPool) => p.st?.vol[win] ?? p.vol;
   if (kind === 'gainers') return ok.filter(p => c(p) > 0).sort((a, z) => c(z) - c(a));
   if (kind === 'losers') return ok.filter(p => c(p) < 0).sort((a, z) => c(a) - c(z));
   return ok.sort((a, z) => v(z) - v(a));
