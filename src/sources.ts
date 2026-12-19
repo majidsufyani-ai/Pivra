@@ -626,7 +626,21 @@ function discRank(kind: DiscKind, net: string, win: Win, dexes: string[], main: 
 export async function dexSearch(q: string): Promise<DexPool[]> { return gtPools(await gtGet(`${GKT}/search/pools?query=${encodeURIComponent(q)}&${GT_INC}&page=1`)); }
 /** the first of these to succeed; fails only when all fail */
 const firstOk = <T>(ps: Promise<T>[]) => new Promise<T>((ok, no) => { let left = ps.length; for (const p of ps) p.then(ok, e => { if (--left === 0) no(e); }); });
+// DEX coins often go minutes or hours without a trade, and no trade means no candle. Each candle takes the same width
+// on screen, so the time axis came out uneven. Quiet stretches get flat candles at the last price (no volume),
+// up to now when showing the latest, like other charts do.
 async function gkBars(sym: string, tf: string, end?: number, limit = 1000, bg = false): Promise<Bar[]> {
+  const b = await gkBarsRaw(sym, tf, end, limit, bg), ms = IVMS[tf];
+  if (!ms || !b.length) return b;
+  const out: Bar[] = [], stop = end ? b[b.length - 1].t : Math.floor(Date.now() / ms) * ms;
+  for (let i = 0; i < b.length; i++) {
+    const x = b[i]; out.push(x);
+    const next = i + 1 < b.length ? b[i + 1].t : stop + ms;
+    for (let t = x.t + ms; t < next && out.length < 20000; t += ms) out.push({ t, o: x.c, h: x.c, l: x.c, c: x.c, v: 0 });
+  }
+  return out.length > 5000 ? out.slice(-5000) : out;
+}
+async function gkBarsRaw(sym: string, tf: string, end?: number, limit = 1000, bg = false): Promise<Bar[]> {
   const { net, addr } = gtSym(sym);
   // a coin Binance Alpha also lists: candles straight from Binance (instant, and down to one second)
   const tok = DEX_POOLS[`DEX:${net}:${addr}`]?.token ?? '';
@@ -689,6 +703,7 @@ export const dex: Source = {
       if (cur && t < cur.t) return;
       const c: Bar | null = cur;
       cur = c && c.t === t ? { t, o: c.o, h: Math.max(c.h, x.price), l: Math.min(c.l, x.price), c: x.price, v: c.v + x.usd } : { t, o: c ? c.c : x.price, h: Math.max(x.price, c ? c.c : x.price), l: Math.min(x.price, c ? c.c : x.price), c: x.price, v: x.usd };
+      if (c && t > c.t && t - c.t <= 600 * T.ms) for (let g = c.t + T.ms; g < t; g += T.ms) onBar({ t: g, o: c.c, h: c.c, l: c.c, c: c.c, v: 0 });
       liveT = t; onBar({ ...cur }); onStatus('live');
     });
     return () => { stopPoll(); stopLive(); };
