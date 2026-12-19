@@ -450,17 +450,19 @@ async function gtSlot(bg: boolean) {
   }
 }
 // the chart the user looks at now: candle calls queued for a chart they already left are dropped, not sent
-let gtView = 0;
+let gtView = 0, listView = 0;
 export const gtNewView = () => { gtView++; };
 function gtGet(url: string, bg = false): Promise<any> {
   const live = gtLive.get(url); if (live) return live;
-  const view = gtView, chart = /\/ohlcv\//.test(url);
+  const view = gtView, chart = /\/ohlcv\//.test(url), lview = listView, list = /trending_pools|new_pools|\/dexes\/[^/]+\/pools/.test(url);
   const run = (async () => {
     // the data server holds one shared copy for all users and does its own pacing, so no slot is needed there
     if (edgeUrl(url)) { try { return await edgeJson(url); } catch (e: any) { if (e?.final) throw new Error('HTTP 404 from api.geckoterminal.com'); } }
     for (let k = 0; ; k++) {
       if (chart && !bg && view !== gtView) throw new Error('left this chart');
+      if (list && !bg && lview !== listView) throw new Error('left this list');
       await gtSlot(bg);
+      if (list && !bg && lview !== listView) { gtTimes.pop(); throw new Error('left this list'); }
       if (chart && !bg && view !== gtView) { gtTimes.pop(); throw new Error('left this chart'); }
       try { return await getDirect(url); }
       catch (e: any) {
@@ -592,8 +594,13 @@ export async function dexDiscover(kind: DiscKind, net: string, win: Win, bg = fa
   const base = net === 'all' ? '/networks' : `/networks/${net}`, only = net !== 'all' && dexes.length ? new Set(dexes) : null;
   const paths = kind === 'new' ? DISC_PAGES.map(n => `${base}/new_pools?page=${n}`)
     : [...DISC_PAGES.map(n => `${base}/trending_pools?page=${n}`), ...(only && main.length <= 3 ? main.map(d => `${base}/dexes/${d}/pools?sort=${kind === 'trending' ? 'h24_tx_count_desc' : 'h24_volume_usd_desc'}&page=1`) : [])];
-  // all lists at once (the queue spaces them out), the main list's failure is an error, a DEX list's is not
-  await Promise.all(paths.map((pa, i) => gtList(pa).then(v => { lists.set(pa, v); }, e => { if (i === 0) throw e; lists.set(pa, []); })));
+  // the first page is what the user waits for; further pages and DEX lists already on hand join at once, the rest
+  // come in the background (never ahead of what the user taps next) and the list redraws when they arrive
+  if (!bg) listView++;
+  for (const pa of paths.slice(1)) { const c = discCache.get(pa) ?? discFromDisk(pa); if (c) { discCache.set(pa, c); lists.set(pa, c.v); } }
+  lists.set(paths[0], await gtList(paths[0]));
+  const rest = paths.slice(1).filter(pa => !lists.has(pa) && !discLoading.has(pa));
+  for (const pa of rest) { discLoading.add(pa); gtFetchList(pa, true).then(() => discFresh?.()).catch(() => {}).finally(() => discLoading.delete(pa)); }
 
   return discRank(kind, net, win, dexes, main, pa => lists.get(pa) ?? []);
 }
