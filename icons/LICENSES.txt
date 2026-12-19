@@ -1,0 +1,2 @@
+Token icons from @web3icons/core (MIT License, https://github.com/0xa3k5/web3icons)
+and cryptocurrency-icons (CC0 1.0, https://github.com/spothq/cryptocurrency-icons).
