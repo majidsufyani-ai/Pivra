@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="pivra-build" content="1797699050">
-<script>(function(){try{var me="1797699050";function chk(){fetch(location.pathname+"?b="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){var m=t.match(/name="pivra-build" content="([^"]+)"/);if(m&&+m[1]>+me){var k="pivra_upd_"+m[1];if(!sessionStorage.getItem(k)){sessionStorage.setItem(k,"1");location.reload();}}}).catch(function(){})}window.addEventListener("load",function(){setTimeout(chk,1500)});document.addEventListener("visibilitychange",function(){if(!document.hidden)chk()});}catch(e){}})();</script>
+<meta name="pivra-build" content="1797699254">
+<script>(function(){try{var me="1797699254";function chk(){fetch(location.pathname+"?b="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){var m=t.match(/name="pivra-build" content="([^"]+)"/);if(m&&+m[1]>+me){var k="pivra_upd_"+m[1];if(!sessionStorage.getItem(k)){sessionStorage.setItem(k,"1");location.reload();}}}).catch(function(){})}window.addEventListener("load",function(){setTimeout(chk,1500)});document.addEventListener("visibilitychange",function(){if(!document.hidden)chk()});}catch(e){}})();</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
 <title>Pivra</title>
 <link rel="icon" type="image/svg+xml" href="brand/pivra.svg"><link rel="apple-touch-icon" href="brand/apple-touch-icon.png">
@@ -427,6 +427,7 @@ body.cell .main{border-radius:0}
 .hchips{position:sticky;top:0;z-index:2;display:flex;gap:8px;overflow-x:auto;padding:2px 16px 10px;background:var(--s-home);scrollbar-width:none}.hchips::-webkit-scrollbar{display:none}
 .hchip{flex-shrink:0;height:34px;padding:0 15px;border-radius:17px;background:var(--s-card);color:var(--t-2);font-size:14px;font-weight:650;display:flex;align-items:center;gap:7px;white-space:nowrap;transition:background .18s,color .18s}
 .hcats{padding:0 16px 10px}
+.dwcap{padding:0 18px 6px;font-size:12px;font-weight:600;color:var(--t-5)}
 .htitle{position:relative}.htbtn{display:flex;align-items:center;gap:4px;padding:0;color:inherit}#hExBtn{display:flex;color:var(--t-4)}#hExBtn[hidden]{display:none}
 .hexmenu{position:fixed;z-index:9000;min-width:180px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;padding:6px;border-radius:18px}.hexmenu.glass{-webkit-backdrop-filter:blur(14px) saturate(160%);backdrop-filter:blur(14px) saturate(160%)}.hexmenu[hidden]{display:none}
 .hzone{margin-left:auto;align-self:center;display:flex;align-items:center;gap:3px;padding:5px 8px 5px 11px;border-radius:999px;border:1px solid var(--s-33);color:var(--t-4);font-size:12.5px;font-weight:600;white-space:nowrap}.hzone[hidden]{display:none}.hzone.on{border-color:var(--pa);background:rgba(124,110,255,.18);color:var(--t-hi)}
@@ -801,7 +802,7 @@ body.hiderisky .drow:has(.sf-danger),body.hiderisky .dexrow:has(.sf-danger){disp
 <div class="stabs" id="expTabs"><button data-v="mk">Markets</button><button data-v="oc">On-chain</button><i class="stab-ul"></i></div><div class="res exres" id="expRes"></div><div class="ocwrap" id="ocWrap"><div class="dtabs" id="discTabs"><button data-k="trending">🔥 Trending</button><button data-k="new">New pairs</button><button data-k="gainers">Gainers</button><button data-k="losers">Losers</button><button data-k="volume">Top volume</button></div>
 <div class="dchips" id="discNets"></div>
 <div class="dchips dexchips" id="discDex"></div>
-<div class="dwin" id="discWin"><button data-w="m5">5M</button><button data-w="h1">1H</button><button data-w="h6">6H</button><button data-w="h24">24H</button><button class="sfhide" id="sfHide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>Hide risky</button></div>
+<div class="dwcap">Ranking, change and volume over the last</div><div class="dwin" id="discWin"><button data-w="m5">5M</button><button data-w="h1">1H</button><button data-w="h6">6H</button><button data-w="h24">24H</button><button class="sfhide" id="sfHide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>Hide risky</button></div>
 <div class="res" id="discRes"></div></div></div>
 <div class="dsheet dsmall setsheet" id="setS"><div class="dgrab"></div><div class="dhead"><button class="mback" id="setBack"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 7-7 7 7 7"/></svg>Menu</button><b id="setTitle">Chart settings</b><button class="dx" id="setClose" aria-label="Close"><svg class="tic" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M7 7l14 14M21 7 7 21"/></svg></button></div>
   <div class="mnv" id="menuV"></div><div class="mtext" id="menuSub"></div><div class="setb"><div class="setrow" id="setLay"><span>Layout</span></div><div class="laygrid" id="layGrid"></div>
