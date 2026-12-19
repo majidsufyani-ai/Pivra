@@ -33,12 +33,14 @@ if (CELL) { document.body.classList.add('cell'); document.documentElement.classL
 const logoColor = (s: string) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return `hsl(${h % 360} 55% 45%)`; };
 /** Official coin logos (the projects' own artwork, as listed on CoinGecko), cached; our bundled icons are the fallback */
 let logoMap: Record<string, string> = store.get('logos', {});
+/** coins whose official logo is used instead of the bundled icon, the same one the on-chain lists show */
+const OWN_LOGO: Record<string, string> = { SOL: 'https://dd.dexscreener.com/ds-data/chains/solana.png' };
 /** Coin logo: bundled vector icon → listed logo → coloured letter badge */
 const logo = (base: string, cls = 'ic', img?: string) => {
   // DEX tokens: only the token's own image, never another coin's logo; no image → letter badge
   if (img !== undefined) return img ? `<span class="${cls}" data-c="${logoColor(base)}" data-l="${esc(base.slice(0, 1))}"><img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>`
     : `<span class="${cls} letter" style="background:${logoColor(base)}">${esc(base.slice(0, 1))}</span>`;
-  const b = base.replace(/^1000+/, ''); const local = `icons/${esc(b)}.svg`; const remote = logoMap[b];
+  const b = base.replace(/^1000+/, ''); const local = OWN_LOGO[b] ?? `icons/${esc(b)}.svg`; const remote = logoMap[b];
   // the bundled vector icon first (sharp, TradingView-style coloured badge); the listed logo (full size) only when we have none
   const alt = remote ? remote.replace('/small/', '/large/') : '';
   return `<span class="${cls}" data-c="${logoColor(base)}" data-l="${esc(base.slice(0, 1))}"><img src="${local}"${alt ? ` data-alt="${esc(alt)}"` : ''} alt="" loading="lazy" referrerpolicy="no-referrer"></span>`;
