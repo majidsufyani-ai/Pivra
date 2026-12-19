@@ -452,12 +452,12 @@ async function gtSlot(bg: boolean) {
 // the chart the user looks at now: candle calls queued for a chart they already left are dropped, not sent
 let gtView = 0, listView = 0;
 export const gtNewView = () => { gtView++; };
-function gtGet(url: string, bg = false): Promise<any> {
-  const live = gtLive.get(url); if (live) return live;
+function gtGet(url: string, bg = false, noEdge = false): Promise<any> {
+  const live = gtLive.get(url + (noEdge ? '#d' : '')); if (live) return live;
   const view = gtView, chart = /\/ohlcv\//.test(url), lview = listView, list = /trending_pools|new_pools|\/dexes\/[^/]+\/pools/.test(url);
   const run = (async () => {
     // the data server holds one shared copy for all users and does its own pacing, so no slot is needed there
-    if (edgeUrl(url)) { try { return await edgeJson(url); } catch (e: any) { if (e?.final) throw new Error('HTTP 404 from api.geckoterminal.com'); } }
+    if (!noEdge && edgeUrl(url)) { try { return await edgeJson(url); } catch (e: any) { if (e?.final) throw new Error('HTTP 404 from api.geckoterminal.com'); } }
     for (let k = 0; ; k++) {
       if (chart && !bg && view !== gtView) throw new Error('left this chart');
       if (list && !bg && lview !== listView) throw new Error('left this list');
@@ -470,8 +470,8 @@ function gtGet(url: string, bg = false): Promise<any> {
         if (k >= 3 || !busy) throw e; await sleep(4000 * (k + 1));
       }
     }
-  })().finally(() => gtLive.delete(url));
-  gtLive.set(url, run); return run;
+  })().finally(() => gtLive.delete(url + (noEdge ? '#d' : '')));
+  gtLive.set(url + (noEdge ? '#d' : ''), run); return run;
 }
 const gtSym = (sym: string) => { const i = sym.indexOf(':'); return { net: sym.slice(0, i), addr: sym.slice(i + 1) }; };
 const poolCache = new Map<string, { t: number; p: DexPool }>();
@@ -672,7 +672,14 @@ async function gkBarsRaw(sym: string, tf: string, end?: number, limit = 1000, bg
     try { j = await firstOk([own, gt]); }
     catch { try { j = await gt; } catch (e: any) { if (/HTTP 404/.test(String(e?.message))) return []; throw e; } } // brand-new pool: no candles indexed yet
   }
-  const rows: any[] = j?.data?.attributes?.ohlcv_list ?? [];
+  let rows: any[] = j?.data?.attributes?.ohlcv_list ?? [];
+  // the server's copy can fall behind when the data service is refusing it: if the newest candle is well behind the
+  // clock while the coin is trading, ask the data service straight from this device once
+  const newest = rows.length ? Math.max(...rows.slice(0, 3).map(r => r[0] * 1000)) : 0, step = (IVMS[tf] ?? 60e3);
+  const trading = (DEX_POOLS[`DEX:${net}:${addr}`]?.st?.buys.h1 ?? 1) + (DEX_POOLS[`DEX:${net}:${addr}`]?.st?.sells.h1 ?? 0) > 0;
+  if (!end && limit > 3 && trading && newest && Date.now() - newest > Math.max(12 * 60e3, 3 * step) && j?.meta?.src !== 'pivra-own') {
+    try { const d = await gtGet(gtUrl, bg, true); const r2: any[] = d?.data?.attributes?.ohlcv_list ?? []; if (r2.length && r2[0][0] * 1000 > newest) rows = r2; } catch { /* keep what we have */ }
+  }
   return rows.map(r => ({ t: r[0] * 1000, o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] })).filter(b => !end || b.t <= end).sort((a, b) => a.t - b.t);
 }
 // one-second candles for a coin Alpha does not list: built from the pool's latest trades (recent seconds only)
