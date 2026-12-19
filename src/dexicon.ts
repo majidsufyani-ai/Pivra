@@ -1,7 +1,7 @@
 /** Small logo of the exchange (DEX) a pool trades on, e.g. Raydium, PumpSwap, Uniswap.
  *  Tries a few spellings of the DEX id, remembers the one that worked, and falls back to a lettered badge. */
 const BASE = 'https://dd.dexscreener.com/ds-data/dexes/';
-const KEY = 'pivra_dxi3';
+const KEY = 'pivra_dxi4';
 let known: Record<string, string> = {};
 try { known = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* ignore */ }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(known)); } catch { /* full */ } };
@@ -21,6 +21,8 @@ const letter = (id: string, name: string) =>
   known[id] = ''; save(); img.outerHTML = letter(id, img.alt);
 };
 (window as any).__dxOk = (img: HTMLImageElement) => {
+  // the image service answers unknown names with a small 64px '?' picture: treat that as not found
+  if (img.naturalWidth === 64 && img.naturalHeight === 64) { (window as any).__dxNext(img); return; }
   const id = img.dataset.dx!, n = candidates(id)[+(img.dataset.i || 0)];
   if (known[id] !== n) { known[id] = n; save(); }
 };

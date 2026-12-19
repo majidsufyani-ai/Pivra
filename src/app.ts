@@ -1351,7 +1351,7 @@ function paintSide() {
 }
 
 // ================= Discover (on-chain): trending, new pairs, gainers, losers, top volume =================
-const DISC_NETS: [string, string][] = [['all', 'All chains'], ['solana', 'Solana'], ['eth', 'Ethereum'], ['bsc', 'BNB Chain'], ['base', 'Base'], ['arbitrum', 'Arbitrum'], ['ton', 'TON'], ['tron', 'Tron'], ['sui-network', 'Sui'], ['polygon_pos', 'Polygon'], ['avax', 'Avalanche'], ['hyperevm', 'HyperEVM'], ['robinhood', 'Robinhood']];
+const DISC_NETS: [string, string][] = [['all', 'All chains'], ['solana', 'Solana'], ['robinhood', 'Robinhood'], ['bsc', 'BSC'], ['eth', 'Ethereum'], ['base', 'Base'], ['pulsechain', 'PulseChain'], ['elysium', 'Elysium'], ['polygon_pos', 'Polygon'], ['ink', 'Ink'], ['ton', 'TON'], ['hyperevm', 'HyperEVM'], ['xrpl', 'XRPL'], ['avax', 'Avalanche'], ['arc', 'Arc'], ['sui-network', 'Sui'], ['starknet-alpha', 'Starknet'], ['cro', 'Cronos'], ['arbitrum', 'Arbitrum'], ['monad', 'Monad'], ['near', 'NEAR'], ['tron', 'Tron'], ['hyperliquid', 'Hyperliquid'], ['hedera-hashgraph', 'Hedera'], ['world-chain', 'World Chain'], ['sonic', 'Sonic'], ['algorand', 'Algorand'], ['optimism', 'Optimism'], ['stable', 'Stable'], ['opbnb', 'opBNB'], ['linea', 'Linea'], ['plasma', 'Plasma'], ['cardano', 'Cardano'], ['berachain', 'Berachain'], ['mantle', 'Mantle'], ['sei-evm', 'Sei V2'], ['zksync', 'zkSync'], ['megaeth', 'MegaETH'], ['aptos', 'Aptos'], ['unichain', 'Unichain'], ['abstract', 'Abstract'], ['beam', 'Beam'], ['celo', 'Celo'], ['scroll', 'Scroll'], ['flow-evm', 'Flow EVM'], ['apechain', 'ApeChain'], ['stacks', 'Stacks'], ['katana', 'Katana'], ['soneium', 'Soneium'], ['icp', 'ICP'], ['tlos', 'Telos'], ['manta-pacific', 'Manta'], ['injective', 'Injective'], ['cfx', 'Conflux'], ['metis', 'Metis'], ['merlin-chain', 'Merlin Chain'], ['movement', 'Movement'], ['fuse', 'Fuse']];
 const disc = store.get<{ k: DiscKind; net: string; w: Win; dex?: Record<string, string[]> }>('disc', { k: 'trending', net: 'all', w: 'h24' });
 disc.dex ??= {};
 const chosenDex = () => { if (disc.net === 'all') return []; const v = disc.dex![disc.net] ?? [], g = groupsFor(disc.net); return g ? v.filter(k => g.some(x => x.k === k)) : v; };
@@ -1362,6 +1362,7 @@ async function renderDexChips() {
   const box = $('discDex'), net = disc.net, my = ++dexChipReq;
   if (net === 'all') { box.innerHTML = ''; return; }
   let grp = groupsFor(net);
+  if (!grp) box.innerHTML = '';
   if (!grp && DEX_ORDER[net]) { const l = await chainDexes(net).catch(() => [] as { id: string; name: string }[]); if (my !== dexChipReq) return; grp = l.length ? buildGroups(net, l) : undefined; }
   if (grp) { const on = new Set(chosenDex()); box.innerHTML = `<button data-d="" class="${on.size ? '' : 'on'}">All DEXs</button>` + grp.map(d => `<button data-d="${esc(d.k)}" class="${on.has(d.k) ? 'on' : ''}">${d.ic ? dexIcon(d.ic, d.n) : dexLetter(d.k, d.n)}${esc(d.n)}</button>`).join(''); return; }
   const list = await chainDexes(net).catch(() => [] as { id: string; name: string }[]); if (my !== dexChipReq) return;

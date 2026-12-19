@@ -1,3 +1,4 @@
+import { MORE_GROUPS } from './dexgroups_more';
 /**
  * The DEX filter shows, for each chain, the same exchanges in the same order as the big screeners do,
  * one button per exchange even when the data source splits it into versions (Raydium, Raydium CLMM…).
@@ -83,7 +84,7 @@ export function buildGroups(net: string, list: { id: string; name: string }[]): 
   out.sort((a, z) => order.indexOf(a.n) - order.indexOf(z.n));
   return built[net] = out;
 }
-export const groupsFor = (net: string): DexGroup[] | undefined => DEX_GROUPS[net] ?? built[net];
+export const groupsFor = (net: string): DexGroup[] | undefined => DEX_GROUPS[net] ?? MORE_GROUPS[net] ?? built[net];
 /** the data source's ids for the chosen buttons, and the busiest id of each (whose own list is also fetched) */
 export function expandDex(net: string, keys: string[]): { ids: string[]; main: string[] } {
   const g = groupsFor(net);
