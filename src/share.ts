@@ -25,6 +25,48 @@ function chartDoc(): Document {
 
 const txt = (d: Document, id: string) => (d.getElementById(id)?.textContent ?? '').replace(/^[·\s]+/, '').trim();
 
+/** the background colour as [r,g,b] */
+function rgbOf(css: string): [number, number, number] {
+  const t = document.createElement('canvas').getContext('2d')!; t.fillStyle = css; t.fillRect(0, 0, 1, 1);
+  const p = t.getImageData(0, 0, 1, 1).data; return [p[0], p[1], p[2]];
+}
+function behindMark(c: HTMLCanvasElement, k: number, W: number, top: number, h: number, bg: string, light: boolean) {
+  const x0 = 0, y0 = Math.round(top * k), w = c.width, hh = Math.round(h * k);
+  const m = document.createElement('canvas'); m.width = w; m.height = hh;
+  const mg = m.getContext('2d')!; mg.scale(k, k);
+  const ms = Math.min(W, h) * 0.16;
+  mg.font = `800 ${Math.round(ms * 0.72)}px -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif`;
+  const tw = mg.measureText('Pivra').width, gap = ms * 0.25, wx = (W - ms - gap - tw) / 2, wy = (h - ms) / 2;
+  drawLogo(mg, wx, wy, ms, '#000', '#fff');   // the arrow is cut out of the square (white = no tint)
+  mg.fillStyle = '#000'; mg.textBaseline = 'middle'; mg.fillText('Pivra', wx + ms + gap, wy + ms / 2);
+  const g = c.getContext('2d')!, img = g.getImageData(x0, y0, w, hh), mk = mg.getImageData(0, 0, w, hh).data, px = img.data;
+  const [br, bgg, bb] = rgbOf(bg), tint: [number, number, number] = light ? [107, 114, 128] : [156, 163, 175], a = light ? 0.07 : 0.06;
+  for (let i = 0; i < px.length; i += 4) {
+    const m4 = mk[i + 3]; if (!m4) continue;
+    if (Math.abs(px[i] - br) > 6 || Math.abs(px[i + 1] - bgg) > 6 || Math.abs(px[i + 2] - bb) > 6) continue;   // something is drawn here: leave it
+    const f = a * m4 / 255 * (1 - mk[i] / 255);
+    px[i] += (tint[0] - px[i]) * f; px[i + 1] += (tint[1] - px[i + 1]) * f; px[i + 2] += (tint[2] - px[i + 2]) * f;
+  }
+  g.putImageData(img, x0, y0);
+}
+/** the coin's own logo in the header (BTC for BTC/USDT), round; a coloured letter when it cannot be drawn */
+async function coinLogo(g: CanvasRenderingContext2D, d: Document, x: number, y: number, s: number, fallback: string) {
+  const el = d.getElementById('lgLogo'), src = el?.querySelector('img')?.src, letter = (el?.querySelector<HTMLElement>('[data-l]')?.dataset.l || el?.textContent || '').trim().charAt(0);
+  const color = el?.querySelector<HTMLElement>('[data-c]')?.dataset.c || fallback;
+  if (src) {
+    const img = new Image(); img.crossOrigin = 'anonymous';
+    const ok = await new Promise<boolean>(res => { img.onload = () => res(true); img.onerror = () => res(false); img.src = src; setTimeout(() => res(false), 2500); });
+    if (ok) {
+      // a picture from a site that does not allow it would block the whole image: test first
+      try { const t = document.createElement('canvas'); t.width = t.height = 2; const tg = t.getContext('2d')!; tg.drawImage(img, 0, 0, 2, 2); tg.getImageData(0, 0, 1, 1);
+        g.save(); g.beginPath(); g.arc(x + s / 2, y + s / 2, s / 2, 0, Math.PI * 2); g.clip(); g.drawImage(img, x, y, s, s); g.restore(); return; } catch { /* fall through */ }
+    }
+  }
+  g.save(); g.fillStyle = color; g.beginPath(); g.arc(x + s / 2, y + s / 2, s / 2, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#fff'; g.font = `700 ${Math.round(s * 0.45)}px -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText((letter || '?').toUpperCase(), x + s / 2, y + s / 2 + 1); g.restore();
+}
+
 export async function buildChartImage(): Promise<{ blob: Blob; name: string; title: string }> {
   const d = chartDoc(), host = d.getElementById('chart');
   if (!host) throw new Error('no chart');
@@ -34,30 +76,24 @@ export async function buildChartImage(): Promise<{ blob: Blob; name: string; tit
   const light = d.documentElement.classList.contains('th-light');
   const bg = light ? '#ffffff' : v('--bg', '#0b0f14'), ink = v('--t-hi', light ? '#12141a' : '#e8edf3'), mute = v('--t-5', '#8a94a3');
   const pa = '#7b6cff', up = v('--up', '#0a9f77'), dn = v('--dn', '#e5384c');
-  // sharp image: the chart is redrawn at 3× (2× on wide screens) just for the picture, whatever the screen's own density
-  const k = r.width > 1000 ? 2 : 3, ch = ((d.defaultView ?? window) as any).__chart;
-  try { ch?.hiRes?.(k); } catch { /* draw what is on screen */ }
+  // full detail: the picture uses the chart's own pixel density (3× on most phones), never less than 2×
+  const layers = Array.from(host.querySelectorAll('canvas')).filter(cv => { const b = cv.getBoundingClientRect(); return b.width && b.height && getComputedStyle(cv).display !== 'none'; });
+  const k = Math.max(2, ...layers.map(cv => cv.width / cv.getBoundingClientRect().width).filter(isFinite));
   const W = Math.round(r.width), headH = 64, footH = 34, H = Math.round(r.height) + headH + footH;
   const c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k);
-  const g = c.getContext('2d')!; g.scale(k, k); g.imageSmoothingQuality = 'high';
+  const g = c.getContext('2d')!; g.scale(k, k); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
   g.fillStyle = bg; g.fillRect(0, 0, W, H);
   // the chart: every canvas layer, where it sits on screen
-  for (const cv of Array.from(host.querySelectorAll('canvas'))) {
-    const b = cv.getBoundingClientRect(); if (!b.width || !b.height || getComputedStyle(cv).display === 'none') continue;
+  for (const cv of layers) {
+    const b = cv.getBoundingClientRect();
     try { g.drawImage(cv, b.left - r.left, b.top - r.top + headH, b.width, b.height); } catch { /* tainted layer */ }
   }
-  try { ch?.endHiRes?.(); } catch { /* back to screen density */ }
-  // a very faint grey Pivra mark in the middle of the chart
-  const wm = light ? '#6b7280' : '#9ca3af', wa = light ? 0.06 : 0.07;
-  const ms = Math.min(W, r.height) * 0.16;
-  g.save(); g.font = `800 ${Math.round(ms * 0.72)}px -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif`;
-  const tw = g.measureText('Pivra').width, gap = ms * 0.25, wx = (W - ms - gap - tw) / 2, wy = headH + (r.height - ms) / 2;
-  drawLogo(g, wx, wy, ms, wm, bg, wa);
-  g.globalAlpha = wa; g.fillStyle = wm; g.textBaseline = 'middle'; g.fillText('Pivra', wx + ms + gap, wy + ms / 2); g.restore();
+  // a very faint grey Pivra mark BEHIND the chart: it only tints the empty background, never a candle, line or label
+  try { behindMark(c, k, W, headH, r.height, bg, light); } catch { /* no mark */ }
   // header
   g.fillStyle = bg; g.fillRect(0, 0, W, headH);
   g.fillStyle = light ? 'rgba(0,0,0,.08)' : 'rgba(255,255,255,.08)'; g.fillRect(0, headH - 1, W, 1);
-  drawLogo(g, 14, 14, 36, pa, '#fff');
+  await coinLogo(g, d, 14, 14, 36, pa);
   const font = (w: number, s: number) => `${w} ${s}px -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif`;
   const sym = txt(d, 'lgSym') || 'Chart', tf = txt(d, 'lgTf'), ex = txt(d, 'lgEx'), last = txt(d, 'lgLast'), chg = txt(d, 'lgChg');
   g.textBaseline = 'alphabetic';
