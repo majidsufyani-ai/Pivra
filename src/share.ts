@@ -44,12 +44,13 @@ export async function buildChartImage(): Promise<{ blob: Blob; name: string; tit
     const b = cv.getBoundingClientRect(); if (!b.width || !b.height || getComputedStyle(cv).display === 'none') continue;
     try { g.drawImage(cv, b.left - r.left, b.top - r.top + headH, b.width, b.height); } catch { /* tainted layer */ }
   }
-  // a faint Pivra mark in the middle of the chart
+  // a very faint grey Pivra mark in the middle of the chart
+  const wm = light ? '#6b7280' : '#9ca3af', wa = light ? 0.06 : 0.07;
   const ms = Math.min(W, r.height) * 0.16;
   g.save(); g.font = `800 ${Math.round(ms * 0.72)}px -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif`;
   const tw = g.measureText('Pivra').width, gap = ms * 0.25, wx = (W - ms - gap - tw) / 2, wy = headH + (r.height - ms) / 2;
-  drawLogo(g, wx, wy, ms, pa, bg, light ? 0.10 : 0.14);
-  g.globalAlpha = light ? 0.10 : 0.14; g.fillStyle = pa; g.textBaseline = 'middle'; g.fillText('Pivra', wx + ms + gap, wy + ms / 2); g.restore();
+  drawLogo(g, wx, wy, ms, wm, bg, wa);
+  g.globalAlpha = wa; g.fillStyle = wm; g.textBaseline = 'middle'; g.fillText('Pivra', wx + ms + gap, wy + ms / 2); g.restore();
   // header
   g.fillStyle = bg; g.fillRect(0, 0, W, headH);
   g.fillStyle = light ? 'rgba(0,0,0,.08)' : 'rgba(255,255,255,.08)'; g.fillRect(0, headH - 1, W, 1);
