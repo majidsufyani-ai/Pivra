@@ -1,5 +1,5 @@
 import type { Bar } from './engine';
-import { edgeJson, edgeUrl } from './edge';
+import { edgeJson, edgeUrl, ownBars } from './edge';
 import { markEstablished, setMarket } from './safety';
 
 /** One exchange's public market data, in a common shape. All endpoints are public: no keys, no accounts. */
@@ -622,7 +622,9 @@ export async function dexSearch(q: string): Promise<DexPool[]> { return gtPools(
 async function gkBars(sym: string, tf: string, end?: number, limit = 1000, bg = false): Promise<Bar[]> {
   const { net, addr } = gtSym(sym), [unit, agg] = GT_TF[tf];
   let j: any;
-  try { j = await gtGet(`${GKT}/networks/${net}/pools/${addr}/ohlcv/${unit}?aggregate=${agg}&limit=${limit}&currency=usd${end ? `&before_timestamp=${Math.floor(end / 1000)}` : ''}`, bg); }
+  // Pivra's own engine first: candles built straight from the chain's swaps
+  try { j = await ownBars(net, addr, tf, DEX_POOLS[`DEX:${net}:${addr}`]?.token ?? '', limit, end ? Math.floor(end / 1000) : undefined); const n = j?.data?.attributes?.ohlcv_list?.length ?? 0; if (n < 2 && limit > 3) j = undefined; } catch { j = undefined; }
+  if (!j) try { j = await gtGet(`${GKT}/networks/${net}/pools/${addr}/ohlcv/${unit}?aggregate=${agg}&limit=${limit}&currency=usd${end ? `&before_timestamp=${Math.floor(end / 1000)}` : ''}`, bg); }
   catch (e: any) { if (/HTTP 404/.test(String(e?.message))) return []; throw e; } // brand-new pool: no candles indexed yet
   const rows: any[] = j?.data?.attributes?.ohlcv_list ?? [];
   return rows.map(r => ({ t: r[0] * 1000, o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] })).filter(b => !end || b.t <= end).sort((a, b) => a.t - b.t);
@@ -634,7 +636,7 @@ export const dex: Source = {
   klines: (sym, tf, end) => gkBars(sym, tf, end),
   async tickers() { return {}; },
   // no public live stream for pools: poll gently (the free API allows ~30 calls a minute)
-  streamKlines: (sym, tf, onBar, onStatus) => pollKlines(() => gkBars(sym, tf, undefined, 3, true), onBar, onStatus, 60000),
+  streamKlines: (sym, tf, onBar, onStatus) => pollKlines(() => gkBars(sym, tf, undefined, 3, true), onBar, onStatus, /^(eth|base|bsc):0x[0-9a-fA-F]{40}$/.test(sym) ? 15000 : 60000),
   // price every 10 s from DexScreener; GeckoTerminal only if DexScreener does not have the pool
   streamTicker: (sym, onTick) => pollTicker(async () => (await dexPrices([sym]).catch(() => ({} as Record<string, Tick>)))[sym] ?? dexTicker(await gtPool(sym, 90000, true)), onTick, 10000),
 };

@@ -2,6 +2,7 @@
 // The app asks here first. A saved copy is served at once and refreshed in the background,
 // so the data sources see one request per item (not one per user) and users never wait on them.
 import http from 'node:http';
+import { ownOhlcv } from './own.mjs';
 
 const UP = {
   gt: 'https://api.geckoterminal.com/api/v2',
@@ -70,6 +71,11 @@ function send(res, status, body, age) {
 http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
   const u = new URL(req.url, 'http://x');
+  const own = u.pathname.match(/^\/own\/([a-z0-9_-]+)\/(0x[0-9a-fA-F]+)\/(\w+)$/);
+  if (own) {
+    try { const r = await ownOhlcv(own[1], own[2], own[3], u.searchParams); return send(res, r.status, r.body, 0); }
+    catch (e) { return send(res, 502, JSON.stringify({ error: String(e?.message || e) }), 0); }
+  }
   const m = u.pathname.match(/^\/(gt|ds|rc|gp|cg)(\/.*)$/);
   if (!m) return send(res, 200, JSON.stringify({ ok: true, name: 'pivra-data', items: mem.size, gtLastMin: gtTimes.length, cooling: Date.now() < gtCoolUntil }), 0);
   const [, src, path] = m;

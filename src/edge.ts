@@ -1,7 +1,7 @@
 // Pivra's own data server keeps one shared, cached copy of the market data for every user.
 // Every request that has a copy there is asked there first; if the server cannot be reached,
 // the app goes straight to the original source, so Pivra keeps working either way.
-const SRV = 'https://pivra-production.up.railway.app';
+export const SRV = 'https://pivra-production.up.railway.app';
 const MAP: [string, string][] = [
   ['https://api.geckoterminal.com/api/v2', '/gt'],
   ['https://api.dexscreener.com', '/ds'],
@@ -30,5 +30,19 @@ export async function edgeJson(url: string): Promise<any> {
   } catch (err: any) {
     if (!err?.final && (err?.name === 'AbortError' || /Failed to fetch|NetworkError|Load failed/i.test(String(err?.message)))) downUntil = Date.now() + 60000;
     throw err;
+  } finally { clearTimeout(tm); }
+}
+
+/** Pivra's own on-chain engine (candles built from the chain's swaps); throws when it cannot serve this pool */
+const OWN_NETS = new Set(['eth', 'base', 'bsc']);
+const ownOff = new Map<string, number>(); // pool -> until when not to ask (pool kind not read yet)
+export async function ownBars(net: string, pool: string, tf: string, token: string, limit: number, beforeSec?: number): Promise<any> {
+  if (!OWN_NETS.has(net) || !/^0x[0-9a-fA-F]{40}$/.test(pool) || Date.now() < downUntil || (ownOff.get(pool) ?? 0) > Date.now()) throw new Error('no own');
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 12000);
+  try {
+    const r = await fetch(`${SRV}/own/${net}/${pool}/${tf}?limit=${limit}&token=${token}${beforeSec ? '&before=' + beforeSec : ''}`, { signal: ctl.signal });
+    if (r.status === 501) { if (!beforeSec) ownOff.set(pool, Date.now() + 600000); throw new Error('own: not read'); }
+    if (!r.ok) throw new Error('own HTTP ' + r.status);
+    return await r.json();
   } finally { clearTimeout(tm); }
 }
