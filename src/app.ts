@@ -222,7 +222,7 @@ function keepBars(k: string, v: { t: number; b: any[] }) {
 var rpOn = false;
 async function load() {
   if (rpOn) rpQuit(false);
-  const my = ++req; closeWs();
+  const my = ++req; closeWs(); chartSym = '';
   $('load').style.display = 'grid'; $('load').innerHTML = '<i class="ldbar"></i>';
   const key = state.symbol, { src, sym } = cur();
   if (isDex(key)) { gtNewView(); const dp0 = DEX_POOLS[key]; if (dp0) { $('symTxt').textContent = dp0.base + 'USD'; $('symLogo').innerHTML = logo(dp0.base, 'ic sm', imgOf(key)); } }
@@ -252,7 +252,7 @@ async function load() {
     if (isDex(key) && !cached) { const v = { t: Date.now(), b: j }; barCache.set(ck, v); keepBars('pivra_bc2_' + ck, v); }
     chart.pricePrecision = m.pp;
     chart.setAxisFactor(isCapIndex(parseSym(key).sym) && key.startsWith('IDX:') ? IDX_SCALE : 1);
-    chart.setData(j, tfMs(state.tf));
+    chart.setData(j, tfMs(state.tf)); chartSym = key;
     try { indLegend(-1); } catch { /* legend not ready yet */ }
     if (pendingRange != null) {
       const bars = chart.bars, last = bars[bars.length - 1].t, r = pendingRange; pendingRange = null;
@@ -688,7 +688,10 @@ $('res').addEventListener('click', e => {
   if (wlAdding) { wlAdd(r.dataset.s!); wlAdding = false; if (addFromHome) { addFromHome = false; closeSheets(); homeSet = ''; renderHome(); } else openWl(); return; } pick(r.dataset.s!); closeSheets(); });
 $('veil').addEventListener('click', () => { if (document.querySelector('#dText.open,#dPick.open')) return; closeSheets(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); else if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); openSheet('srch'); } });
-function pick(s: string, remote = false) { hideHome(); if (split && !remote) split.openOnActive(s); if (s === state.symbol) return; if (CELL && !remote) parent.postMessage({ pv: 'sym', s }, '*'); saveTf(); setTimeout(wlStar, 0); setTimeout(eyePeers, 0); state.symbol = s; store.set('symbol', s); if (tfBy[s] && parseTf(tfBy[s])) { state.tf = tfBy[s]; store.set('tf', state.tf); } drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
+function pick(s: string, remote = false) { hideHome(); if (split && !remote) split.openOnActive(s); if (s === state.symbol) return; if (CELL && !remote) parent.postMessage({ pv: 'sym', s }, '*'); saveTf(); setTimeout(wlStar, 0); setTimeout(eyePeers, 0); state.symbol = s; chartSym = ''; store.set('symbol', s); if (tfBy[s] && parseTf(tfBy[s])) { state.tf = tfBy[s]; store.set('tf', state.tf); } drawings.setSymbol(s); renderTfs(); load(); subTicker(); paintDominance(); }
+// which coin's candles the chart holds right now (empty while a new coin's candles are loading): a price feed may
+// only move candles of its own coin, never the previous coin's while the next one loads
+let chartSym = '';
 function subTicker() {
   if (stopTick) stopTick();
   lastTrade = { p: 0, t: 0 };   // the previous symbol's last trade must not leak into the new one
@@ -697,7 +700,7 @@ function subTicker() {
     tickers[key] = { c: Date.now() - lastTrade.t < 3000 && lastTrade.p ? lastTrade.p : t.c, o: t.o, v: t.v }; if (key !== state.symbol) return;
     // on-chain pools: the fast price feed also moves the last candle (full candles still come every minute)
     const last = chart.bars[chart.bars.length - 1], p = t.c, ms = tfMs(state.tf);
-    if (isDex(key) && last && p > 0) { const now = Math.floor(Date.now() / ms) * ms; chart.update(now > last.t ? { t: now, o: last.c, h: Math.max(last.c, p), l: Math.min(last.c, p), c: p, v: 0 } : { ...last, h: Math.max(last.h, p), l: Math.min(last.l, p), c: p }); }
+    if (isDex(key) && last && p > 0 && chartSym === key) { const now = Math.floor(Date.now() / ms) * ms; chart.update(now > last.t ? { t: now, o: last.c, h: Math.max(last.c, p), l: Math.min(last.c, p), c: p, v: 0 } : { ...last, h: Math.max(last.h, p), l: Math.min(last.l, p), c: p }); }
     paintPrice();
   });
 }
