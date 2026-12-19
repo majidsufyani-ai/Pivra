@@ -453,7 +453,7 @@ body.cell .main{border-radius:0}
 .mrow small.up,.mini small.up{color:#0a9f77}.mrow small.dn,.mini small.dn{color:#e5384c}
 .hdock{position:fixed;z-index:14;left:50%;transform:translateX(-50%);bottom:0;width:min(620px,100%);display:none;height:calc(138px + env(safe-area-inset-bottom));pointer-events:none}.hdock.ban{height:calc(208px + env(safe-area-inset-bottom))}
 body.homeon .hdock{display:block}body.cell .hdock{display:none!important}.hdock>*{pointer-events:auto}
-.glass{background:linear-gradient(180deg,rgba(80,84,96,.16),rgba(40,43,52,.18));border:1px solid rgba(255,255,255,.14);-webkit-backdrop-filter:blur(7px) saturate(160%);backdrop-filter:blur(7px) saturate(160%);box-shadow:0 8px 24px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.14),inset 0 -1px 0 rgba(255,255,255,.04)}
+.glass{background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.02));border:1px solid rgba(255,255,255,.17);-webkit-backdrop-filter:blur(1.5px) saturate(170%) brightness(.62);backdrop-filter:blur(1.5px) saturate(170%) brightness(.62);box-shadow:0 6px 18px rgba(0,0,0,.3),inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(255,255,255,.06)}
 .wlban{display:flex;align-items:center;gap:12px;padding:11px 10px 11px 12px;border-radius:20px;cursor:pointer;color:var(--t-hi)}.wlban[hidden]{display:none}
 .wbi{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--pa);color:var(--pa-ink);flex-shrink:0}.wbi svg{width:20px;height:20px}
 .wbt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.wbt b{font-size:14.5px;font-weight:700}.wbt small{font-size:12px;color:#a3a9b4}
@@ -765,7 +765,7 @@ body.hiderisky .drow:has(.sf-danger),body.hiderisky .dexrow:has(.sf-danger){disp
 .txrows{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 6px calc(var(--bbh,0px) + 8px)}
 /* phone: the bar under the chart turns into floating glass, with the trades passing behind it */
 body.txunder .top{background:transparent!important}
-body.txunder .top .tb{background:linear-gradient(180deg,rgba(90,96,110,.20),rgba(40,44,54,.16))!important;border-color:rgba(255,255,255,.18)!important;-webkit-backdrop-filter:blur(10px) saturate(190%)!important;backdrop-filter:blur(10px) saturate(190%)!important;box-shadow:0 8px 24px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.22)!important}
+body.txunder .top .tb{background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.02))!important;border:1px solid rgba(255,255,255,.17)!important;-webkit-backdrop-filter:blur(1.5px) saturate(170%) brightness(.62)!important;backdrop-filter:blur(1.5px) saturate(170%) brightness(.62)!important;box-shadow:0 6px 18px rgba(0,0,0,.3),inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(255,255,255,.06)!important}
 body.txunder .main{border-radius:0}
 .txr{display:grid;grid-template-columns:34px 38px 1fr 1fr 1.2fr 1fr;gap:6px;align-items:center;padding:6px 4px;font-size:12px;font-variant-numeric:tabular-nums;border-bottom:1px solid rgba(255,255,255,.04)}
 .txr span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
