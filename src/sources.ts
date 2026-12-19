@@ -619,13 +619,23 @@ function discRank(kind: DiscKind, net: string, win: Win, dexes: string[], main: 
   return ok.sort((a, z) => v(z) - v(a));
 }
 export async function dexSearch(q: string): Promise<DexPool[]> { return gtPools(await gtGet(`${GKT}/search/pools?query=${encodeURIComponent(q)}&${GT_INC}&page=1`)); }
+/** the first of these to succeed; fails only when all fail */
+const firstOk = <T>(ps: Promise<T>[]) => new Promise<T>((ok, no) => { let left = ps.length; for (const p of ps) p.then(ok, e => { if (--left === 0) no(e); }); });
 async function gkBars(sym: string, tf: string, end?: number, limit = 1000, bg = false): Promise<Bar[]> {
   const { net, addr } = gtSym(sym), [unit, agg] = GT_TF[tf];
+  const gtUrl = `${GKT}/networks/${net}/pools/${addr}/ohlcv/${unit}?aggregate=${agg}&limit=${limit}&currency=usd${end ? `&before_timestamp=${Math.floor(end / 1000)}` : ''}`;
+  // Pivra's own engine first: candles built straight from the chain's swaps. If it has not answered with enough
+  // history within 1.5 s (or cannot read this pool), the old path starts too and whichever is usable first is used.
+  const own = ownBars(net, addr, tf, DEX_POOLS[`DEX:${net}:${addr}`]?.token ?? '', limit, end ? Math.floor(end / 1000) : undefined)
+    .then(o => { const n = o?.data?.attributes?.ohlcv_list?.length ?? 0; if (limit > 3 ? n >= 2 && o?.meta?.covered : n >= 1) return o; throw new Error('own: not enough'); });
+  own.catch(() => {});
   let j: any;
-  // Pivra's own engine first: candles built straight from the chain's swaps
-  try { j = await ownBars(net, addr, tf, DEX_POOLS[`DEX:${net}:${addr}`]?.token ?? '', limit, end ? Math.floor(end / 1000) : undefined); const n = j?.data?.attributes?.ohlcv_list?.length ?? 0; if (limit > 3 && (n < 2 || !j?.meta?.covered)) j = undefined; /* not enough history read yet: the engine keeps reading in the background */ } catch { j = undefined; }
-  if (!j) try { j = await gtGet(`${GKT}/networks/${net}/pools/${addr}/ohlcv/${unit}?aggregate=${agg}&limit=${limit}&currency=usd${end ? `&before_timestamp=${Math.floor(end / 1000)}` : ''}`, bg); }
-  catch (e: any) { if (/HTTP 404/.test(String(e?.message))) return []; throw e; } // brand-new pool: no candles indexed yet
+  try { j = await Promise.race([own, new Promise((_, no) => setTimeout(() => no(new Error('slow')), 1500))]); }
+  catch {
+    const gt = gtGet(gtUrl, bg); gt.catch(() => {});
+    try { j = await firstOk([own, gt]); }
+    catch { try { j = await gt; } catch (e: any) { if (/HTTP 404/.test(String(e?.message))) return []; throw e; } } // brand-new pool: no candles indexed yet
+  }
   const rows: any[] = j?.data?.attributes?.ohlcv_list ?? [];
   return rows.map(r => ({ t: r[0] * 1000, o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] })).filter(b => !end || b.t <= end).sort((a, b) => a.t - b.t);
 }

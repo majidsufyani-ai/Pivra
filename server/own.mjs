@@ -210,12 +210,18 @@ export async function ownOhlcv(net, pool, tf, q) {
   let st;
   try { st = await stateFor(net, pool, q.get('token')); } catch (e) { return { status: 502, body: JSON.stringify({ error: 'chain: ' + e.message }) }; }
   if (!st.meta) return { status: 501, body: '{"error":"pool kind not read yet"}' };
+  if (st.tooBusy) return { status: 501, body: '{"error":"too busy to read on demand yet"}' };
   st.used = Date.now();
   const end = before || Date.now(), wantFrom = end - ms * Math.min(limit, 300);
   try {
     if (!st.busy) st.busy = fill(net, st, wantFrom, 3500).finally(() => { st.busy = null; });
     await st.busy;
   } catch (e) { if (!st.swaps.length) return { status: 502, body: JSON.stringify({ error: 'chain: ' + e.message }) }; }
+  // a pool trading so much that the wanted history would be hundreds of thousands of swaps cannot be read on demand
+  if (st.swaps.length > 500 && !st.done && st.loT > wantFrom) {
+    const span = Math.max(60e3, (st.hiT || Date.now()) - st.loT), need = st.swaps.length / span * (end - wantFrom);
+    if (need > 150000) { st.tooBusy = true; return { status: 501, body: '{"error":"too busy to read on demand yet"}' }; }
+  }
   // keep filling the rest of the history in the background
   if (st.loT > end - ms * limit && !st.busy) st.busy = fill(net, st, end - ms * limit, 20000).catch(() => {}).finally(() => { st.busy = null; });
   const bars = candles(st.swaps, ms, before, limit);
