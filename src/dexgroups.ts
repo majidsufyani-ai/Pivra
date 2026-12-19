@@ -43,10 +43,51 @@ export const DEX_GROUPS: Record<string, DexGroup[]> = {
     { k: 'swaphood', n: 'SwapHood', ic: 'swaphood', ids: ['swaphood-finance-v3', 'swaphood-finance-v2'] },
   ],
 };
+/**
+ * Other chains: the screeners' order by name. The buttons are made by matching each name with the data source's
+ * own list for that chain (Uniswap V3 (Ethereum) → Uniswap); names the data source does not cover get no button.
+ */
+export const DEX_ORDER: Record<string, string[]> = {
+  bsc: ['PancakeSwap', 'Uniswap', 'Metric', 'Flap', 'Topaz', 'Fstswap', 'Four.meme', 'THENA', 'Biswap', 'Unchain X', 'ApeSwap', 'TikTokFun', 'BabySwap', 'BabyDogeSwap', 'SquadSwap', 'Orion', 'BakerySwap', 'MDEX', 'SushiSwap', 'Nomiswap', 'KyberSwap', 'Dinosaur Eggs', 'SafeMoon Swap', 'Forest Protocol', 'Fraxswap', 'KnightSwap', 'Swych', 'AutoShark', 'Planet Finance', 'RadioShack', 'KyotoSwap', 'HyperJump', 'Qom X', 'Elk Finance', 'Mars Ecosystem', 'JSwap', 'PadSwap', 'TidalDex', 'Mochiswap', 'LFJ', 'JetSwap', 'OpenOcean', 'Coinfair', 'Cone Exchange', 'OrbitalSwap', 'SaitaSwap', 'Sphynx', 'W3Swap', 'LIF3', 'Pandora', 'Niob', 'PyreSwap', 'Annex Finance', 'Empire Dex', 'DiamondSwap', 'PYESwap', 'Baryon Swap', '9mm', 'Leonicorn', 'Omni Exchange', 'DexSwap', 'EtherVista', 'Aequinox', 'Vertek'],
+  eth: ['Uniswap', 'Aero', 'Metric', 'Curve', 'SushiSwap', 'Fraxswap', 'PancakeSwap', 'Supernova', 'ShibaSwap', 'DeFi Swap', 'ToonSwap', 'Verse', 'RadioShack', 'Orion', 'Solidly', 'Rubicon', '9inch', 'SafeMoon Swap', '9mm', 'VulcanDex', 'Blueprint', 'LIF3', 'DiamondSwap', 'Nami', 'Motoswap', 'Empire Dex', 'Swapr', 'Wagmi', 'Baseline', 'PYESwap', 'STEPN', 'CommunityV3', 'Topaz', 'OKX DEX', 'Memebox', 'EtherVista', 'Balancer', 'KyberSwap', 'TempleDAO'],
+  base: ['Aero', 'Uniswap', 'PancakeSwap', 'Aerodrome', 'Solidly', 'Hydrex', 'SushiSwap', 'QuickSwap', 'Nami', 'Rubicon', 'Alien Base', 'BaseSwap', 'HorizonDEX', 'Infusion', 'Topaz', 'SharkSwap', 'Treble', 'DeltaSwap', 'RocketSwap', 'Equalizer', 'DackieSwap', 'SwapBased', '9mm', 'Flap', 'Synthswap', 'iZiSwap', 'LeetSwap', 'CitadelSwap', 'DerpDEX', 'DiamondSwap', 'WindSwap', 'Robots.Farm', 'BaseX', 'CloudBase', 'Satori', 'Velocimeter', 'Throne', 'IcecreamSwap', 'CandySwap', 'BasoFinance', 'FWX', 'Omni Exchange', 'CBSWAP', 'MoonBase', 'CrescentSwap', 'LFGSwap', 'KokonutSwap', 'Memebox', 'OasisSwap', 'BasedSwap', 'DegenBrains', 'EtherVista', 'Baseline', 'BakerySwap', 'Balancer', 'Glacier'],
+  arbitrum: ['Uniswap', 'Aero', 'PancakeSwap', 'SushiSwap', 'Camelot', 'KyberSwap', 'Ramses', 'Zyberswap', 'Solidly', 'DeltaSwap', 'SpartaDEX', 'Arbswap', 'Swapr', 'LFJ', 'MM Finance', 'SolidLizard', 'Chronos', 'SwapFish', 'ArbiDex', 'ApeSwap', 'MagicSwap', 'OreoSwap', 'Aegis', 'Auragi', 'SharkySwap', 'Elk Finance', 'CrescentSwap', 'Fraxswap', 'Sterling', '3xcalibur', 'MIND Games', 'AlienFi', 'SpinaqDex', 'DackieSwap', 'ArbiSwap', 'Omni Exchange', 'OasisSwap', 'DegenBrains', 'Rubicon', 'DropSwap', 'ShekelSwap', 'EtherVista', 'DexFi'],
+  polygon_pos: ['Uniswap', 'QuickSwap', 'KyberSwap', 'Ramses', 'SushiSwap', 'Balancer', 'DOOAR', 'DFYN', 'ApeSwap', 'RETRO', 'Fraxswap', 'Polycat', 'VulcanDex', 'GravityFinance', 'MM Finance', 'PolyZap', 'Dystopia', 'JetSwap', 'RadioShack', 'Pearl', 'Nacho Finance', 'ComethSwap', 'DinoSwap', 'JamonSwap', 'Elk Finance', 'LIF3', 'Firebird', 'Satin', 'Algebra', 'Empire Dex', 'SafeMoon Swap', 'TetuSwap'],
+  avax: ['PHARAOH', 'Uniswap', 'Blackhole', 'LFJ', 'Pangolin', 'Fraxswap', 'HurricaneSwap', 'HakuSwap', 'LydiaFinance', 'RadioShack', 'SushiSwap', 'VaporDEX', 'ArenaTrade', 'Alligator', 'Elk Finance', 'Yeti Swap', 'Swapsicle', 'AquaSpace', 'Glacier', 'PartySwap', 'KyberSwap', 'DiamondSwap', 'FWX', 'onAVAX', 'PyreSwap', 'Omni Exchange', 'Empire Dex', 'Thorus'],
+  'sui-network': ['Cetus', 'Bluefin', 'Turbos Finance', 'Magma', 'Momentum', 'STEAMM', 'Aftermath', 'Full Sail', 'BlueMove', 'FlowX'],
+  ton: ['STON.fi', 'DeDust', 'Uranus'],
+  hyperevm: ['Project X', 'nest', 'Ramses', 'Kittenswap', 'HyperSwap', 'Hybra Finance', 'UltraSolid', 'Funnel', 'Uniswap', 'NOXA', 'Turbo', 'Laminar', 'Hypertrade', 'HyperCat', 'DystoHyperian Swap', 'DYORSwap', 'ManaSwap'],
+};
+/** names the data source spells differently */
+const ALIAS: Record<string, string[]> = { lfj: ['traderjoe', 'lfj'], aero: ['aero', 'aeroslipstream'], turbosfinance: ['turbos', 'turbosfinance'], pharaoh: ['pharaoh'], stonfi: ['stonfi'] };
+/** "Uniswap V3 (Ethereum)" → "uniswap", "Pancakeswap Infinity CLMM (BSC)" → "pancakeswap" */
+const base = (n: string) => n.toLowerCase().replace(/\(.*?\)/g, ' ')
+  .replace(/\b(v\d+(\.\d+)*|clmm|cl|dlmm|cpmm|amm|stable|legacy|infinity|bin|lb|pro|classic)\b/g, ' ')
+  .replace(/[^a-z0-9]/g, '');
+const built: Record<string, DexGroup[]> = {};
+/** buttons for a chain from its screener order and the data source's own list of its exchanges */
+export function buildGroups(net: string, list: { id: string; name: string }[]): DexGroup[] {
+  const order = DEX_ORDER[net]; if (!order) return [];
+  const left = list.map(d => ({ ...d, b: base(d.name) }));
+  const out: DexGroup[] = [];
+  // exact family names first, so "Aerodrome" is not taken by "Aero"
+  const pass = (exact: boolean) => order.forEach(n => {
+    const k = n.toLowerCase().replace(/[^a-z0-9]/g, ''), want = ALIAS[k] ?? [k];
+    const hit = left.filter(d => want.some(w => exact ? d.b === w : d.b.startsWith(w)));
+    if (!hit.length) return;
+    for (const h of hit) left.splice(left.indexOf(h), 1);
+    const g = out.find(x => x.k === k);
+    if (g) g.ids.push(...hit.map(h => h.id)); else out.push({ k, n, ic: k, ids: hit.map(h => h.id) });
+  });
+  pass(true); pass(false);
+  out.sort((a, z) => order.indexOf(a.n) - order.indexOf(z.n));
+  return built[net] = out;
+}
+export const groupsFor = (net: string): DexGroup[] | undefined => DEX_GROUPS[net] ?? built[net];
 /** the data source's ids for the chosen buttons, and the busiest id of each (whose own list is also fetched) */
 export function expandDex(net: string, keys: string[]): { ids: string[]; main: string[] } {
-  const g = DEX_GROUPS[net];
-  if (!g) return { ids: keys, main: keys };
+  const g = groupsFor(net);
+  if (!g) return DEX_ORDER[net] ? { ids: [], main: [] } : { ids: keys, main: keys };
   const sel = g.filter(x => keys.includes(x.k));
   return { ids: sel.flatMap(x => x.ids), main: sel.map(x => x.ids[0]) };
 }

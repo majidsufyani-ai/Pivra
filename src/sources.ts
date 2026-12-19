@@ -536,10 +536,14 @@ async function gtFetchList(path: string, bg: boolean): Promise<DexPool[]> {
 const uniq = (a: DexPool[]) => { const s = new Set<string>(); return a.filter(p => !s.has(p.key) && (s.add(p.key), true)); };
 /** the DEXs of a chain (Orca, Raydium, Pump.fun …), kept a day on the device so it costs one call per chain */
 export async function chainDexes(net: string): Promise<{ id: string; name: string }[]> {
-  const k = 'pivra_dexes_' + net;
+  const k = 'pivra_dexes2_' + net;
   try { const c = JSON.parse(localStorage.getItem(k) || 'null'); if (c && Date.now() - c.t < 864e5) return c.v; } catch { /* no storage */ }
-  const j = await gtGet(`${GKT}/networks/${net}/dexes?page=1`);
-  const v = (j?.data ?? []).map((d: any) => ({ id: String(d.id), name: String(d.attributes?.name ?? d.id) }));
+  const v: { id: string; name: string }[] = [];
+  for (let page = 1; page <= 3; page++) {
+    const j = await gtGet(`${GKT}/networks/${net}/dexes?page=${page}`);
+    v.push(...(j?.data ?? []).map((d: any) => ({ id: String(d.id), name: String(d.attributes?.name ?? d.id) })));
+    if (!j?.links?.next) break;
+  }
   try { localStorage.setItem(k, JSON.stringify({ t: Date.now(), v })); } catch { /* full */ }
   return v;
 }
