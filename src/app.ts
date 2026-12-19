@@ -1032,7 +1032,7 @@ function renderHome() {
   const addRow = kind === 'wl' ? `<button class="maddrow" data-add="1"><span>${IC.plus}</span><span>Add symbol</span></button>` : '';
   if (!rows.length) {
     homeSig = homeSet = '';
-    box.innerHTML = kind === 'top' ? (topCat && catLists.has(topCat) ? `<div class="mempty">No coins of this kind trade on ${homeEx !== 'all' ? esc(HEXS.find(x => x.id === homeEx)!.name) : 'our exchanges'} yet.</div>` : SKEL()) : `<div class="mempty">This list is empty.<br>Add coins with the button below, or hold a coin in any list to flag it.</div>${addRow}`;
+    box.innerHTML = kind === 'top' ? (topCat && catLists.has(topCat) && all.length ? `<div class="mempty">No coins of this kind trade on ${homeEx !== 'all' ? esc(HEXS.find(x => x.id === homeEx)!.name) : 'our exchanges'} yet.</div>` : SKEL()) : `<div class="mempty">This list is empty.<br>Add coins with the button below, or hold a coin in any list to flag it.</div>${addRow}`;
     return;
   }
   const keys = rows.map(r => r[0]), sig = keys.join(), set = kind + hList + ':' + [...keys].sort().join() + ':' + keys.map(s => flags[s] ?? '').join();
