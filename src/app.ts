@@ -706,7 +706,7 @@ interface Top { s: string; n: string; m: number; p?: number }
 var topList: Top[] = store.get<Top[]>('top', []);
 function setTop(list: Top[]) { if (list.length < 50) return; const have = new Set(list.map(c => c.s)); topList = list.concat(topList.slice(list.length).filter(c => !have.has(c.s))); store.set('top', list); void idxTickers(); if (homeOpen() && tab === 'mk') renderHome(); }
 /** the top 100 coins that trade on our exchanges: [market key, coin name] */
-function top100(limit = 100, list: Top[] = topList): [string, string][] {
+function top100(limit = 100, list: Top[] = topList, raw = list !== topList): [string, string][] {
   // every USDT pair of each coin, so a dead or wrongly-named pair on one exchange can be skipped
   const pairs = new Map<string, string[]>();
   for (const s of all) { if (!/^(USDT|USDC|USD|FDUSD)$/.test(quoteOf(s))) continue; const b = nameOf(s); (pairs.get(b) ?? pairs.set(b, []).get(b)!).push(s); }
@@ -718,10 +718,10 @@ function top100(limit = 100, list: Top[] = topList): [string, string][] {
   };
   const out: [string, string][] = [], seen = new Set<string>();
   if (list.length) for (const c of list) {
-    if (seen.has(c.s) || STABLE.has(c.s) || HOME_SKIP.test(c.s) || RWA.test(c.n)) continue;
+    if (seen.has(c.s) || !raw && (STABLE.has(c.s) || HOME_SKIP.test(c.s) || RWA.test(c.n))) continue;
     const k = pickPair(c); if (!k) continue;
     // dollar-pegged tokens (stablecoins and yield dollars) stay off the list
-    const px = tickers[k]?.c ?? 0; if (px > 0.9 && px < 1.3 && (/usd|dollar|stables|euro/i.test(c.n) || /^(GHO|U|USAT|USDY)$/.test(c.s))) continue;
+    const px = tickers[k]?.c ?? 0; if (!raw && px > 0.9 && px < 1.3 && (/usd|dollar|stables|euro/i.test(c.n) || /^(GHO|U|USAT|USDY)$/.test(c.s))) continue;
     seen.add(c.s); out.push([k, c.n]); if (out.length >= limit) break;
   }
   else if (list === topList) for (const k of cexCoins().slice(0, limit)) out.push([k, nameOf(k)]);
@@ -774,20 +774,32 @@ function hRows(): [string, string][] {
   if (k === 'flag') return Object.keys(flags).filter(s => flags[s] === hList.slice(2)).map(s => [s, rowSub(s)]);
   return top100(topLimit, curTop());
 }
-// sectors of the Exchanges list (by market cap within each), read from the coin ranking's own categories
-const CATS: [string, string][] = [['', 'All'], ['layer-1', 'Layer 1'], ['layer-2', 'Layer 2'], ['decentralized-finance-defi', 'DeFi'], ['meme-token', 'Memes'], ['artificial-intelligence', 'AI'], ['privacy-coins', 'Privacy'], ['gaming', 'Gaming'], ['exchange-based-tokens', 'Exchange tokens'], ['decentralized-exchange', 'DEX'], ['oracle', 'Oracles'], ['storage', 'Storage']];
+// sectors of the Exchanges list: Binance's own zones, in Binance's order, read from the tags Binance puts on each coin;
+// within a zone coins go by market cap (Binance price x circulating supply)
+const CATS: [string, string][] = [['', 'All'], ['bStocks', 'bStocks'], ['Launchpool', 'Launchpool'], ['Solana', 'Solana'], ['Megadrop', 'Megadrop'], ['tCommodities', 'tCommodities'], ['defi', 'DeFi'], ['Seed', 'Seed'], ['Layer1_Layer2', 'Layer 1 / Layer 2'], ['Monitoring', 'Monitoring'], ['Infrastructure', 'Infrastructure'], ['AI', 'AI'], ['NFT', 'NFT'], ['storage-zone', 'Storage'], ['RWA', 'RWA'], ['Meme', 'Meme'], ['BSC', 'BSC'], ['Gaming', 'Gaming'], ['Launchpad', 'Launchpad'], ['Payments', 'Payments'], ['fan_token', 'Fan Token']];
 var topCat: string = store.get('tcat', ''), catLists = new Map<string, Top[]>(), catEnd = new Set<string>(), catBusy = '';
+if (!CATS.some(c => c[0] === topCat)) topCat = '';
 const curTop = () => topCat ? (catLists.get(topCat) ?? []) : topList;
-async function catPage(cat: string, page: number): Promise<boolean> {
-  const url = `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&category=${cat}&order=market_cap_desc&per_page=250&page=${page}`;
-  let j: any[];
-  try { j = await edgeJson(url); } catch { const r = await fetch(url); if (!r.ok) throw new Error('rank ' + r.status); j = await r.json(); }
-  if (!Array.isArray(j) || !j.length) { catEnd.add(cat); return false; }
-  const old = catLists.get(cat) ?? [], have = new Set(old.map(c => c.s));
-  const add = j.filter(c => !DUP.test(String(c.id)) && !DUP.test(String(c.name))).map(c => ({ s: String(c.symbol).toUpperCase(), n: String(c.name), m: +c.market_cap || 0, p: +c.current_price || 0 })).filter(c => !have.has(c.s));
-  saveLogos(j.map(c => ({ sym: String(c.symbol), img: String(c.image || '') })));
-  catLists.set(cat, old.concat(add)); if (j.length < 250) catEnd.add(cat);
-  return true;
+var bnProd: Promise<any[]> | null = null, bnAt = 0;
+function bnProducts(): Promise<any[]> {
+  if (!bnProd || Date.now() - bnAt > 600000) {
+    bnAt = Date.now();
+    bnProd = fetch('https://www.binance.com/bapi/asset/v2/public/asset-service/product/get-products?includeEtf=true').then(r => { if (!r.ok) throw new Error('bn ' + r.status); return r.json(); }).then(j => Array.isArray(j?.data) ? j.data : []);
+    bnProd.catch(() => { bnProd = null; });
+  }
+  return bnProd;
+}
+async function catPage(cat: string, _page: number): Promise<boolean> {
+  const all = await bnProducts(), seen = new Set<string>(), out: (Top & { v: number })[] = [];
+  for (const x of all) {
+    if (x.q !== 'USDT' || x.st !== 'TRADING' || !Array.isArray(x.tags) || !x.tags.includes(cat)) continue;
+    const s = String(x.b).toUpperCase(); if (seen.has(s)) continue; seen.add(s);
+    const c = +x.c || 0;
+    out.push({ s, n: String(x.an || s), m: c * (+x.cs || 0), p: c, v: +x.qv || 0 });
+  }
+  out.sort((a, b) => b.m - a.m || b.v - a.v);
+  catLists.set(cat, out.map(({ v, ...t }) => t)); catEnd.add(cat);
+  return out.length > 0;
 }
 async function loadCat(cat: string) {
   if (!cat || catLists.has(cat) || catBusy === cat) return;
