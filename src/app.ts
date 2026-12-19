@@ -232,8 +232,10 @@ async function load() {
   // a bigger timeframe of the same coin is shown at once, built from the candles already on screen; the full
   // history replaces it a moment later
   const pk = state.symbol, prevMs = chartMs, nt = parseTf(state.tf);
+  // another coin or timeframe opens at a normal candle width; the zoom the user picked stays only on the same chart
+  const sameView = chartSym === pk && !!nt && prevMs === nt.ms;
   if (chartSym === pk && nt && prevMs && nt.ms > prevMs && nt.ms % prevMs === 0 && chart.bars.length > 1) {
-    try { const ab = aggregateBars(nt, chart.bars.slice()); if (ab.length > 1) { chart.setData(ab, nt.ms); chartMs = nt.ms; } } catch { /* the normal load below */ }
+    try { const ab = aggregateBars(nt, chart.bars.slice()); if (ab.length > 1) { chart.spacing = 8; chart.setData(ab, nt.ms); chartMs = nt.ms; } } catch { /* the normal load below */ }
   }
   chartSym = '';
   $('load').style.display = 'grid'; $('load').innerHTML = '<i class="ldbar"></i>';
@@ -265,6 +267,7 @@ async function load() {
     if (isDex(key) && !cached) { const v = { t: Date.now(), b: j }; barCache.set(ck, v); keepBars('pivra_bc2_' + ck, v); }
     chart.pricePrecision = m.pp;
     chart.setAxisFactor(isCapIndex(parseSym(key).sym) && key.startsWith('IDX:') ? IDX_SCALE : 1);
+    if (!sameView) chart.spacing = 8;
     chart.setData(j, tfMs(state.tf)); chartSym = key; chartMs = tfMs(state.tf); txShow(key);
     try { indLegend(-1); } catch { /* legend not ready yet */ }
     if (pendingRange != null) {
