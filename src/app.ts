@@ -200,12 +200,14 @@ $('logBtn').addEventListener('click', () => { scaleSt.m = scaleSt.m === 'log' ? 
   addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
 }
 
+/** shimmer placeholder rows — Pivra never shows a 'Loading' word */
+const SKEL = (n = 8) => '<div class="skl">' + '<div class="skr"><i></i><b></b><u></u></div>'.repeat(n) + '</div>';
 const barCache = new Map<string, { t: number; b: any[] }>();
 var rpOn = false;
 async function load() {
   if (rpOn) rpQuit(false);
   const my = ++req; closeWs();
-  $('load').style.display = 'grid'; $('load').textContent = 'Loading…';
+  $('load').style.display = 'grid'; $('load').innerHTML = '<i class="ldbar"></i>';
   const key = state.symbol, { src, sym } = cur();
   if (!canTf(src, state.tf)) { toast(`${tfLabel(state.tf)} is not available on ${src.name} — showing 1H`); state.tf = '1h'; store.set('tf', '1h'); saveTf(); renderTfs(); }
   const dp = DEX_POOLS[key]; $('lgEx').textContent = isDex(key) ? `· ${dp?.dex || 'DEX'} · ${chainName(parseSym(key).sym.split(':')[0])}` : '· ' + src.name;
@@ -555,7 +557,7 @@ function renderDex(force = false) {
   if (raw === dexQ && !force && $('res').dataset.m === 'dex') return;
   dexQ = raw; $('res').dataset.m = 'dex'; clearTimeout(dexT);
   const my = ++dexReq;
-  if (!force) $('res').innerHTML = `<div class="empty">${raw ? 'Searching pools…' : 'Loading trending pools…'}</div>`;
+  if (!force) $('res').innerHTML = SKEL();
   dexT = window.setTimeout(async () => {
     try {
       const list = (raw ? await dexSearch(raw) : await dexTrending()).filter(p => sf.net === 'all' || p.net === sf.net);
@@ -575,7 +577,7 @@ function renderRes() {
   if (!q && (sf.ex !== 'all' || sf.qt !== 'all')) {
     const top = all.filter(s => okF(s) && !STABLE.has(nameOf(s))).slice(0, 80);
     const ex = sf.ex !== 'all' ? SOURCES.find(s => s.id === sf.ex)?.name : '';
-    $('res').innerHTML = top.length ? head(`Most traded${ex ? ' on ' + ex : ''}${sf.qt !== 'all' ? ' · ' + sf.qt + ' pairs' : ''}`) + top.map(rowHtml).join('') : `<div class="empty">${all.length ? 'No markets for this filter' : 'Loading markets…'}</div>`;
+    $('res').innerHTML = top.length ? head(`Most traded${ex ? ' on ' + ex : ''}${sf.qt !== 'all' ? ' · ' + sf.qt + ' pairs' : ''}`) + top.map(rowHtml).join('') : (all.length ? '<div class="empty">No markets for this filter</div>' : SKEL());
     return;
   }
   if (!q) {
@@ -596,7 +598,7 @@ function renderRes() {
   const norm = (x: string) => x.replace(/[^A-Z0-9]/g, '');
   const list = all.filter(s => okF(s) && (norm(parseSym(s).sym).startsWith(q) || norm(nameOf(s)).startsWith(q)))
     .sort((a, b) => score(a) - score(b) || (nameOf(a) + quoteOf(a)).localeCompare(nameOf(b) + quoteOf(b)) || exRank(a) - exRank(b)).slice(0, 80);
-  $('res').innerHTML = list.length ? list.map(rowHtml).join('') : `<div class="empty">${all.length ? 'No results' : 'Loading markets…'}</div>`;
+  $('res').innerHTML = list.length ? list.map(rowHtml).join('') : (all.length ? '<div class="empty">No results</div>' : SKEL());
 }
 function openSheet(id: string) { const adding = wlAdding, cmpMode = cmpAdding; closeSheets(); wlAdding = adding && id === 'srch'; cmpAdding = cmpMode && id === 'srch'; $('srchTitle').textContent = wlAdding ? 'Tap a coin to add it to ' + wlCur().name : cmpAdding ? 'Tap a coin to compare with ' + nameOf(state.symbol) : ''; $('srchTitle').hidden = !wlAdding && !cmpAdding; $('sPop').classList.remove('open'); $('qClr').hidden = true; $(id).classList.add('open'); $('veil').classList.add('open'); if (id === 'srch') { ($('q') as HTMLInputElement).value = ''; dexQ = '\u0000'; setMkt(mkt); liveList(true); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('q').focus(), 250); } }
 function closeSheets() {
@@ -849,7 +851,7 @@ function renderHome() {
   const addRow = kind === 'wl' ? `<button class="maddrow" data-add="1"><span>${IC.plus}</span><span>Add symbol</span></button>` : '';
   if (!rows.length) {
     homeSig = homeSet = '';
-    box.innerHTML = kind === 'top' ? '<div class="empty">Loading markets…</div>' : `<div class="mempty">This list is empty.<br>Add coins with the button below, or hold a coin in any list to flag it.</div>${addRow}`;
+    box.innerHTML = kind === 'top' ? SKEL() : `<div class="mempty">This list is empty.<br>Add coins with the button below, or hold a coin in any list to flag it.</div>${addRow}`;
     return;
   }
   const keys = rows.map(r => r[0]), sig = keys.join(), set = kind + hList + ':' + [...keys].sort().join() + ':' + keys.map(s => flags[s] ?? '').join();
@@ -1431,7 +1433,7 @@ async function renderDisc(quiet = false) {
   if (!quiet) {
     // show at once whatever is already on the device; the fresh list replaces it when it arrives
     const now = dexDiscoverCached(disc.k, disc.net, disc.w, ...dexArgs());
-    box.innerHTML = now && now.length ? now.slice(0, 60).map(discRow).join('') : '<div class="empty">Loading…</div>';
+    box.innerHTML = now && now.length ? now.slice(0, 60).map(discRow).join('') : SKEL();
     if (now && now.length) quiet = true;
   }
   try {
@@ -1607,7 +1609,7 @@ function renderExplore() {
   const box = $('expRes'), y = box.scrollTop;
   box.innerHTML = (cards ? `<div class="xcards">${cards}</div>` : '')
     + `<div class="xsec"><b>Movers</b></div><div class="xseg">${([['up', 'Gainers'], ['dn', 'Losers'], ['vol', 'Volume']] as const).map(([v, n]) => `<button data-mv="${v}" class="${expMove === v ? 'on' : ''}">${n}</button>`).join('')}</div>`
-    + (moved.length ? moved.slice(0, 10).map(mRow).join('') : '<div class="empty">Loading markets…</div>')
+    + (moved.length ? moved.slice(0, 10).map(mRow).join('') : SKEL(6))
     + (expTrend.length ? `<div class="xsec"><b>Trending on-chain</b><button data-see="oc">See all</button></div>` + expTrend.map(discRow).join('') : '');
   box.scrollTop = y;
 }
@@ -1857,7 +1859,7 @@ const FLOW_DEFS: Def[] = [
     id: 'fng', name: 'Fear & Greed Index', short: 'Fear & Greed', desc: 'Crypto market mood each day, 0–100: below 25 extreme fear (often near bottoms), above 75 extreme greed (often near tops)', pane: true,
     inputs: [], lines: ['Fear & Greed'], colors: ['#f7931a'], fixed: [0, 100], levels: [25, 50, 75], decimals: 0,
     calc(b) { return [fng.values(b)]; },
-    valueText: (k, i, v) => { const x = v[k]?.[i]; if (x === undefined || isNaN(x)) return fng.ok ? '—' : 'loading…'; return Math.round(x) + ' · ' + (x < 25 ? 'Extreme fear' : x < 45 ? 'Fear' : x <= 55 ? 'Neutral' : x <= 75 ? 'Greed' : 'Extreme greed'); },
+    valueText: (k, i, v) => { const x = v[k]?.[i]; if (x === undefined || isNaN(x)) return '—'; return Math.round(x) + ' · ' + (x < 25 ? 'Extreme fear' : x < 45 ? 'Fear' : x <= 55 ? 'Neutral' : x <= 75 ? 'Greed' : 'Extreme greed'); },
   },
 ];
 for (const d of FLOW_DEFS) { DEFS.push(d); DEF[d.id] = d; }
@@ -2027,7 +2029,7 @@ function paintCmp() {
   for (const [n, c] of cmps.entries()) {
     if (c.k === state.symbol) continue;
     const s = series[n].filter(p => p.i >= start);
-    const txt = s.length > 1 ? pct(s[0].v, s[s.length - 1].v) : c.byT.size ? '' : 'loading…';
+    const txt = s.length > 1 ? pct(s[0].v, s[s.length - 1].v) : '';
     rows.push(`<span class="cmpi" style="--c:${c.col}"><i></i><b>${esc(nameOf(c.k))}</b>${txt ? `<em>${txt}</em>` : ''}<button data-cmprm="${esc(c.k)}" aria-label="Remove ${esc(nameOf(c.k))}">${svgX}</button></span>`);
   }
   const mine = b[start] && b[to] && to > start ? `<span class="cmpi me"><b>${esc(nameOf(state.symbol))}</b><em>${pct(b[start].c, b[to].c)}</em></span>` : '';
@@ -2368,7 +2370,7 @@ function symPriceHtml() {
 }
 function symChartSvg() {
   const pts = symPts, el = $('symChart'), W = el.clientWidth || 360, H = 230;
-  if (pts.length < 2) return `<div class="symload">${symPts === symFail ? 'Could not load the chart' : 'Loading…'}</div>`;
+  if (pts.length < 2) return `<div class="symload">${symPts === symFail ? 'Could not load the chart' : '<i class="skchart"></i>'}</div>`;
   const cl = pts.map(b => b.c), lo = Math.min(...cl), hi = Math.max(...cl), r = hi - lo || 1, top = 18, bot = 22;
   const X = (i: number) => i / (pts.length - 1) * W, Y = (v: number) => top + (1 - (v - lo) / r) * (H - top - bot);
   const up = symRange === '1D' ? (tickers[symKey] ? tickers[symKey].c >= tickers[symKey].o : cl[cl.length - 1] >= cl[0]) : cl[cl.length - 1] >= cl[0];
@@ -2449,7 +2451,7 @@ function paintSymData() {
   if (symDaily.length > 30) { const ath = Math.max(...symDaily.map(b => b.h)), yrs = (symDaily[symDaily.length - 1].t - symDaily[0].t) / (365 * 864e5); rows.push([yrs >= 1.5 ? `Highest (${yrs.toFixed(1)} years)` : 'Highest (listed period)', fmtW(ath) + ' ' + q]); }
   const tr = techRating(symDaily);
   if (isDex(k)) dexRows(k, rows);
-  el.innerHTML = (isDex(k) ? sfCardHtml(k) + pulseHtml(k) : '') + `<h3>Key data points</h3>${rows.map(([a, b]) => a === 'Contract' && isDex(k) && DEX_POOLS[k] ? `<div class="kv"><span>${a}</span><button class="cpy" data-copy="${esc(DEX_POOLS[k].token || DEX_POOLS[k].addr)}" aria-label="Copy contract">${esc(b)}${CPY_IC}</button></div>` : `<div class="kv"><span>${a}</span><b>${esc(b)}</b></div>`).join('') || '<div class="kv"><span>Loading…</span></div>'}`
+  el.innerHTML = (isDex(k) ? sfCardHtml(k) + pulseHtml(k) : '') + `<h3>Key data points</h3>${rows.map(([a, b]) => a === 'Contract' && isDex(k) && DEX_POOLS[k] ? `<div class="kv"><span>${a}</span><button class="cpy" data-copy="${esc(DEX_POOLS[k].token || DEX_POOLS[k].addr)}" aria-label="Copy contract">${esc(b)}${CPY_IC}</button></div>` : `<div class="kv"><span>${a}</span><b>${esc(b)}</b></div>`).join('') || SKEL(5)}`
     + (tr ? `<h3>Technicals</h3><div class="gwrap">${gaugeSvg(tr.score, tr.label)}<div class="gcount"><span class="dn">Sell ${tr.sell}</span><span>Neutral ${tr.neu}</span><span class="up">Buy ${tr.buy}</span></div><small class="gnote">Daily · moving averages and oscillators</small></div>` : '');
 }
 function symMarketsHtml() {
@@ -2807,16 +2809,16 @@ function paintSymDex() {
   const el = document.getElementById('symDex'); clearInterval(trTimer); trTimer = 0;
   if (!el || !isDex(symKey)) return;
   const k = symKey, p = DEX_POOLS[k];
-  if (!p) { el.innerHTML = '<div class="empty">Loading…</div>'; return; }
+  if (!p) { el.innerHTML = SKEL(); return; }
   if (symTab === 'sf') {
     if (!p.token || !canCheck(p.net)) { el.innerHTML = `<div class="sfnote">The safety check does not cover ${esc(chainName(p.net))} yet.</div>`; return; }
-    const r = safetyOf(p.net, p.token); if (!r) { void checkSafety(p.net, p.token); el.innerHTML = sfCardHtml(k) + '<div class="sfnote">Checking the contract…</div>'; return; }
+    const r = safetyOf(p.net, p.token); if (!r) { void checkSafety(p.net, p.token); el.innerHTML = sfCardHtml(k) + SKEL(4); return; }
     const ord = (f: { ok: true | false | 'warn' }) => f.ok === false ? 0 : f.ok === 'warn' ? 1 : 2;
     el.innerHTML = sfCardHtml(k) + `<div class="sflist">${[...r.flags].sort((a, b) => ord(a) - ord(b)).map(f => `<div class="sfrow"><i class="${f.ok === true ? 'ok' : f.ok === 'warn' ? 'w' : 'no'}">${f.ok === true ? '✓' : f.ok === 'warn' ? '!' : '✕'}</i><span>${esc(f.t)}</span></div>`).join('')}</div>`
       + `<div class="sfnote">${r.holderCount ? r.holderCount.toLocaleString('en-US') + ' holders · ' : ''}Checked ${ageOf(r.at)} ago. A check lowers the risk — it can't promise a coin is safe. Never invest more than you can lose.</div>`;
   } else if (symTab === 'hd') {
     const r = p.token && canCheck(p.net) ? safetyOf(p.net, p.token) : undefined;
-    if (!r) { if (p.token && canCheck(p.net)) void checkSafety(p.net, p.token); el.innerHTML = `<div class="sfnote">${p.token && canCheck(p.net) ? 'Loading the biggest wallets…' : 'Holders are not available for this chain yet.'}</div>`; return; }
+    if (!r) { if (p.token && canCheck(p.net)) void checkSafety(p.net, p.token); el.innerHTML = p.token && canCheck(p.net) ? SKEL() : '<div class="sfnote">Holders are not available for this chain yet.</div>'; return; }
     if (!r.holders.length) { el.innerHTML = '<div class="sfnote">No holder list for this coin.</div>'; return; }
     const mx = Math.max(...r.holders.map(h => h.pct), 1);
     el.innerHTML = `<div class="trsum"><div>Top 10 wallets<b>${r.top10.toFixed(1)}%</b></div><div>Holders<b>${r.holderCount ? r.holderCount.toLocaleString('en-US') : '—'}</b></div></div>`
@@ -2826,7 +2828,7 @@ function paintSymDex() {
     const draw = () => {
       const box = document.getElementById('symDex'); if (!box || symKey !== k || symTab !== 'tr') { clearInterval(trTimer); return; }
       const L = trCache.k === k ? trCache.list : [];
-      if (!L.length) { box.innerHTML = '<div class="sfnote">Loading the latest trades…</div>'; return; }
+      if (!L.length) { box.innerHTML = SKEL(); return; }
       const bu = L.filter(t => t.buy), se = L.filter(t => !t.buy), sum = (a: DexTrade[]) => a.reduce((x, t) => x + t.usd, 0);
       const ago = (t: number) => { const s = Math.max(0, (Date.now() - t) / 1000); return s < 60 ? Math.round(s) + 's' : s < 3600 ? Math.round(s / 60) + 'm' : Math.round(s / 3600) + 'h'; };
       box.innerHTML = `<div class="trsum"><div>Bought (last ${L.length} trades)<b style="color:#089981">$${fmtBig(sum(bu))}</b></div><div>Sold<b style="color:#f23645">$${fmtBig(sum(se))}</b></div></div>`
