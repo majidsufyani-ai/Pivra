@@ -846,15 +846,18 @@ const HEXS = SOURCES.filter(x => x.id !== 'dex');
 var homeEx: string = store.get('hex', 'all');
 if (homeEx !== 'all' && !HEXS.some(x => x.id === homeEx)) homeEx = 'all';
 function setHomeEx(id: string) {
-  if (id === homeEx) return;
+  if (id === homeEx) { $('hExMenu').hidden = true; return; }
+  $('hExMenu').hidden = true;
   homeEx = id; store.set('hex', id); topLimit = 100; topEnd = false; homeSet = homeSig = '';
   const b = $('homeBody'), t = document.querySelector<HTMLElement>('.htitle'); if (t && b.scrollTop > t.offsetTop) b.scrollTop = t.offsetTop;
   renderHome();
 }
+const CARET = '<svg viewBox="0 0 12 12" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 4.5 3 3 3-3"/></svg>';
 function paintExs(on: boolean) {
-  const box = $('hExs'); box.hidden = !on; if (!on) return;
-  const html = [['all', 'All exchanges'], ...HEXS.map(x => [x.id, x.name])].map(([id, n]) => `<button data-hex="${id}" class="${homeEx === id ? 'on' : ''}">${n}</button>`).join('');
-  if (box.dataset.sig !== html) { box.dataset.sig = html; box.innerHTML = html; }
+  if (!$('hExBtn').innerHTML) $('hExBtn').innerHTML = CARET;
+  $('hExBtn').hidden = !on; if (!on) { $('hExMenu').hidden = true; return; }
+  const html = [['all', 'All'], ...HEXS.map(x => [x.id, x.name])].map(([id, n]) => `<button data-hex="${id}" class="${homeEx === id ? 'on' : ''}">${n}</button>`).join('');
+  const m = $('hExMenu'); if (m.dataset.sig !== html) { m.dataset.sig = html; m.innerHTML = html; }
 }
 function paintCats(on: boolean) {
   paintExs(on);
@@ -978,14 +981,14 @@ function renderHome() {
   if (!homeOpen()) return;
   renderChips(); paintBanner();
   const kind = hListKind(), name = hListName();
-  $('hTitle').textContent = name; document.querySelector('.hsmall')!.textContent = name;
+  $('hTitle').textContent = kind === 'top' && homeEx !== 'all' ? HEXS.find(x => x.id === homeEx)!.name : name; document.querySelector('.hsmall')!.textContent = name;
   paintHCards(kind === 'top'); paintCats(kind === 'top'); if (kind === 'top' && topCat) void loadCat(topCat);
   // On-chain: the DEX discovery lives right here in the markets page, under the list chips
   $('homeList').hidden = kind === 'oc';
   if (kind === 'oc') { $('hSortLbl').textContent = 'every chain, live'; mountOc(); return; }
   unmountOc();
   if (kind === 'scr') { $('hSortLbl').textContent = 'top 100 · daily candles'; renderScr(); return; }
-  $('hSortLbl').textContent = kind === 'top' ? (homeEx !== 'all' ? HEXS.find(x => x.id === homeEx)!.name + ' · ' : '') + hSortLabel() : hSort.k === 'mcap' && hSort.d === 1 ? '' : hSortLabel().replace('by market cap', 'your order');
+  $('hSortLbl').textContent = kind === 'top' ? hSortLabel() : hSort.k === 'mcap' && hSort.d === 1 ? '' : hSortLabel().replace('by market cap', 'your order');
   const box = $('homeList'), rows = sortRows(hRows());
   const addRow = kind === 'wl' ? `<button class="maddrow" data-add="1"><span>${IC.plus}</span><span>Add symbol</span></button>` : '';
   if (!rows.length) {
@@ -1217,6 +1220,8 @@ $('homeBody').addEventListener('click', e => {
   const ss = el.closest<HTMLElement>('[data-ss]'); if (ss) { const k = ss.dataset.ss as ScrK; scrSort = { k, d: scrSort.k === k ? (scrSort.d === 1 ? -1 : 1) : 1 }; store.set('scrsort', scrSort); scrSig = ''; renderScr(); return; }
   const ct = el.closest<HTMLElement>('[data-cat]'); if (ct) { setCat(ct.dataset.cat!); return; }
   const hx = el.closest<HTMLElement>('[data-hex]'); if (hx) { setHomeEx(hx.dataset.hex!); return; }
+  if (el.closest('#hTitleBtn') && !$('hExBtn').hidden) { $('hExMenu').hidden = !$('hExMenu').hidden; return; }
+  if (!$('hExMenu').hidden && !el.closest('#hExMenu')) $('hExMenu').hidden = true;
   const c = el.closest<HTMLElement>('[data-hl]');
   if (c) { if (c.dataset.hl === 'new') { setTab('wl'); wlForm('new'); } else setHList(c.dataset.hl!); return; }
   if (el.closest('[data-add]')) { wlAdding = true; addFromHome = true; openSheet('srch'); return; }
