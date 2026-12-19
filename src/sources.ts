@@ -582,14 +582,17 @@ export function dexDiscoverCached(kind: DiscKind, net: string, win: Win, dexes: 
   const out = discRank(kind, net, win, dexes, main, peek);
   return any ? out : null;
 }
+// each list page holds 20 pools: read 3 pages so the lists show up to 60
+const DISC_PAGES = [1, 2, 3];
 export async function dexDiscover(kind: DiscKind, net: string, win: Win, bg = false, dexes: string[] = [], main: string[] = dexes): Promise<DexPool[]> {
   discBg = bg;
   const lists = new Map<string, DexPool[]>();
   const base = net === 'all' ? '/networks' : `/networks/${net}`, only = net !== 'all' && dexes.length ? new Set(dexes) : null;
-  const paths = kind === 'new' ? [`${base}/new_pools?page=1`]
-    : [`${base}/trending_pools?page=1`, ...(only && main.length <= 3 ? main.map(d => `${base}/dexes/${d}/pools?sort=${kind === 'trending' ? 'h24_tx_count_desc' : 'h24_volume_usd_desc'}&page=1`) : [])];
+  const paths = kind === 'new' ? DISC_PAGES.map(n => `${base}/new_pools?page=${n}`)
+    : [...DISC_PAGES.map(n => `${base}/trending_pools?page=${n}`), ...(only && main.length <= 3 ? main.map(d => `${base}/dexes/${d}/pools?sort=${kind === 'trending' ? 'h24_tx_count_desc' : 'h24_volume_usd_desc'}&page=1`) : [])];
   // all lists at once (the queue spaces them out), the main list's failure is an error, a DEX list's is not
   await Promise.all(paths.map((pa, i) => gtList(pa).then(v => { lists.set(pa, v); }, e => { if (i === 0) throw e; lists.set(pa, []); })));
+
   return discRank(kind, net, win, dexes, main, pa => lists.get(pa) ?? []);
 }
 // coins still on a launch curve (pump.fun and the like) have no real pool yet: their 'liquidity' is the curve's
@@ -598,12 +601,12 @@ const onCurve = (p: DexPool) => { const d = (p.dexId || p.dex || '').toLowerCase
 function discRank(kind: DiscKind, net: string, win: Win, dexes: string[], main: string[], get: (path: string) => DexPool[]): DexPool[] {
   const base = net === 'all' ? '/networks' : `/networks/${net}`, only = net !== 'all' && dexes.length ? new Set(dexes) : null;
   const pick = (a: DexPool[]) => only ? a.filter(p => only.has(p.dexId ?? '')) : a;
-  if (kind === 'new') return pick(get(`${base}/new_pools?page=1`));
+  if (kind === 'new') return uniq(DISC_PAGES.flatMap(n => pick(get(`${base}/new_pools?page=${n}`))));
   // a chain's list holds only 20 pools: for up to 3 chosen DEXs also take each DEX's own busiest pools (one call each, cached)
   const extra = only && main.length <= 3
     ? main.flatMap(d => get(`${base}/dexes/${d}/pools?sort=${kind === 'trending' ? 'h24_tx_count_desc' : 'h24_volume_usd_desc'}&page=1`))
     : [];
-  const pools = uniq([...pick(get(`${base}/trending_pools?page=1`)), ...extra]);
+  const pools = uniq([...DISC_PAGES.flatMap(n => pick(get(`${base}/trending_pools?page=${n}`))), ...extra]);
   if (kind === 'trending') {
     // Pivra's trending cannot be bought: ranked by how many different wallets trade it and real volume;
     // pools with almost no liquidity, or volume far beyond their liquidity (wash trading), are left out
