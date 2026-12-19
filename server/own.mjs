@@ -8,7 +8,7 @@ const RPC = {
   eth: ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://eth.llamarpc.com', 'https://1rpc.io/eth'],
   base: ['https://base-rpc.publicnode.com', 'https://base.drpc.org', 'https://mainnet.base.org', 'https://1rpc.io/base'],
   bsc: ['https://bsc-rpc.publicnode.com', 'https://bsc.drpc.org', 'https://binance.llamarpc.com', 'https://1rpc.io/bnb'],
-  arbitrum: ['https://arbitrum-one-rpc.publicnode.com', 'https://arbitrum.drpc.org'],
+  arbitrum: ['https://arb1.arbitrum.io/rpc', 'https://arbitrum-one-rpc.publicnode.com'],
   polygon_pos: ['https://polygon-bor-rpc.publicnode.com', 'https://polygon.drpc.org'],
   avax: ['https://avalanche-c-chain-rpc.publicnode.com', 'https://avalanche.drpc.org'],
   optimism: ['https://optimism-rpc.publicnode.com', 'https://optimism.drpc.org'],
@@ -26,7 +26,7 @@ const RPC = {
   ink: ['https://ink-rpc.publicnode.com', 'https://ink.drpc.org'],
 };
 // blocks per eth_getLogs call (halved automatically when a node refuses)
-const CHUNK = { eth: 5000, base: 20000, bsc: 50000, arbitrum: 50000, polygon_pos: 10000, avax: 10000, optimism: 20000, linea: 10000, sonic: 20000, unichain: 20000, mantle: 10000, celo: 10000, scroll: 10000, berachain: 10000, hyperevm: 10000, zksync: 10000, abstract: 10000, soneium: 20000, ink: 20000 };
+const CHUNK = { eth: 5000, base: 20000, bsc: 50000, arbitrum: 50000, polygon_pos: 1000, avax: 10000, optimism: 20000, linea: 10000, sonic: 20000, unichain: 20000, mantle: 10000, celo: 10000, scroll: 10000, berachain: 10000, hyperevm: 10000, zksync: 10000, abstract: 10000, soneium: 20000, ink: 20000 };
 const NATIVE = {
   eth: { w: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', sym: 'ETHUSDT' },
   base: { w: '0x4200000000000000000000000000000000000006', sym: 'ETHUSDT' },
@@ -71,7 +71,7 @@ async function rpc(net, method, params) {
   for (let i = 0; i < list.length; i++) {
     const k = (start + i) % list.length;
     try {
-      const r = await fetch(list[k], { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params }), signal: AbortSignal.timeout(6000) });
+      const r = await fetch(list[k], { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params }), signal: AbortSignal.timeout(net === 'polygon_pos' ? 15000 : 6000) });
       const j = await r.json();
       if (j.error) { last = new Error(j.error.message || 'rpc error'); continue; }
       if (j.result == null && method === 'eth_getBlockByNumber') { last = new Error('block not on this node yet'); continue; }
