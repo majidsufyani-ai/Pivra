@@ -365,10 +365,15 @@ export class Chart {
   private resize() {
     const r = this.el.getBoundingClientRect();
     this.dpr = this.forceDpr || Math.max(1, Math.min(3, window.devicePixelRatio || 1));
-    this.w = Math.max(50, Math.floor(r.width));
-    this.h = Math.max(50, Math.floor(r.height));
-    for (const c of [this.base, this.top]) { c.width = Math.round(this.w * this.dpr); c.height = Math.round(this.h * this.dpr); }
-    this.invalidate();
+    const w = Math.max(50, Math.floor(r.width)), h = Math.max(50, Math.floor(r.height));
+    const pw = Math.round(w * this.dpr), ph = Math.round(h * this.dpr);
+    if (w === this.w && h === this.h && this.base.width === pw && this.base.height === ph) return;
+    this.w = w; this.h = h;
+    for (const c of [this.base, this.top]) { c.width = pw; c.height = ph; }
+    // a new size wipes the canvas: draw again in the same moment, so resizing never shows an empty frame
+    this.dirtyBase = true; this.dirtyTop = true;
+    if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
+    this.render();
   }
 
   invalidate() { this.dirtyBase = true; this.dirtyTop = true; this.schedule(); }
