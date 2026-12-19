@@ -28,7 +28,9 @@ export async function edgeJson(url: string): Promise<any> {
     if (!r.ok) throw new Error('edge HTTP ' + r.status);
     return await r.json();
   } catch (err: any) {
-    if (!err?.final && (err?.name === 'AbortError' || /Failed to fetch|NetworkError|Load failed/i.test(String(err?.message)))) downUntil = Date.now() + 60000;
+    // only a server that cannot be reached at all is skipped for a while; one slow answer (the server fetching
+    // something for the first time) says nothing about the rest
+    if (!err?.final && err?.name !== 'AbortError' && /Failed to fetch|NetworkError|Load failed/i.test(String(err?.message))) downUntil = Date.now() + 20000;
     throw err;
   } finally { clearTimeout(tm); }
 }
